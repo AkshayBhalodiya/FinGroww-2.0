@@ -17,40 +17,84 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
+import { CandleInterval, MarketCandleDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, LoadingState } from '../components/ui/Primitives';
 import { BarList } from '../components/ui/Charts';
-import { ChartPoint, LiveAreaChart } from '../components/ui/LiveChart';
+import { CandlestickChart } from '../components/ui/CandlestickChart';
 import { useLiveMarket } from '../components/AppShell';
 import { TelegramBanner } from '../components/TelegramBanner';
 import { HomeSummary } from '../components/HomeSummary';
+import { apiClient } from '../lib/api';
+
+const INTERVAL_MS: Record<CandleInterval, number> = {
+  [CandleInterval.M1]: 60_000,
+  [CandleInterval.M5]: 5 * 60_000,
+  [CandleInterval.M15]: 15 * 60_000,
+  [CandleInterval.H1]: 60 * 60_000,
+  [CandleInterval.D1]: 24 * 60 * 60_000,
+};
+
+const INTERVAL_LOOKBACK_DAYS: Record<CandleInterval, number> = {
+  [CandleInterval.M1]: 1,
+  [CandleInterval.M5]: 3,
+  [CandleInterval.M15]: 5,
+  [CandleInterval.H1]: 20,
+  [CandleInterval.D1]: 120,
+};
 
 export default function HomePage() {
   const { overview, connected } = useLiveMarket();
-  const [selectedIndex, setSelectedIndex] = useState<'NIFTY' | 'BANKNIFTY' | 'SENSEX'>('NIFTY');
+  const [selectedSymbol, setSelectedSymbol] = useState<string>('NIFTY');
+  const [chartInterval, setChartInterval] = useState<CandleInterval>(CandleInterval.D1);
+  const [candles, setCandles] = useState<MarketCandleDto[]>([]);
+  const [chartMeta, setChartMeta] = useState<string>('Loading...');
   const [indexFilter, setIndexFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX'>('ALL');
   const [stockSearch, setStockSearch] = useState('');
-  const [history, setHistory] = useState<Record<string, ChartPoint[]>>({});
 
   useEffect(() => {
-    if (!overview) return;
-    const timeLabel = new Date(overview.timestamp).toLocaleTimeString();
-    setHistory((prev) => {
-      const next = { ...prev };
-      for (const idx of overview.indices) {
-        const list = next[idx.symbol] ?? [];
-        next[idx.symbol] = [...list.slice(-39), { label: timeLabel, value: idx.lastPrice }];
+    let cancelled = false;
+    setChartMeta('Loading real OHLCV candles...');
+    (async () => {
+      try {
+        const searchRes = await apiClient.searchInstruments(selectedSymbol);
+        const match =
+          searchRes.data.find((item) => item.symbol.toUpperCase() === selectedSymbol.toUpperCase()) ??
+          searchRes.data[0];
+        if (!match) {
+          if (!cancelled) {
+            setCandles([]);
+            setChartMeta(`No instrument found for ${selectedSymbol}`);
+          }
+          return;
+        }
+        const stepMs = INTERVAL_MS[chartInterval];
+        const toMs = Math.floor(Date.now() / stepMs) * stepMs;
+        const fromMs = toMs - INTERVAL_LOOKBACK_DAYS[chartInterval] * 24 * 60 * 60_000;
+        const res = await apiClient.getInstrumentCandles(match.id, chartInterval, {
+          from: new Date(fromMs).toISOString(),
+          to: new Date(toMs).toISOString(),
+        });
+        if (!cancelled) {
+          setCandles(res.data.candles);
+          setChartMeta(`${res.data.source} • ${res.data.label} (${res.data.candles.length} bars)`);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCandles([]);
+          setChartMeta((err as Error).message);
+        }
       }
-      return next;
-    });
-  }, [overview]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSymbol, chartInterval]);
 
   const totalBreadth = overview
     ? Math.max(1, overview.breadth.advances + overview.breadth.declines + overview.breadth.unchanged)
     : 1;
   const advPct = overview ? Math.round((overview.breadth.advances / totalBreadth) * 100) : 50;
-  const activeIdx = overview?.indices.find((i) => i.symbol === selectedIndex);
-  const chartColor = (activeIdx?.change ?? 0) >= 0 ? colors.bullish : colors.bearish;
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
@@ -185,7 +229,7 @@ export default function HomePage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
             {overview.indices.map((idx) => {
               const up = idx.change >= 0;
-              const selected = selectedIndex === idx.symbol;
+              const selected = selectedSymbol === idx.symbol;
               return (
                 <div
                   key={idx.symbol}
@@ -203,11 +247,7 @@ export default function HomePage() {
                     cursor: 'pointer',
                     transition: 'border-color 0.15s ease, transform 0.12s ease',
                   }}
-                  onClick={() => {
-                    if (idx.symbol === 'NIFTY' || idx.symbol === 'BANKNIFTY' || idx.symbol === 'SENSEX') {
-                      setSelectedIndex(idx.symbol);
-                    }
-                  }}
+                  onClick={() => setSelectedSymbol(idx.symbol)}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700, letterSpacing: '0.03em' }}>
@@ -250,10 +290,31 @@ export default function HomePage() {
           </div>
 
           <Card
-            title={`${selectedIndex} — Market Snapshot`}
-            subtitle={activeIdx ? `Last: ${activeIdx.lastPrice.toLocaleString('en-IN')} • Click any index card above to switch` : undefined}
+            title={`${selectedSymbol} — Real Candlestick Chart`}
+            subtitle={`${chartMeta} • Click any index or stock below to load its chart`}
           >
-            <LiveAreaChart points={history[selectedIndex] ?? []} color={chartColor} height={170} />
+            <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+              {[CandleInterval.M5, CandleInterval.M15, CandleInterval.H1, CandleInterval.D1].map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setChartInterval(tf)}
+                  style={{
+                    padding: '5px 11px',
+                    borderRadius: 6,
+                    border: `1px solid ${chartInterval === tf ? colors.brandPrimary : colors.borderSubtle}`,
+                    backgroundColor: chartInterval === tf ? colors.brandPrimary : 'transparent',
+                    color: chartInterval === tf ? '#fff' : colors.textPrimary,
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+            <CandlestickChart candles={candles} height={340} />
           </Card>
 
           <Card title="Today's movers" subtitle={'Change % of tracked stocks • ' + overview.freshness}>
@@ -381,16 +442,22 @@ export default function HomePage() {
                     .filter((s) => indexFilter === 'ALL' || s.indices.includes(indexFilter))
                     .filter((s) => !stockSearch.trim() || s.symbol.includes(stockSearch.trim().toUpperCase()))
                     .map((s) => (
-                      <div
+                      <button
                         key={s.symbol}
+                        type="button"
+                        onClick={() => setSelectedSymbol(s.symbol)}
                         style={{
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
                           padding: '9px 11px',
                           borderRadius: 8,
-                          backgroundColor: colors.bgElevated,
+                          backgroundColor: selectedSymbol === s.symbol ? 'rgba(59, 130, 246, 0.18)' : colors.bgElevated,
+                          border: `1px solid ${selectedSymbol === s.symbol ? colors.brandPrimary : 'transparent'}`,
+                          color: colors.textPrimary,
                           fontSize: '0.84rem',
+                          cursor: 'pointer',
+                          textAlign: 'left',
                         }}
                       >
                         <div>
@@ -404,7 +471,7 @@ export default function HomePage() {
                             {s.changePercent}%
                           </div>
                         </div>
-                      </div>
+                      </button>
                     ))}
                 </div>
               </div>
