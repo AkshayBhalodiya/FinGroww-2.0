@@ -94,7 +94,7 @@ export class LiveMarketDataAdapter {
 
   private async fetchQuote(apiSymbol: string): Promise<YahooChartMeta | null> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 2500);
     try {
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(apiSymbol)}?interval=1m&range=1d`;
       const res = await fetch(url, {
@@ -111,6 +111,16 @@ export class LiveMarketDataAdapter {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private async fetchBatched<T>(items: T[], batchSize: number, fn: (item: T) => Promise<YahooChartMeta | null>): Promise<Array<YahooChartMeta | null>> {
+    const results: Array<YahooChartMeta | null> = [];
+    for (let i = 0; i < items.length; i += batchSize) {
+      const slice = items.slice(i, i + batchSize);
+      const batchRes = await Promise.all(slice.map(fn));
+      results.push(...batchRes);
+    }
+    return results;
   }
 
   /**
@@ -159,7 +169,7 @@ export class LiveMarketDataAdapter {
         timestamp: new Date().toISOString(),
       };
     }
-    const cacheTtlMs = process.env.NODE_ENV === 'test' ? 0 : 10000;
+    const cacheTtlMs = process.env.NODE_ENV === 'test' ? 0 : 15000;
     if (cacheTtlMs > 0 && this.lastOverview && Date.now() - this.lastFetchedAt < cacheTtlMs) {
       return this.lastOverview;
     }
@@ -167,9 +177,12 @@ export class LiveMarketDataAdapter {
 
     this.inflight = (async () => {
       try {
-        const [indexResults, stockResults] = await Promise.all([
-          Promise.all(INDEX_SYMBOLS.map((s) => this.fetchQuote(s.apiSymbol))),
-          Promise.all(STOCK_SYMBOLS.map((s) => this.fetchQuote(s.apiSymbol))),
+        const [indexResults, stockResults] = await Promise.race([
+          Promise.all([
+            Promise.all(INDEX_SYMBOLS.map((s) => this.fetchQuote(s.apiSymbol))),
+            this.fetchBatched(STOCK_SYMBOLS, 15, (s) => this.fetchQuote(s.apiSymbol)),
+          ]),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Overview fetch timeout')), 6000)),
         ]);
 
         const now = new Date().toISOString();
