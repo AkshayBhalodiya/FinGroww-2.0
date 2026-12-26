@@ -57,51 +57,54 @@ export function useLiveMarket(): LiveMarketContextValue {
 
 const navGroups = [
   {
-    label: 'Core Workspace',
+    label: '1. Market',
     items: [
       { href: '/', label: 'Market Overview', icon: Activity },
-      { href: '/trade-desk', label: 'AI Trade Desk', icon: Zap },
-      { href: '/my-trades', label: 'My Trade Desk', icon: Briefcase },
       { href: '/watchlists', label: 'Watchlists', icon: Bookmark },
-      { href: '/alerts', label: 'Alerts & Inbox', icon: Bell },
-      { href: '/capital-guard', label: 'CapitalGuard', icon: ShieldCheck },
+      { href: '/news', label: 'News & Events', icon: Newspaper },
     ],
   },
   {
-    label: 'Intelligence',
+    label: '2. Trade & Research',
     items: [
-      { href: '/scanners', label: 'Market Scanners', icon: Radar },
-      { href: '/screeners', label: 'Screeners', icon: SlidersHorizontal },
-      { href: '/options', label: 'Options & Payoff', icon: Layers },
-      { href: '/mutual-funds', label: 'Mutual Funds', icon: PieChart },
-      { href: '/ipo', label: 'IPOs', icon: Rocket },
-      { href: '/portfolio', label: 'Portfolio Health', icon: HeartPulse },
-      { href: '/news', label: 'News & Events', icon: Newspaper },
-      { href: '/results', label: 'Results', icon: BarChart3 },
-      { href: '/academy', label: 'Academy', icon: GraduationCap },
+      { href: '/trade-desk', label: 'AI Trade Signals', icon: Zap },
+      { href: '/screeners', label: 'Stock Screeners', icon: SlidersHorizontal },
+      { href: '/options', label: 'Options Chain', icon: Layers },
+      { href: '/capital-guard', label: 'Position Calculator', icon: ShieldCheck },
       { href: '/assistant', label: 'AI Assistant', icon: Bot },
     ],
   },
   {
-    label: 'Simulation & Review',
+    label: '3. Practice & Track',
     items: [
       { href: '/paper-trading', label: 'Paper Trading', icon: Wallet },
-      { href: '/replay', label: 'Trade Replay', icon: PlayCircle },
+      { href: '/my-trades', label: 'My Trades', icon: Briefcase },
+      { href: '/portfolio', label: 'Portfolio Health', icon: HeartPulse },
       { href: '/backtesting', label: 'Backtesting', icon: FlaskConical },
-      { href: '/journal', label: 'TradeJournal', icon: BookOpen },
-      { href: '/coach', label: 'AI Coach', icon: Award },
     ],
   },
   {
-    label: 'Ecosystem & Plans',
+    label: '4. Account & Help',
     items: [
+      { href: '/alerts', label: 'Alerts', icon: Bell },
       { href: '/brokers', label: 'Brokers & Tax', icon: Link2 },
-      { href: '/subscriptions', label: 'Plans & Billing', icon: CreditCard },
-      { href: '/account', label: 'Account & Privacy', icon: UserCog },
+      { href: '/account', label: 'Account & 2FA', icon: UserCog },
       { href: '/support', label: 'Support Desk', icon: LifeBuoy },
-      { href: '/admin', label: 'Admin & Flags', icon: ShieldCheck },
     ],
   },
+];
+
+const moreToolItems = [
+  { href: '/scanners', label: 'Custom Scanners', icon: Radar },
+  { href: '/replay', label: 'Trade Replay', icon: PlayCircle },
+  { href: '/journal', label: 'Trade Journal', icon: BookOpen },
+  { href: '/coach', label: 'AI Coach', icon: Award },
+  { href: '/mutual-funds', label: 'Mutual Funds', icon: PieChart },
+  { href: '/ipo', label: 'IPOs', icon: Rocket },
+  { href: '/results', label: 'Quarterly Results', icon: BarChart3 },
+  { href: '/academy', label: 'Academy', icon: GraduationCap },
+  { href: '/subscriptions', label: 'Plans & Billing', icon: CreditCard },
+  { href: '/admin', label: 'Admin & Flags', icon: ShieldCheck },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -113,6 +116,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<InstrumentItem[]>([]);
   const [alertToast, setAlertToast] = useState<string | null>(null);
+  const [showMoreTools, setShowMoreTools] = useState(() => moreToolItems.some((item) => item.href === pathname));
 
   useEffect(() => {
     setSignedIn(Boolean(window.localStorage.getItem('atp_access_token')));
@@ -227,6 +231,50 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           ))}
+
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowMoreTools((prev) => !prev)}
+              style={{
+                width: '100%',
+                textAlign: 'left',
+                background: 'transparent',
+                border: 'none',
+                color: colors.textMuted,
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
+                padding: '6px 10px',
+                cursor: 'pointer',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <span>More Tools</span>
+              <span>{showMoreTools ? '−' : '+'}</span>
+            </button>
+            {showMoreTools && (
+              <div style={{ display: 'grid', gap: 2 }}>
+                {moreToolItems.map((item) => {
+                  const active = pathname === item.href;
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`nav-item ${active ? 'nav-item-active' : ''}`}
+                    >
+                      <Icon size={15} />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: `1px solid ${colors.borderSubtle}` }}>
             {signedIn ? (

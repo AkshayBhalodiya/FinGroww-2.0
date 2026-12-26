@@ -118,40 +118,63 @@ export default function HomePage() {
 
       <TelegramBanner />
 
-      <nav className="dashboard-shortcuts" aria-label="Market workspace shortcuts">
+      <section
+        aria-label="Getting started flow"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: 12,
+        }}
+      >
         {[
-          { href: '/portfolio', title: 'Portfolio', detail: 'Holdings & risk', Icon: Briefcase },
-          { href: '/options', title: 'Options', detail: 'Chain & payoff', Icon: Layers },
-          { href: '/screeners', title: 'Screeners', detail: 'Ready-made scans', Icon: Filter },
-          { href: '/mutual-funds', title: 'Mutual funds', detail: 'Score & red flags', Icon: PieChart },
-          { href: '/ipo', title: 'IPOs', detail: 'Open & upcoming', Icon: Rocket },
-          { href: '/results', title: 'Results', detail: 'Quarterly earnings', Icon: BarChart2 },
-          { href: '/academy', title: 'Academy', detail: 'Learn & quiz', Icon: GraduationCap },
-          { href: '/news', title: 'News', detail: 'Market updates', Icon: Newspaper },
-          { href: '/scanners', title: 'Custom scans', detail: 'Build your own', Icon: ScanSearch },
-          { href: '/watchlists', title: 'Watchlist', detail: 'Track symbols', Icon: Bookmark },
-        ].map(({ href, title, detail, Icon }) => (
-          <Link key={href} href={href} className="dashboard-shortcut">
-            <div
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: 8,
-                backgroundColor: 'rgba(59, 130, 246, 0.14)',
-                color: '#60a5fa',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: 4,
-              }}
-            >
-              <Icon size={15} />
+          {
+            step: 'Step 1 · Market',
+            title: 'Check Live Prices & Watchlist',
+            desc: 'Track NIFTY 50, BANK NIFTY, and SENSEX live prices below or save your favorite stocks.',
+            href: '/watchlists',
+            cta: 'Open Watchlists',
+            Icon: Bookmark,
+          },
+          {
+            step: 'Step 2 · Research',
+            title: 'Find Trades & Size Risk',
+            desc: 'Explore AI Trade Signals, run Stock Screeners, and calculate safe quantity before entering.',
+            href: '/capital-guard',
+            cta: 'Position Calculator',
+            Icon: Filter,
+          },
+          {
+            step: 'Step 3 · Execute',
+            title: 'Practice or Track Portfolio',
+            desc: 'Test strategies risk-free in Paper Trading or review your holdings in Portfolio Health.',
+            href: '/paper-trading',
+            cta: 'Open Paper Trading',
+            Icon: Briefcase,
+          },
+        ].map(({ step, title, desc, href, cta, Icon }) => (
+          <div
+            key={step}
+            style={{
+              padding: 16,
+              borderRadius: 12,
+              backgroundColor: 'rgba(13, 20, 36, 0.85)',
+              border: `1px solid ${colors.borderSubtle}`,
+              display: 'grid',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#60a5fa', fontSize: '0.76rem', fontWeight: 700, textTransform: 'uppercase' }}>
+              <Icon size={14} />
+              <span>{step}</span>
             </div>
-            <strong>{title}</strong>
-            <span>{detail}</span>
-          </Link>
+            <div style={{ fontWeight: 700, fontSize: '0.96rem', color: colors.textPrimary }}>{title}</div>
+            <div style={{ fontSize: '0.82rem', color: colors.textSecondary, lineHeight: 1.45 }}>{desc}</div>
+            <Link href={href} style={{ fontSize: '0.82rem', fontWeight: 600, color: '#60a5fa', textDecoration: 'none', marginTop: 2 }}>
+              {cta} →
+            </Link>
+          </div>
         ))}
-      </nav>
+      </section>
 
       {!overview ? (
         <Card>
