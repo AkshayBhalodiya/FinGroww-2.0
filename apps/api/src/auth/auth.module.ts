@@ -8,9 +8,11 @@ import { OtpChallenge, OtpChallengeSchema } from '../database/schemas/otp-challe
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtAuthGuard, RolesGuard } from '../common/guards/auth.guards';
+import { MfaModule } from '../mfa/mfa.module';
 
 @Module({
   imports: [
+    MfaModule,
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
       { name: AuthSession.name, schema: AuthSessionSchema },

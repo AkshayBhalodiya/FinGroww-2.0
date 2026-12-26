@@ -56,6 +56,13 @@ export class LoginDto {
   @IsString()
   @MaxLength(100)
   deviceName?: string;
+
+  @ApiPropertyOptional({ description: 'Required when MFA is on: a 6-digit code or an unused recovery code' })
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(16)
+  mfaCode?: string;
 }
 
 export class RefreshTokenDto {

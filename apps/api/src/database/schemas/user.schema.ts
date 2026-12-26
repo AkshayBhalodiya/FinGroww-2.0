@@ -39,6 +39,18 @@ export class User {
   @Prop({ default: false })
   mfaEnabled!: boolean;
 
+  /** TOTP secret, AES-256-GCM encrypted with MFA_ENCRYPTION_KEY (Phase 3 D3). Never returned by the API. */
+  @Prop()
+  mfaSecretEncrypted?: string;
+
+  /** Last accepted TOTP step; a code at or before it is a replay (Phase 3 D2). */
+  @Prop()
+  mfaLastStep?: number;
+
+  /** SHA-256 hashes of unused recovery codes (Phase 3 D3). */
+  @Prop({ type: [String], default: [] })
+  mfaRecoveryCodeHashes!: string[];
+
   /** Set when the user asks for account deletion; processed by staff after the retention check. */
   @Prop()
   deletionRequestedAt?: Date;

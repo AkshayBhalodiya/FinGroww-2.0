@@ -25,6 +25,7 @@ import { User, UserDocument } from '../database/schemas/user.schema';
 import { AuthSession, AuthSessionDocument } from '../database/schemas/auth-session.schema';
 import { OtpChallenge, OtpChallengeDocument } from '../database/schemas/otp-challenge.schema';
 import { AuditService } from '../audit/audit.service';
+import { MfaService } from '../mfa/mfa.service';
 import { LoginDto, RefreshTokenDto, RegisterDto, VerifyOtpDto } from './dto/auth.dto';
 
 export interface RequestContext {
@@ -44,6 +45,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly auditService: AuditService,
+    private readonly mfa: MfaService,
   ) {}
 
   hashToken(token: string): string {
@@ -272,6 +274,24 @@ export class AuthService {
         code: 'ACCOUNT_NOT_VERIFIED',
         message: 'Please verify your OTP to activate the account before signing in',
       });
+    }
+
+    // Phase 3 Task 4: MFA step-up. A TOTP code or an unused recovery code is required when MFA is on.
+    if (user.mfaEnabled) {
+      if (!dto.mfaCode) {
+        throw new UnauthorizedException({ code: 'MFA_REQUIRED', message: 'Enter your authenticator code' });
+      }
+      if (!(await this.mfa.verifyLoginCode(user, dto.mfaCode))) {
+        await this.auditService.record({
+          actorId: user._id.toString(),
+          action: 'AUTH_LOGIN_MFA_FAILED',
+          targetType: 'User',
+          targetId: user._id.toString(),
+          traceId: ctx.traceId,
+          ipAddress: ctx.ipAddress,
+        });
+        throw new UnauthorizedException({ code: 'INVALID_MFA_CODE', message: 'Invalid authenticator or recovery code' });
+      }
     }
 
     const tokens = await this.issueTokensForUser(user, dto.deviceName ?? 'Web/Mobile Client', ctx);

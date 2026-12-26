@@ -10,6 +10,8 @@ import { AuthSession } from '../database/schemas/auth-session.schema';
 import { OtpChallenge } from '../database/schemas/otp-challenge.schema';
 import { AuditService } from '../audit/audit.service';
 import { UserRole, UserStatus } from '@atp/types';
+import { MfaService } from '../mfa/mfa.service';
+import * as bcryptjs from 'bcryptjs';
 
 describe('AuthService', () => {
   let authService: AuthService;
@@ -35,6 +37,8 @@ describe('AuthService', () => {
     record: jest.fn(),
   };
 
+  const mockMfa = { verifyLoginCode: jest.fn() };
+
   beforeEach(async () => {
     jest.clearAllMocks();
     const moduleRef = await Test.createTestingModule({
@@ -54,6 +58,7 @@ describe('AuthService', () => {
           },
         },
         { provide: AuditService, useValue: mockAuditService },
+        { provide: MfaService, useValue: mockMfa },
       ],
     }).compile();
 
@@ -151,5 +156,45 @@ describe('AuthService', () => {
       authService.resetPassword({ email: 'me@x.com', code: '123456', newPassword: 'NewPass!1234' }, { traceId: 't' } as never),
     ).rejects.toMatchObject({ response: { code: 'OTP_MISMATCH' } });
     expect(save).toHaveBeenCalled();
+  });
+  describe('Phase 3 Task 4: MFA step-up at login', () => {
+    const password = 'Correct#Horse9';
+    const ctx = { ipAddress: '127.0.0.1', traceId: 'trace-mfa' };
+    const mfaUser = () => ({
+      _id: new Types.ObjectId(),
+      email: 'trader@example.com',
+      passwordHash: bcryptjs.hashSync(password, 4),
+      displayName: 'Trader',
+      role: UserRole.FREE,
+      status: UserStatus.ACTIVE,
+      mfaEnabled: true,
+      emailVerified: true,
+      mobileVerified: false,
+      timezone: 'Asia/Kolkata',
+      preferredLanguage: 'en',
+    });
+
+    it('asks for the authenticator code when MFA is on (MFA_REQUIRED)', async () => {
+      mockUserModel.findOne.mockResolvedValue(mfaUser());
+      await expect(authService.login({ email: 'trader@example.com', password } as never, ctx)).rejects.toMatchObject({
+        response: { code: 'MFA_REQUIRED' },
+      });
+    });
+
+    it('rejects a wrong authenticator code (INVALID_MFA_CODE)', async () => {
+      mockUserModel.findOne.mockResolvedValue(mfaUser());
+      mockMfa.verifyLoginCode.mockResolvedValue(false);
+      await expect(
+        authService.login({ email: 'trader@example.com', password, mfaCode: '000000' } as never, ctx),
+      ).rejects.toMatchObject({ response: { code: 'INVALID_MFA_CODE' } });
+    });
+
+    it('signs in with a correct authenticator code', async () => {
+      mockUserModel.findOne.mockResolvedValue(mfaUser());
+      mockMfa.verifyLoginCode.mockResolvedValue(true);
+      mockSessionModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
+      const res = await authService.login({ email: 'trader@example.com', password, mfaCode: '123456' } as never, ctx);
+      expect(res.tokens.accessToken).toBe('signed-access-jwt');
+    });
   });
 });
