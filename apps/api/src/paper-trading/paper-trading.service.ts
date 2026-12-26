@@ -21,6 +21,7 @@ import { realisedLossToday } from './daily-risk';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
+import { toTradesCsv, TradeCsvRow } from './paper-csv';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -463,6 +464,23 @@ export class PaperTradingService {
       actualCash,
       balanced: expectedCash === actualCash,
     };
+  }
+
+  /** Filled orders of one owned account as CSV (P11). Paper-only; every row is labelled SIMULATED. */
+  async exportTradesCsv(userId: string, accountId: string): Promise<string> {
+    await this.getOwnedAccount(userId, accountId);
+    const orders = await this.orderModel
+      .find({ accountId: new Types.ObjectId(accountId), status: 'FILLED' })
+      .sort({ createdAt: 1 });
+    const rows: TradeCsvRow[] = orders.map((order) => ({
+      symbol: order.symbol,
+      side: order.side,
+      quantity: order.quantity,
+      price: order.fillPrice ?? order.requestedPrice,
+      fees: order.charges,
+      filledAt: ((order as unknown as { updatedAt?: Date }).updatedAt ?? order.createdAt).toISOString(),
+    }));
+    return toTradesCsv(rows);
   }
 
   async listFills(userId: string, accountId: string) {

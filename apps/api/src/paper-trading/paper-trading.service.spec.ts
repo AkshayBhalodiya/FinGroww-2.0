@@ -571,4 +571,29 @@ describe('PaperTradingService', () => {
       expect(mockOrderModel.create).not.toHaveBeenCalled();
     });
   });
+
+  describe('exportTradesCsv', () => {
+    const header = 'symbol,side,quantity,price,fees,filledAt,label';
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+
+    it('returns the header and one row per filled order of the owned account', async () => {
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 0, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.find.mockReturnValue({
+        sort: jest.fn().mockResolvedValue([
+          { symbol: 'RELIANCE', side: 'BUY', quantity: 10, fillPrice: 1000, requestedPrice: 1000, charges: 20, createdAt: new Date('2026-12-26T04:00:00Z') },
+        ]),
+      });
+
+      const csv = await service.exportTradesCsv(userId.toString(), accountId.toString());
+
+      expect(csv.trimEnd().split('\r\n')).toEqual([header, 'RELIANCE,BUY,10,1000,20,2026-12-26T04:00:00.000Z,SIMULATED']);
+    });
+
+    it('rejects an account owned by another user', async () => {
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId: new Types.ObjectId(), version: 1 });
+
+      await expect(service.exportTradesCsv(userId.toString(), accountId.toString())).rejects.toMatchObject({ response: { code: 'FORBIDDEN_PAPER_ACCOUNT' } });
+    });
+  });
 });

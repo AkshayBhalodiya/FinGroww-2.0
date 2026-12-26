@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
@@ -73,6 +74,15 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Cancel open simulated order (completed orders cannot be cancelled)' })
   deleteOrder(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
     return this.paperService.cancelOrder(req.user.sub, id);
+  }
+
+  /** Sent with @Res so the global envelope interceptor does not wrap the CSV text in JSON. */
+  @Get('export/trades.csv')
+  @ApiOperation({ summary: 'Export filled simulated trades of one owned account as CSV' })
+  exportTrades(@Req() req: { user: AuthenticatedUser }, @Query('accountId') accountId: string, @Res() res: Response) {
+    return this.paperService.exportTradesCsv(req.user.sub, accountId).then((csv) => {
+      res.type('text/csv; charset=utf-8').attachment('paper-trades.csv').send(csv);
+    });
   }
 
   @Get('fills')
