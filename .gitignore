@@ -28,8 +28,3 @@ Thumbs.db
 # Coverage & test artifacts
 coverage/
 .nyc_output/
-
-# Emitted next to worker sources when apps/api specs import them (tsconfig.base declaration:true)
-apps/worker/src/*.js
-apps/worker/src/*.js.map
-apps/worker/src/*.d.ts

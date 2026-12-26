@@ -1,7 +1,6 @@
 import mongoose, { Connection, Types } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-// The worker job lives in apps/worker (no test runner there, and no new packages allowed), so the spec sits here.
-import { DELETION_GRACE_DAYS, runAccountDeletion } from '../../../worker/src/account-deletion';
+import { DELETION_GRACE_DAYS, runAccountDeletion } from './account-deletion.job';
 
 jest.setTimeout(180_000);
 

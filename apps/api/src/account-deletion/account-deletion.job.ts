@@ -1,4 +1,6 @@
-import type { Db, ObjectId } from 'mongodb';
+import type { Connection, Types } from 'mongoose';
+
+type Db = NonNullable<Connection['db']>;
 
 /** Grace period between a deletion request and the hard delete (Phase 3 D4). */
 export const DELETION_GRACE_DAYS = 14;
@@ -37,7 +39,9 @@ export const USER_SCOPED_COLLECTIONS = [
   'watchlists',
 ] as const;
 
-async function cascadeDelete(db: Db, userId: ObjectId): Promise<void> {
+type UserId = Types.ObjectId;
+
+async function cascadeDelete(db: Db, userId: UserId, now: Date): Promise<boolean> {
   const accounts = await db.collection('paperAccounts').find({ userId }, { projection: { _id: 1 } }).toArray();
   const accountIds = accounts.map((a) => a._id);
   if (accountIds.length > 0) {
@@ -47,14 +51,17 @@ async function cascadeDelete(db: Db, userId: ObjectId): Promise<void> {
   for (const collection of USER_SCOPED_COLLECTIONS) {
     await db.collection(collection).deleteMany({ userId });
   }
-  await db.collection('users').deleteOne({ _id: userId });
-  // No email, name or other personal data in the audit record.
+  const removed = await db.collection('users').deleteOne({ _id: userId });
+  if (removed.deletedCount !== 1) return false;
+  // No email, name or other personal data in the audit record. Written only by the call that removed the user,
+  // so two API instances running the job cannot both record it.
   await db.collection('auditLogs').insertOne({
     action: 'ACCOUNT_HARD_DELETED',
     targetType: 'User',
     targetId: userId.toString(),
-    createdAt: new Date(),
+    createdAt: now,
   });
+  return true;
 }
 
 /**
@@ -70,11 +77,10 @@ export async function runAccountDeletion(db: Db, now: Date = new Date()): Promis
   let skipped = 0;
   for (const { _id } of due) {
     const stillDue = await users.findOne({ _id, deletionRequestedAt: { $lte: cutoff } }, { projection: { _id: 1 } });
-    if (!stillDue) {
+    if (!stillDue || !(await cascadeDelete(db, _id as UserId, now))) {
       skipped += 1;
       continue;
     }
-    await cascadeDelete(db, _id);
     deleted += 1;
   }
   return { deleted, skipped };

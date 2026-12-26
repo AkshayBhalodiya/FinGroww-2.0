@@ -19,6 +19,7 @@ import { WatchlistsModule } from './watchlists/watchlists.module';
 import { AlertsModule } from './alerts/alerts.module';
 import { JournalModule } from './journal/journal.module';
 import { AdminModule } from './admin/admin.module';
+import { AccountDeletionModule } from './account-deletion/account-deletion.module';
 import { ScannersModule } from './scanners/scanners.module';
 import { OptionsModule } from './options/options.module';
 import { AssistantModule } from './assistant/assistant.module';
@@ -83,6 +84,7 @@ import { HomeModule } from './home/home.module';
     AlertsModule,
     JournalModule,
     AdminModule,
+    AccountDeletionModule,
     ScannersModule,
     OptionsModule,
     AssistantModule,
