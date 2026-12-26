@@ -6,6 +6,8 @@ export type RealtimeEvent =
   | 'setup.status.changed'
   | 'scanner.run.progress'
   | 'paper.order.updated'
+  | 'paper.session'
+  | 'paper.signal'
   | 'broker.order.updated'
   | 'market.quote.updated'
   | 'notification.created'

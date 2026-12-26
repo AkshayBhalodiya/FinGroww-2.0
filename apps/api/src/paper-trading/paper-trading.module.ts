@@ -22,5 +22,6 @@ import { RiskModule } from '../risk/risk.module';
   ],
   controllers: [PaperTradingController],
   providers: [PaperTradingService],
+  exports: [PaperTradingService],
 })
 export class PaperTradingModule {}

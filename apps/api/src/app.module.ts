@@ -28,6 +28,7 @@ import { NewsModule } from './news/news.module';
 import { PortfolioModule } from './portfolio/portfolio.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { PaperTradingModule } from './paper-trading/paper-trading.module';
+import { PaperAutomationModule } from './paper-automation/paper-automation.module';
 import { ReplayModule } from './replay/replay.module';
 import { BacktestingModule } from './backtesting/backtesting.module';
 import { CoachModule } from './coach/coach.module';
@@ -94,6 +95,7 @@ import { HomeModule } from './home/home.module';
     PortfolioModule,
     SubscriptionsModule,
     PaperTradingModule,
+    PaperAutomationModule,
     ReplayModule,
     BacktestingModule,
     CoachModule,
