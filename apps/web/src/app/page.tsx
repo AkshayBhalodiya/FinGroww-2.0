@@ -226,65 +226,72 @@ export default function HomePage() {
         </Card>
       ) : (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(6, minmax(150px, 1fr))',
+              gap: 10,
+              overflowX: 'auto',
+              paddingBottom: 4,
+            }}
+          >
             {overview.indices.map((idx) => {
               const up = idx.change >= 0;
-              const selected = selectedSymbol === idx.symbol;
               return (
-                <div
+                <Link
                   key={idx.symbol}
+                  href={`/chart/${encodeURIComponent(idx.symbol)}`}
                   className="tabular-nums"
                   style={{
-                    padding: 18,
-                    borderRadius: 14,
-                    background: selected
-                      ? 'linear-gradient(145deg, rgba(59, 130, 246, 0.14), rgba(13, 20, 36, 0.92))'
-                      : 'rgba(13, 20, 36, 0.85)',
+                    padding: '13px 14px',
+                    borderRadius: 12,
+                    background: 'rgba(13, 20, 36, 0.85)',
                     backdropFilter: 'blur(12px)',
-                    border: `1px solid ${selected ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                    border: '1px solid var(--border-subtle)',
                     display: 'grid',
-                    gap: 8,
-                    cursor: 'pointer',
+                    gap: 6,
+                    textDecoration: 'none',
+                    color: 'inherit',
                     transition: 'border-color 0.15s ease, transform 0.12s ease',
                   }}
-                  onClick={() => setSelectedSymbol(idx.symbol)}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700, letterSpacing: '0.03em' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 700, letterSpacing: '0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {idx.name}
                     </span>
                     <span
                       style={{
-                        fontSize: '0.66rem',
+                        fontSize: '0.6rem',
                         fontWeight: 700,
-                        padding: '2px 8px',
+                        padding: '2px 6px',
                         borderRadius: 999,
                         backgroundColor: 'rgba(59, 130, 246, 0.16)',
                         color: '#60a5fa',
+                        flexShrink: 0,
                       }}
                     >
                       {idx.freshness}
                     </span>
                   </div>
-                  <div style={{ fontSize: '1.75rem', fontWeight: 800, letterSpacing: '-0.03em' }}>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, letterSpacing: '-0.03em' }}>
                     {idx.lastPrice.toLocaleString('en-IN')}
                   </div>
                   <div
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: 5,
-                      fontSize: '0.86rem',
+                      gap: 4,
+                      fontSize: '0.78rem',
                       fontWeight: 600,
                       color: up ? 'var(--bullish)' : 'var(--bearish)',
                     }}
                   >
-                    {up ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
+                    {up ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
                     {up ? '+' : ''}
                     {idx.change} ({up ? '+' : ''}
                     {idx.changePercent}%)
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>
@@ -442,22 +449,20 @@ export default function HomePage() {
                     .filter((s) => indexFilter === 'ALL' || s.indices.includes(indexFilter))
                     .filter((s) => !stockSearch.trim() || s.symbol.includes(stockSearch.trim().toUpperCase()))
                     .map((s) => (
-                      <button
+                      <Link
                         key={s.symbol}
-                        type="button"
-                        onClick={() => setSelectedSymbol(s.symbol)}
+                        href={`/chart/${encodeURIComponent(s.symbol)}`}
                         style={{
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
                           padding: '9px 11px',
                           borderRadius: 8,
-                          backgroundColor: selectedSymbol === s.symbol ? 'rgba(59, 130, 246, 0.18)' : colors.bgElevated,
-                          border: `1px solid ${selectedSymbol === s.symbol ? colors.brandPrimary : 'transparent'}`,
+                          backgroundColor: colors.bgElevated,
+                          border: '1px solid transparent',
                           color: colors.textPrimary,
+                          textDecoration: 'none',
                           fontSize: '0.84rem',
-                          cursor: 'pointer',
-                          textAlign: 'left',
                         }}
                       >
                         <div>
@@ -471,7 +476,7 @@ export default function HomePage() {
                             {s.changePercent}%
                           </div>
                         </div>
-                      </button>
+                      </Link>
                     ))}
                 </div>
               </div>
