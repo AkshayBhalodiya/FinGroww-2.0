@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException, OnModuleIni
 import { InjectModel } from '@nestjs/mongoose';
 import { DailyCandlesService } from '../market-data/daily-candles.service';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
+import { FNO_UNIVERSE } from '../market-overview/fno-universe';
 import { computeLevels, LevelsResult } from './levels';
 import { Model, Types } from 'mongoose';
 import {
@@ -68,27 +69,7 @@ export class InstrumentsService implements OnModuleInit {
       { exchange: 'NSE', symbol: 'INDIAVIX', name: 'India VIX Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 1, tickSize: 0.01 },
       { exchange: 'NSE', symbol: 'FINNIFTY', name: 'Nifty Financial Services Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 65, tickSize: 0.05 },
       { exchange: 'NSE', symbol: 'MIDCP50', name: 'Nifty Midcap 50 Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 50, tickSize: 0.05 },
-      ...[
-        ['ADANIENT', 'Adani Enterprises Ltd'], ['ADANIPORTS', 'Adani Ports & SEZ Ltd'], ['APOLLOHOSP', 'Apollo Hospitals Enterprise Ltd'],
-        ['ASIANPAINT', 'Asian Paints Ltd'], ['AUBANK', 'AU Small Finance Bank Ltd'], ['AXISBANK', 'Axis Bank Ltd'],
-        ['BAJAJ-AUTO', 'Bajaj Auto Ltd'], ['BAJAJFINSV', 'Bajaj Finserv Ltd'], ['BAJFINANCE', 'Bajaj Finance Ltd'],
-        ['BANDHANBNK', 'Bandhan Bank Ltd'], ['BANKBARODA', 'Bank of Baroda'], ['BEL', 'Bharat Electronics Ltd'],
-        ['BHARTIARTL', 'Bharti Airtel Ltd'], ['BPCL', 'Bharat Petroleum Corp Ltd'], ['BRITANNIA', 'Britannia Industries Ltd'],
-        ['CANBK', 'Canara Bank'], ['CIPLA', 'Cipla Ltd'], ['COALINDIA', 'Coal India Ltd'],
-        ['DRREDDY', 'Dr. Reddy\'s Laboratories Ltd'], ['EICHERMOT', 'Eicher Motors Ltd'], ['FEDERALBNK', 'Federal Bank Ltd'],
-        ['GRASIM', 'Grasim Industries Ltd'], ['HCLTECH', 'HCL Technologies Ltd'], ['HDFCBANK', 'HDFC Bank Ltd'],
-        ['HDFCLIFE', 'HDFC Life Insurance Co Ltd'], ['HEROMOTOCO', 'Hero MotoCorp Ltd'], ['HINDALCO', 'Hindalco Industries Ltd'],
-        ['HINDUNILVR', 'Hindustan Unilever Ltd'], ['ICICIBANK', 'ICICI Bank Ltd'], ['IDFCFIRSTB', 'IDFC First Bank Ltd'],
-        ['INDUSINDBK', 'IndusInd Bank Ltd'], ['INFY', 'Infosys Ltd'], ['ITC', 'ITC Ltd'],
-        ['JSWSTEEL', 'JSW Steel Ltd'], ['KOTAKBANK', 'Kotak Mahindra Bank Ltd'], ['LT', 'Larsen & Toubro Ltd'],
-        ['M&M', 'Mahindra & Mahindra Ltd'], ['MARUTI', 'Maruti Suzuki India Ltd'], ['NESTLEIND', 'Nestle India Ltd'],
-        ['NTPC', 'NTPC Ltd'], ['ONGC', 'Oil & Natural Gas Corp Ltd'], ['PNB', 'Punjab National Bank'],
-        ['POWERGRID', 'Power Grid Corp of India Ltd'], ['RELIANCE', 'Reliance Industries Ltd'], ['SBILIFE', 'SBI Life Insurance Co Ltd'],
-        ['SBIN', 'State Bank of India'], ['SHRIRAMFIN', 'Shriram Finance Ltd'], ['SUNPHARMA', 'Sun Pharmaceutical Industries Ltd'],
-        ['TATACONSUM', 'Tata Consumer Products Ltd'], ['TATAMOTORS', 'Tata Motors Ltd'], ['TATASTEEL', 'Tata Steel Ltd'],
-        ['TCS', 'Tata Consultancy Services Ltd'], ['TECHM', 'Tech Mahindra Ltd'], ['TITAN', 'Titan Company Ltd'],
-        ['TRENT', 'Trent Ltd'], ['ULTRACEMCO', 'UltraTech Cement Ltd'], ['WIPRO', 'Wipro Ltd'], ['ZOMATO', 'Zomato Ltd'],
-      ].map(([symbol, name]) => ({
+      ...FNO_UNIVERSE.map(({ symbol, name }) => ({
         exchange: 'NSE',
         symbol,
         name,
@@ -123,7 +104,7 @@ export class InstrumentsService implements OnModuleInit {
         }
       : {};
 
-    const docs = await this.instrumentModel.find(filter).limit(100).sort({ symbol: 1 });
+    const docs = await this.instrumentModel.find(filter).limit(250).sort({ symbol: 1 });
     return docs.map((d) => this.toItem(d));
   }
 

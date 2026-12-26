@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataFreshness, MarketIndexItem, MarketOverviewData } from '@atp/types';
+import { FNO_UNIVERSE, IndexTag } from './fno-universe';
 
 interface YahooChartMeta {
   symbol: string;
@@ -18,68 +19,12 @@ const INDEX_SYMBOLS = [
   { apiSymbol: '^NSEMDCP50', symbol: 'MIDCP50', name: 'NIFTY MIDCAP 50' },
 ];
 
-type IndexTag = 'NIFTY50' | 'BANKNIFTY' | 'SENSEX';
-
-const STOCK_SYMBOLS: Array<{ apiSymbol: string; symbol: string; indices: IndexTag[] }> = [
-  { apiSymbol: 'ADANIENT.NS', symbol: 'ADANIENT', indices: ['NIFTY50'] },
-  { apiSymbol: 'ADANIPORTS.NS', symbol: 'ADANIPORTS', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'APOLLOHOSP.NS', symbol: 'APOLLOHOSP', indices: ['NIFTY50'] },
-  { apiSymbol: 'ASIANPAINT.NS', symbol: 'ASIANPAINT', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'AUBANK.NS', symbol: 'AUBANK', indices: ['BANKNIFTY'] },
-  { apiSymbol: 'AXISBANK.NS', symbol: 'AXISBANK', indices: ['NIFTY50', 'BANKNIFTY', 'SENSEX'] },
-  { apiSymbol: 'BAJAJ-AUTO.NS', symbol: 'BAJAJ-AUTO', indices: ['NIFTY50'] },
-  { apiSymbol: 'BAJAJFINSV.NS', symbol: 'BAJAJFINSV', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'BAJFINANCE.NS', symbol: 'BAJFINANCE', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'BANDHANBNK.NS', symbol: 'BANDHANBNK', indices: ['BANKNIFTY'] },
-  { apiSymbol: 'BANKBARODA.NS', symbol: 'BANKBARODA', indices: ['BANKNIFTY'] },
-  { apiSymbol: 'BEL.NS', symbol: 'BEL', indices: ['NIFTY50'] },
-  { apiSymbol: 'BHARTIARTL.NS', symbol: 'BHARTIARTL', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'BPCL.NS', symbol: 'BPCL', indices: ['NIFTY50'] },
-  { apiSymbol: 'BRITANNIA.NS', symbol: 'BRITANNIA', indices: ['NIFTY50'] },
-  { apiSymbol: 'CANBK.NS', symbol: 'CANBK', indices: ['BANKNIFTY'] },
-  { apiSymbol: 'CIPLA.NS', symbol: 'CIPLA', indices: ['NIFTY50'] },
-  { apiSymbol: 'COALINDIA.NS', symbol: 'COALINDIA', indices: ['NIFTY50'] },
-  { apiSymbol: 'DRREDDY.NS', symbol: 'DRREDDY', indices: ['NIFTY50'] },
-  { apiSymbol: 'EICHERMOT.NS', symbol: 'EICHERMOT', indices: ['NIFTY50'] },
-  { apiSymbol: 'FEDERALBNK.NS', symbol: 'FEDERALBNK', indices: ['BANKNIFTY'] },
-  { apiSymbol: 'GRASIM.NS', symbol: 'GRASIM', indices: ['NIFTY50'] },
-  { apiSymbol: 'HCLTECH.NS', symbol: 'HCLTECH', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'HDFCBANK.NS', symbol: 'HDFCBANK', indices: ['NIFTY50', 'BANKNIFTY', 'SENSEX'] },
-  { apiSymbol: 'HDFCLIFE.NS', symbol: 'HDFCLIFE', indices: ['NIFTY50'] },
-  { apiSymbol: 'HEROMOTOCO.NS', symbol: 'HEROMOTOCO', indices: ['NIFTY50'] },
-  { apiSymbol: 'HINDALCO.NS', symbol: 'HINDALCO', indices: ['NIFTY50'] },
-  { apiSymbol: 'HINDUNILVR.NS', symbol: 'HINDUNILVR', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'ICICIBANK.NS', symbol: 'ICICIBANK', indices: ['NIFTY50', 'BANKNIFTY', 'SENSEX'] },
-  { apiSymbol: 'IDFCFIRSTB.NS', symbol: 'IDFCFIRSTB', indices: ['BANKNIFTY'] },
-  { apiSymbol: 'INDUSINDBK.NS', symbol: 'INDUSINDBK', indices: ['NIFTY50', 'BANKNIFTY', 'SENSEX'] },
-  { apiSymbol: 'INFY.NS', symbol: 'INFY', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'ITC.NS', symbol: 'ITC', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'JSWSTEEL.NS', symbol: 'JSWSTEEL', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'KOTAKBANK.NS', symbol: 'KOTAKBANK', indices: ['NIFTY50', 'BANKNIFTY', 'SENSEX'] },
-  { apiSymbol: 'LT.NS', symbol: 'LT', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'M&M.NS', symbol: 'M&M', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'MARUTI.NS', symbol: 'MARUTI', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'NESTLEIND.NS', symbol: 'NESTLEIND', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'NTPC.NS', symbol: 'NTPC', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'ONGC.NS', symbol: 'ONGC', indices: ['NIFTY50'] },
-  { apiSymbol: 'PNB.NS', symbol: 'PNB', indices: ['BANKNIFTY'] },
-  { apiSymbol: 'POWERGRID.NS', symbol: 'POWERGRID', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'RELIANCE.NS', symbol: 'RELIANCE', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'SBILIFE.NS', symbol: 'SBILIFE', indices: ['NIFTY50'] },
-  { apiSymbol: 'SBIN.NS', symbol: 'SBIN', indices: ['NIFTY50', 'BANKNIFTY', 'SENSEX'] },
-  { apiSymbol: 'SHRIRAMFIN.NS', symbol: 'SHRIRAMFIN', indices: ['NIFTY50'] },
-  { apiSymbol: 'SUNPHARMA.NS', symbol: 'SUNPHARMA', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'TATACONSUM.NS', symbol: 'TATACONSUM', indices: ['NIFTY50'] },
-  { apiSymbol: 'TATAMOTORS.NS', symbol: 'TATAMOTORS', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'TATASTEEL.NS', symbol: 'TATASTEEL', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'TCS.NS', symbol: 'TCS', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'TECHM.NS', symbol: 'TECHM', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'TITAN.NS', symbol: 'TITAN', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'TRENT.NS', symbol: 'TRENT', indices: ['NIFTY50'] },
-  { apiSymbol: 'ULTRACEMCO.NS', symbol: 'ULTRACEMCO', indices: ['NIFTY50', 'SENSEX'] },
-  { apiSymbol: 'WIPRO.NS', symbol: 'WIPRO', indices: ['NIFTY50'] },
-  { apiSymbol: 'ZOMATO.NS', symbol: 'ZOMATO', indices: ['SENSEX'] },
-];
+const CORE_STOCKS = FNO_UNIVERSE.filter(
+  (s) => s.indices.includes('NIFTY50') || s.indices.includes('BANKNIFTY') || s.indices.includes('SENSEX'),
+);
+const EXTENDED_FNO_STOCKS = FNO_UNIVERSE.filter(
+  (s) => !s.indices.includes('NIFTY50') && !s.indices.includes('BANKNIFTY') && !s.indices.includes('SENSEX'),
+);
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -91,6 +36,9 @@ export class LiveMarketDataAdapter {
   private lastOverview: MarketOverviewData | null = null;
   private lastFetchedAt = 0;
   private inflight: Promise<MarketOverviewData> | null = null;
+  private readonly extendedCache = new Map<string, { symbol: string; lastPrice: number; changePercent: number; indices: IndexTag[] }>();
+  private extendedRefreshing = false;
+  private extendedLastAt = 0;
 
   private async fetchQuote(apiSymbol: string): Promise<YahooChartMeta | null> {
     const controller = new AbortController();
@@ -175,12 +123,16 @@ export class LiveMarketDataAdapter {
     }
     if (this.inflight) return this.inflight;
 
+    if (process.env.NODE_ENV !== 'test' && !this.extendedRefreshing && Date.now() - this.extendedLastAt > 30000) {
+      this.refreshExtendedFno().catch(() => undefined);
+    }
+
     this.inflight = (async () => {
       try {
         const [indexResults, stockResults] = await Promise.race([
           Promise.all([
             Promise.all(INDEX_SYMBOLS.map((s) => this.fetchQuote(s.apiSymbol))),
-            this.fetchBatched(STOCK_SYMBOLS, 15, (s) => this.fetchQuote(s.apiSymbol)),
+            this.fetchBatched(CORE_STOCKS, 15, (s) => this.fetchQuote(`${s.symbol}.NS`)),
           ]),
           new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Overview fetch timeout')), 6000)),
         ]);
@@ -209,7 +161,7 @@ export class LiveMarketDataAdapter {
           };
         }).filter((i) => i.lastPrice > 0);
 
-        const stocks = STOCK_SYMBOLS.map((cfg, idx) => {
+        const coreStocks = CORE_STOCKS.map((cfg, idx) => {
           const meta = stockResults[idx];
           const prev = meta?.chartPreviousClose ?? meta?.previousClose ?? 0;
           const price = meta?.regularMarketPrice ?? prev;
@@ -222,6 +174,8 @@ export class LiveMarketDataAdapter {
             indices: cfg.indices,
           };
         }).filter((s) => s.lastPrice > 0);
+
+        const stocks = [...coreStocks, ...this.extendedCache.values()].sort((a, b) => a.symbol.localeCompare(b.symbol));
 
         if (indices.length === 0 && this.lastOverview) {
           return this.markStale(this.lastOverview);
@@ -269,5 +223,29 @@ export class LiveMarketDataAdapter {
     })();
 
     return this.inflight;
+  }
+
+  private async refreshExtendedFno(): Promise<void> {
+    this.extendedRefreshing = true;
+    try {
+      const results = await this.fetchBatched(EXTENDED_FNO_STOCKS, 20, (s) => this.fetchQuote(`${s.symbol}.NS`));
+      EXTENDED_FNO_STOCKS.forEach((cfg, idx) => {
+        const meta = results[idx];
+        const prev = meta?.chartPreviousClose ?? meta?.previousClose ?? 0;
+        const price = meta?.regularMarketPrice ?? prev;
+        if (price > 0) {
+          const changePercent = prev > 0 ? round2(((price - prev) / prev) * 100) : 0;
+          this.extendedCache.set(cfg.symbol, {
+            symbol: cfg.symbol,
+            lastPrice: round2(price),
+            changePercent,
+            indices: cfg.indices,
+          });
+        }
+      });
+      this.extendedLastAt = Date.now();
+    } finally {
+      this.extendedRefreshing = false;
+    }
   }
 }

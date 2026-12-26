@@ -49,7 +49,7 @@ export default function HomePage() {
   const [chartInterval, setChartInterval] = useState<CandleInterval>(CandleInterval.D1);
   const [candles, setCandles] = useState<MarketCandleDto[]>([]);
   const [chartMeta, setChartMeta] = useState<string>('Loading...');
-  const [indexFilter, setIndexFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX'>('ALL');
+  const [indexFilter, setIndexFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO'>('ALL');
   const [stockSearch, setStockSearch] = useState('');
 
   useEffect(() => {
@@ -395,13 +395,13 @@ export default function HomePage() {
 
           {overview.stocks && overview.stocks.length > 0 && (
             <Card
-              title={`Index Constituents (${overview.stocks.length} Live Stocks)`}
-              subtitle={`NIFTY 50, BANK NIFTY & SENSEX live prices • ${overview.freshness}`}
+              title={`Index & F&O Constituents (${overview.stocks.length} Live Stocks)`}
+              subtitle={`All NIFTY 50, BANK NIFTY, SENSEX & NSE F&O live prices • ${overview.freshness}`}
             >
               <div style={{ display: 'grid', gap: 12 }}>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX'] as const).map((tab) => (
+                    {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX', 'FNO'] as const).map((tab) => (
                       <button
                         key={tab}
                         onClick={() => setIndexFilter(tab)}
@@ -416,7 +416,7 @@ export default function HomePage() {
                           cursor: 'pointer',
                         }}
                       >
-                        {tab === 'ALL' ? 'All Stocks' : tab === 'NIFTY50' ? 'NIFTY 50' : tab === 'BANKNIFTY' ? 'BANK NIFTY' : 'SENSEX'}
+                        {tab === 'ALL' ? 'All Stocks' : tab === 'NIFTY50' ? 'NIFTY 50' : tab === 'BANKNIFTY' ? 'BANK NIFTY' : tab === 'SENSEX' ? 'SENSEX' : 'F&O All'}
                       </button>
                     ))}
                   </div>

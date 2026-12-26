@@ -20,7 +20,7 @@ test.describe('Full App Functional & Live Data Audit', () => {
     await expect(page.getByRole('heading', { name: /NIFTY — Real Candlestick Chart/i })).toBeVisible();
     await expect(page.locator('canvas').first()).toBeVisible({ timeout: 10000 });
     await page.getByRole('button', { name: '15m', exact: true }).click();
-    await expect(page.getByRole('heading', { name: /Index Constituents \(/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Index & F&O Constituents \(/i })).toBeVisible();
     await page.getByRole('button', { name: 'BANK NIFTY', exact: true }).click();
     await page.getByRole('button', { name: 'All Stocks', exact: true }).click();
     await page.getByRole('button', { name: /RELIANCE/i }).first().click();
