@@ -1,4 +1,5 @@
 /** In-memory doubles for PaperAutomationService tests and the replay test. Not used in production code. */
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { OhlcvBar } from '../strategy/indicators';
 import { RiskState } from '../risk/risk-supervisor';
 import { IntradayBarSource } from './intraday-bars';
@@ -47,6 +48,14 @@ export class MemoryStore implements PaperAutomationStore {
 }
 
 export class FakeOrders {
+  /** accountId -> owning userId. Unknown accounts are NotFound, other users' accounts are Forbidden, as in PaperTradingService. */
+  owners: Record<string, string> = {};
+  async getAccount(userId: string, id: string): Promise<{ id: string }> {
+    const owner = this.owners[id];
+    if (!owner) throw new NotFoundException({ code: 'PAPER_ACCOUNT_NOT_FOUND', message: 'Paper account not found' });
+    if (owner !== userId) throw new ForbiddenException({ code: 'FORBIDDEN_PAPER_ACCOUNT', message: 'Access denied' });
+    return { id };
+  }
   calls: Array<{ userId: string; payload: { accountId: string; symbol: string; side: string; quantity: number; requestedPrice: number; clientOrderId: string; orderType: string } }> = [];
   async submitOrder(userId: string, payload: FakeOrders['calls'][number]['payload']): Promise<unknown> {
     this.calls.push({ userId, payload });
