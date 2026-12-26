@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
 import { PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupDirection } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors } from '@atp/ui-tokens';
@@ -24,6 +25,7 @@ export default function PaperTradingPage() {
   const [positions, setPositions] = useState<PaperPositionDto[]>([]);
   const [fills, setFills] = useState<Array<{ id: string; orderId: string; cashDelta: number; charges: number; createdAt?: string }>>([]);
   const [reconcileInfo, setReconcileInfo] = useState<{ expectedCash: number; actualCash: number; balanced: boolean } | null>(null);
+  const [sessionStream, setSessionStream] = useState<{ label: string; snapshotAt: string; enabled: boolean; symbols: string[] } | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
   const [quantity, setQuantity] = useState('10');
   const [price, setPrice] = useState('');
@@ -61,6 +63,30 @@ export default function PaperTradingPage() {
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
   }, [loadAccountData]);
+
+  useEffect(() => {
+    if (!account?.id) return;
+    const token = window.localStorage.getItem('atp_access_token');
+    if (!token) return;
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
+    const socket = io(`${apiBase}/ws`, { auth: { token }, transports: ['websocket'] });
+    socket.on('connect', () => {
+      socket.emit('paper.subscribe', { accountId: account.id });
+    });
+    socket.on('paper.session', (payload: { label?: string; snapshotAt?: string; enabled?: boolean; symbols?: string[] }) => {
+      if (payload?.snapshotAt) {
+        setSessionStream({
+          label: payload.label ?? 'SIMULATED',
+          snapshotAt: payload.snapshotAt,
+          enabled: Boolean(payload.enabled),
+          symbols: Array.isArray(payload.symbols) ? payload.symbols : [],
+        });
+      }
+    });
+    return () => {
+      socket.disconnect();
+    };
+  }, [account?.id]);
 
   async function onCreateAccount() {
     setWorking(true);
@@ -264,6 +290,11 @@ export default function PaperTradingPage() {
             {reconcileInfo && (
               <div style={{ padding: '8px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.84rem', color: reconcileInfo.balanced ? colors.bullish : colors.bearish }}>
                 Ledger {reconcileInfo.balanced ? 'BALANCED' : 'MISMATCH'} · Expected ₹{reconcileInfo.expectedCash.toLocaleString('en-IN')} · Actual ₹{reconcileInfo.actualCash.toLocaleString('en-IN')}
+              </div>
+            )}
+            {sessionStream && (
+              <div style={{ padding: '8px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.82rem', color: colors.textSecondary }}>
+                <strong>Auto-session stream ({sessionStream.label})</strong> · {sessionStream.enabled ? 'ENABLED' : 'OFF'} · Symbols: {sessionStream.symbols.length ? sessionStream.symbols.join(', ') : 'None'} · Snapshot {new Date(sessionStream.snapshotAt).toLocaleTimeString()}
               </div>
             )}
             </form>
