@@ -7,7 +7,7 @@
     "dev": "ts-node src/main.ts",
     "start": "node dist/main.js",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"No unit tests in @atp/worker yet\""
+    "test": "tsc -p tsconfig.json && node --test dist/market-hours.test.js"
   },
   "dependencies": {
     "@atp/types": "workspace:*",

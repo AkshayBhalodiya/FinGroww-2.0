@@ -11,6 +11,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -19,7 +20,12 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await apiClient.login({ email, password, deviceName: 'Web Browser' });
+      const res = await apiClient.login({
+        email,
+        password,
+        deviceName: 'Web Browser',
+        ...(mfaCode.trim() ? { mfaCode: mfaCode.trim() } : {}),
+      });
       window.localStorage.setItem('atp_access_token', res.data.tokens.accessToken);
       window.localStorage.setItem('atp_refresh_token', res.data.tokens.refreshToken);
       router.push('/');
@@ -59,6 +65,22 @@ export default function LoginPage() {
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                border: `1px solid ${colors.borderSubtle}`,
+                backgroundColor: colors.bgElevated,
+                color: colors.textPrimary,
+              }}
+            />
+          </label>
+          <label style={{ display: 'grid', gap: 6, fontSize: '0.875rem' }}>
+            <span>2FA / Recovery Code (if enabled)</span>
+            <input
+              type="text"
+              placeholder="6-digit code or recovery code"
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
               style={{
                 padding: '10px 12px',
                 borderRadius: 8,

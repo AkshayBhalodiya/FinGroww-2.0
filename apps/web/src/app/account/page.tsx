@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { AuthSessionSummary } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 import { colors } from '@atp/ui-tokens';
@@ -31,12 +32,26 @@ export default function AccountPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [password, setPassword] = useState('');
+  const [sessions, setSessions] = useState<AuthSessionSummary[]>([]);
+  const [loginHistory, setLoginHistory] = useState<Array<{ id: string; outcome: string; ipAddress?: string; userAgent?: string; createdAt: string }>>([]);
+  const [mfaEnrol, setMfaEnrol] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaPassword, setMfaPassword] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   const load = useCallback(() => {
     apiClient
       .getConsents()
       .then((res) => setConsents(res.data))
       .catch((err) => setError((err as Error).message));
+    apiClient
+      .sessions()
+      .then((res) => setSessions(res.data))
+      .catch(() => undefined);
+    apiClient
+      .loginHistory()
+      .then((res) => setLoginHistory(res.data))
+      .catch(() => undefined);
   }, []);
 
   useEffect(load, [load]);
@@ -105,19 +120,145 @@ export default function AccountPage() {
         </div>
       </Card>
 
-      <Card title="Security" subtitle="Sign out everywhere if you lost a device or suspect someone else has access.">
-        <button
-          onClick={() => run(async () => {
-            const res = await apiClient.logoutAll();
-            window.localStorage.removeItem('atp_access_token');
-            window.localStorage.removeItem('atp_refresh_token');
-            router.push('/login');
-            return `Signed out of ${res.data.revokedSessions} session(s).`;
-          })}
-          style={{ padding: '8px 14px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, cursor: 'pointer' }}
-        >
-          Sign out of all devices
-        </button>
+      <Card title="Security & MFA" subtitle="Protect your account with TOTP two-factor authentication or sign out everywhere.">
+        <div style={{ display: 'grid', gap: 14 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => run(async () => {
+                const res = await apiClient.enrolMfa();
+                setMfaEnrol(res.data);
+                setRecoveryCodes(null);
+                return 'Authenticator secret generated. Scan or enter it, then confirm with a 6-digit code.';
+              })}
+              style={{ padding: '8px 14px', borderRadius: 8, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', cursor: 'pointer' }}
+            >
+              Setup 2FA (TOTP)
+            </button>
+            <button
+              onClick={() => run(async () => {
+                const res = await apiClient.logoutAll();
+                window.localStorage.removeItem('atp_access_token');
+                window.localStorage.removeItem('atp_refresh_token');
+                router.push('/login');
+                return `Signed out of ${res.data.revokedSessions} session(s).`;
+              })}
+              style={{ padding: '8px 14px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, cursor: 'pointer' }}
+            >
+              Sign out of all devices
+            </button>
+          </div>
+
+          {mfaEnrol && (
+            <div style={{ display: 'grid', gap: 8, padding: 12, borderRadius: 8, backgroundColor: colors.bgElevated, border: `1px solid ${colors.borderSubtle}` }}>
+              <div style={{ fontSize: '0.85rem', color: colors.textSecondary }}>
+                Manual key: <code style={{ color: colors.textPrimary }}>{mfaEnrol.secret}</code>
+              </div>
+              <div style={{ fontSize: '0.78rem', color: colors.textMuted, wordBreak: 'break-all' }}>
+                {mfaEnrol.otpauthUri}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  placeholder="6-digit code"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgPrimary, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
+                />
+                <button
+                  disabled={!mfaCode.trim()}
+                  onClick={() => run(async () => {
+                    const res = await apiClient.confirmMfa(mfaCode.trim());
+                    setRecoveryCodes(res.data.recoveryCodes);
+                    setMfaEnrol(null);
+                    setMfaCode('');
+                    return '2FA enabled. Save your recovery codes now.';
+                  })}
+                  style={{ padding: '8px 14px', borderRadius: 8, border: 'none', backgroundColor: colors.bullish, color: '#fff', cursor: 'pointer' }}
+                >
+                  Confirm & Enable 2FA
+                </button>
+              </div>
+            </div>
+          )}
+
+          {recoveryCodes && (
+            <div style={{ padding: 12, borderRadius: 8, backgroundColor: colors.bgElevated, border: `1px solid ${colors.borderSubtle}` }}>
+              <strong style={{ fontSize: '0.86rem' }}>Recovery codes (shown once):</strong>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                {recoveryCodes.map((c) => <code key={c} style={{ padding: '3px 8px', borderRadius: 4, backgroundColor: colors.bgPrimary }}>{c}</code>)}
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              type="password"
+              placeholder="Password (to disable 2FA)"
+              value={mfaPassword}
+              onChange={(e) => setMfaPassword(e.target.value)}
+              style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
+            />
+            <input
+              placeholder="6-digit TOTP code"
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
+              style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
+            />
+            <button
+              disabled={!mfaPassword || !mfaCode.trim()}
+              onClick={() => run(async () => {
+                await apiClient.disableMfa(mfaPassword, mfaCode.trim());
+                setMfaPassword('');
+                setMfaCode('');
+                return '2FA disabled.';
+              })}
+              style={{ padding: '8px 14px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, cursor: 'pointer' }}
+            >
+              Disable 2FA
+            </button>
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Active sessions" subtitle="Revoke an individual device session if you no longer recognize it.">
+        {sessions.length === 0 ? (
+          <div style={{ color: colors.textSecondary, fontSize: '0.86rem' }}>No active sessions found.</div>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {sessions.map((s) => (
+              <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8, backgroundColor: colors.bgElevated }}>
+                <div style={{ fontSize: '0.84rem' }}>
+                  <strong>{s.ipAddress ?? 'Unknown IP'}</strong> · {s.userAgent ?? 'Unknown device'}
+                  <div style={{ color: colors.textMuted, fontSize: '0.76rem' }}>Created {new Date(s.createdAt).toLocaleString()}</div>
+                </div>
+                <button
+                  onClick={() => run(async () => {
+                    await apiClient.revokeSession(s.id);
+                    setSessions((prev) => prev.filter((item) => item.id !== s.id));
+                    return 'Session revoked.';
+                  })}
+                  style={{ padding: '6px 12px', borderRadius: 6, border: `1px solid ${colors.bearish}`, backgroundColor: 'transparent', color: colors.bearish, cursor: 'pointer' }}
+                >
+                  Revoke
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card title="Login history" subtitle="Recent sign-in attempts on your account.">
+        {loginHistory.length === 0 ? (
+          <div style={{ color: colors.textSecondary, fontSize: '0.86rem' }}>No sign-in attempts recorded yet.</div>
+        ) : (
+          <div style={{ display: 'grid', gap: 6 }}>
+            {loginHistory.slice(0, 15).map((ev) => (
+              <div key={ev.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '8px 10px', borderRadius: 6, backgroundColor: colors.bgElevated, fontSize: '0.82rem' }}>
+                <strong style={{ color: ev.outcome === 'SUCCESS' ? colors.bullish : colors.bearish }}>{ev.outcome}</strong>
+                <span>{ev.ipAddress ?? 'Unknown IP'} · {new Date(ev.createdAt).toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       <Card title="Delete account" subtitle="Confirm with your password. Staff process the request after checking retention rules; you can cancel until then.">

@@ -22,6 +22,8 @@ export default function PaperTradingPage() {
   const [account, setAccount] = useState<PaperAccountDto | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [positions, setPositions] = useState<PaperPositionDto[]>([]);
+  const [fills, setFills] = useState<Array<{ id: string; orderId: string; cashDelta: number; charges: number; createdAt?: string }>>([]);
+  const [reconcileInfo, setReconcileInfo] = useState<{ expectedCash: number; actualCash: number; balanced: boolean } | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
   const [quantity, setQuantity] = useState('10');
   const [price, setPrice] = useState('');
@@ -41,14 +43,17 @@ export default function PaperTradingPage() {
       return;
     }
 
-    const [accountResult, orderResult, positionResult] = await Promise.all([
+    const [accountResult, orderResult, positionResult, fillResult] = await Promise.all([
       apiClient.getPaperAccount(selected.id),
       apiClient.listPaperOrders(selected.id),
       apiClient.listPaperPositions(selected.id),
+      apiClient.listPaperFills(selected.id),
     ]);
     setAccount(accountResult.data);
     setOrders(orderResult.data);
     setPositions(positionResult.data);
+    setFills(fillResult.data);
+    setReconcileInfo(null);
   }, []);
 
   useEffect(() => {
@@ -104,6 +109,53 @@ export default function PaperTradingPage() {
       });
       pendingOrderRequest.current = null;
       await loadAccountData(account.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function onClosePosition(posSymbol: string) {
+    if (!account) return;
+    setWorking(true);
+    setError(null);
+    try {
+      await apiClient.closePaperPosition(account.id, posSymbol, createClientOrderId());
+      await loadAccountData(account.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function onExportTradesCsv() {
+    if (!account) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const csv = await apiClient.exportPaperTradesCsv(account.id);
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv; charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `paper-trades-${account.id}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function onReconcile() {
+    if (!account) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const res = await apiClient.reconcilePaperAccount(account.id);
+      setReconcileInfo({ expectedCash: res.data.expectedCash, actualCash: res.data.actualCash, balanced: res.data.balanced });
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -186,9 +238,34 @@ export default function PaperTradingPage() {
                   Simulate sell
                 </button>
               </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ color: colors.textMuted, fontSize: '0.78rem' }}>
                 Enter the reference price yourself. This simulator does not fetch a live quote or place real orders.
               </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() => void onReconcile()}
+                  style={{ padding: '7px 12px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Reconcile ledger
+                </button>
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() => void onExportTradesCsv()}
+                  style={{ padding: '7px 12px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Export trades (CSV)
+                </button>
+              </div>
+            </div>
+            {reconcileInfo && (
+              <div style={{ padding: '8px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.84rem', color: reconcileInfo.balanced ? colors.bullish : colors.bearish }}>
+                Ledger {reconcileInfo.balanced ? 'BALANCED' : 'MISMATCH'} · Expected ₹{reconcileInfo.expectedCash.toLocaleString('en-IN')} · Actual ₹{reconcileInfo.actualCash.toLocaleString('en-IN')}
+              </div>
+            )}
             </form>
           </div>
         )}
@@ -234,9 +311,21 @@ export default function PaperTradingPage() {
             ) : (
               <div style={{ display: 'grid', gap: 8 }}>
                 {positions.map((position) => (
-                  <div key={position.symbol} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '11px 12px', borderRadius: 9, backgroundColor: colors.bgElevated }}>
-                    <strong>{position.symbol}</strong>
-                    <span>Qty {position.quantity} · Avg ₹{position.averagePrice.toLocaleString('en-IN')} · Realized P&L ₹{position.realizedPnl.toLocaleString('en-IN')}</span>
+                  <div key={position.symbol} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '11px 12px', borderRadius: 9, backgroundColor: colors.bgElevated }}>
+                    <div>
+                      <strong>{position.symbol}</strong>{' '}
+                      <span>Qty {position.quantity} · Avg ₹{position.averagePrice.toLocaleString('en-IN')} · Realized P&L ₹{position.realizedPnl.toLocaleString('en-IN')}</span>
+                    </div>
+                    {position.quantity > 0 && (
+                      <button
+                        type="button"
+                        disabled={working}
+                        onClick={() => void onClosePosition(position.symbol)}
+                        style={{ padding: '6px 12px', borderRadius: 7, border: 'none', backgroundColor: colors.bearish, color: '#fff', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        Close at market
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -254,6 +343,23 @@ export default function PaperTradingPage() {
                       {order.side} {order.quantity} {order.symbol}
                     </strong>
                     <span>Fill ₹{order.fillPrice?.toLocaleString('en-IN') ?? '—'} · Charges ₹{order.charges.toLocaleString('en-IN')} · {order.status}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card title="Ledger & fills" subtitle="Immutable cash ledger entries backing this virtual account">
+            {fills.length === 0 ? (
+              <EmptyState title="No ledger entries yet" description="Filled orders will record immutable cash deltas here." />
+            ) : (
+              <div style={{ display: 'grid', gap: 6 }}>
+                {fills.slice(0, 20).map((f) => (
+                  <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '9px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.84rem' }}>
+                    <strong style={{ color: f.cashDelta >= 0 ? colors.bullish : colors.bearish }}>
+                      {f.cashDelta >= 0 ? '+' : '−'}₹{Math.abs(f.cashDelta).toLocaleString('en-IN')}
+                    </strong>
+                    <span>Charges ₹{f.charges.toLocaleString('en-IN')} · Order {f.orderId.slice(-6)}</span>
                   </div>
                 ))}
               </div>

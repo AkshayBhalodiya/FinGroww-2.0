@@ -5,6 +5,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { User, UserSchema } from '../database/schemas/user.schema';
 import { AuthSession, AuthSessionSchema } from '../database/schemas/auth-session.schema';
 import { OtpChallenge, OtpChallengeSchema } from '../database/schemas/otp-challenge.schema';
+import { LoginEvent, LoginEventSchema } from '../database/schemas/login-event.schema';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtAuthGuard, RolesGuard } from '../common/guards/auth.guards';
@@ -17,6 +18,7 @@ import { MfaModule } from '../mfa/mfa.module';
       { name: User.name, schema: UserSchema },
       { name: AuthSession.name, schema: AuthSessionSchema },
       { name: OtpChallenge.name, schema: OtpChallengeSchema },
+      { name: LoginEvent.name, schema: LoginEventSchema },
     ]),
     JwtModule.registerAsync({
       inject: [ConfigService],

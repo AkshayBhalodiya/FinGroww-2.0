@@ -86,6 +86,7 @@ export interface LoginRequest {
   email: string;
   password: string;
   deviceName?: string;
+  mfaCode?: string;
 }
 
 export interface RefreshTokenRequest {

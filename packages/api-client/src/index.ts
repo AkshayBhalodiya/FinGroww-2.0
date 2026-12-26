@@ -192,6 +192,25 @@ export class AtpApiClient {
     return this.request('/api/v1/auth/logout', { method: 'POST', body: JSON.stringify(payload) });
   }
   sessions(): Promise<ApiSuccessResponse<AuthSessionSummary[]>> { return this.request('/api/v1/auth/sessions'); }
+  revokeSession(id: string): Promise<ApiSuccessResponse<{ revoked: boolean }>> {
+    return this.request(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+  loginHistory(): Promise<ApiSuccessResponse<Array<{ id: string; outcome: string; ipAddress?: string; userAgent?: string; createdAt: string }>>> {
+    return this.request('/api/v1/auth/login-history');
+  }
+
+  enrolMfa(): Promise<ApiSuccessResponse<{ secret: string; otpauthUri: string }>> {
+    return this.request('/mfa/enrol', { method: 'POST' });
+  }
+  confirmMfa(code: string): Promise<ApiSuccessResponse<{ enabled: boolean; recoveryCodes: string[] }>> {
+    return this.request('/mfa/confirm', { method: 'POST', body: JSON.stringify({ code }) });
+  }
+  disableMfa(password: string, code: string): Promise<ApiSuccessResponse<{ disabled: boolean }>> {
+    return this.request('/mfa/disable', { method: 'POST', body: JSON.stringify({ password, code }) });
+  }
+  regenerateMfaRecovery(code: string): Promise<ApiSuccessResponse<{ recoveryCodes: string[] }>> {
+    return this.request('/mfa/recovery/regenerate', { method: 'POST', body: JSON.stringify({ code }) });
+  }
 
   getMe(): Promise<ApiSuccessResponse<UserProfile>> { return this.request('/api/v1/users/me'); }
   updateMe(payload: Partial<Pick<UserProfile, 'displayName' | 'preferredLanguage' | 'timezone'>>): Promise<ApiSuccessResponse<UserProfile>> {
@@ -442,6 +461,35 @@ export class AtpApiClient {
   listPaperPositions(accountId: string): Promise<ApiSuccessResponse<PaperPositionDto[]>> {
     return this.request(`/api/v1/paper/positions?accountId=${encodeURIComponent(accountId)}`);
   }
+  closePaperPosition(accountId: string, symbol: string, idempotencyKey: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
+    return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ accountId, idempotencyKey }),
+    });
+  }
+  reconcilePaperAccount(id: string): Promise<ApiSuccessResponse<{ accountId: string; expectedCash: number; actualCash: number; balanced: boolean }>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(id)}/reconcile`);
+  }
+  listPaperFills(accountId: string): Promise<ApiSuccessResponse<Array<{ id: string; orderId: string; cashDelta: number; charges: number; createdAt?: string }>>> {
+    return this.request(`/api/v1/paper/fills?accountId=${encodeURIComponent(accountId)}`);
+  }
+  async exportPaperTradesCsv(accountId: string): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (this.getAccessToken) {
+      const token = await this.getAccessToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch(`${this.baseUrl}/api/v1/paper/export/trades.csv?accountId=${encodeURIComponent(accountId)}`, { headers });
+    if (!response.ok) {
+      throw new ApiClientError({
+        statusCode: response.status,
+        code: 'HTTP_ERROR',
+        message: response.statusText || 'Failed to export CSV',
+        traceId: 'unknown',
+      });
+    }
+    return response.text();
+  }
 
   createReplaySession(symbol = 'RELIANCE', timeframe = '15m'): Promise<ApiSuccessResponse<ReplaySessionDto>> {
     return this.request('/api/v1/replay/sessions', { method: 'POST', body: JSON.stringify({ symbol, timeframe }) });
@@ -516,5 +564,44 @@ export class AtpApiClient {
   }
   createApiKey(name: string, scopes: string[]): Promise<ApiSuccessResponse<{ key: string; record: DeveloperApiKeyDto }>> {
     return this.request('/api/v1/developer/api-keys', { method: 'POST', body: JSON.stringify({ name, scopes }) });
+  }
+
+  listSupportTickets(): Promise<ApiSuccessResponse<Array<{ id: string; subject: string; status: string; createdAt: string; updatedAt: string }>>> {
+    return this.request('/api/v1/support/tickets');
+  }
+  createSupportTicket(subject: string, body: string): Promise<ApiSuccessResponse<{ id: string; subject: string; status: string; createdAt: string }>> {
+    return this.request('/api/v1/support/tickets', { method: 'POST', body: JSON.stringify({ subject, body }) });
+  }
+  getSupportTicket(id: string): Promise<ApiSuccessResponse<{ id: string; subject: string; status: string; messages: Array<{ senderRole: string; body: string; createdAt: string }>; createdAt: string }>> {
+    return this.request(`/api/v1/support/tickets/${encodeURIComponent(id)}`);
+  }
+
+  listFeatureFlags(): Promise<ApiSuccessResponse<Array<{ key: string; enabled: boolean }>>> {
+    return this.request('/api/v1/feature-flags');
+  }
+  setFeatureFlag(key: string, enabled: boolean): Promise<ApiSuccessResponse<{ key: string; enabled: boolean }>> {
+    return this.request(`/api/v1/admin/feature-flags/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+  adminListSupportTickets(status?: string): Promise<ApiSuccessResponse<Array<{ id: string; subject: string; status: string; createdAt: string; updatedAt: string }>>> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request(`/api/v1/admin/support/tickets${qs}`);
+  }
+  adminReplySupportTicket(id: string, body: string): Promise<ApiSuccessResponse<{ id: string; status: string }>> {
+    return this.request(`/api/v1/admin/support/tickets/${encodeURIComponent(id)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ body }),
+    });
+  }
+  proposeApproval(action: 'ROLE_GRANT' | 'SUBSCRIPTION_GRANT', payload: Record<string, unknown>): Promise<ApiSuccessResponse<{ id: string; status: string }>> {
+    return this.request('/admin/approvals', { method: 'POST', body: JSON.stringify({ action, payload }) });
+  }
+  approveRequest(id: string): Promise<ApiSuccessResponse<{ id: string; status: string }>> {
+    return this.request(`/admin/approvals/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+  }
+  rejectRequest(id: string, reason: string): Promise<ApiSuccessResponse<{ id: string; status: string }>> {
+    return this.request(`/admin/approvals/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
   }
 }

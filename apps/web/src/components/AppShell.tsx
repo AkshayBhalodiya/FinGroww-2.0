@@ -18,6 +18,7 @@ import {
   GraduationCap,
   HeartPulse,
   Layers,
+  LifeBuoy,
   Link2,
   LogIn,
   LogOut,
@@ -97,6 +98,8 @@ const navGroups = [
       { href: '/brokers', label: 'Brokers & Tax', icon: Link2 },
       { href: '/subscriptions', label: 'Plans & Billing', icon: CreditCard },
       { href: '/account', label: 'Account & Privacy', icon: UserCog },
+      { href: '/support', label: 'Support Desk', icon: LifeBuoy },
+      { href: '/admin', label: 'Admin & Flags', icon: ShieldCheck },
     ],
   },
 ];
