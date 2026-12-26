@@ -1,0 +1,200 @@
+import mongoose, { Connection, Model } from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { SetupDirection } from '@atp/types';
+import { Types } from 'mongoose';
+import { PaperAccount, PaperAccountSchema } from '../database/schemas/paper-account.schema';
+import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.schema';
+import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
+import { PaperTradingService } from './paper-trading.service';
+import { reconcileAccount, round2 } from './paper-fill';
+
+jest.setTimeout(180_000);
+
+describe('PaperTradingService ledger (replica set)', () => {
+  let replSet: MongoMemoryReplSet;
+  let conn: Connection;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let accountModel: Model<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let orderModel: Model<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let ledgerModel: Model<any>;
+  let service: PaperTradingService;
+  const userId = new Types.ObjectId().toString();
+
+  beforeAll(async () => {
+    replSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+    conn = await mongoose.createConnection(replSet.getUri()).asPromise();
+    accountModel = conn.model(PaperAccount.name, PaperAccountSchema as any);
+    orderModel = conn.model(PaperOrder.name, PaperOrderSchema as any);
+    ledgerModel = conn.model(PaperLedgerEntry.name, PaperLedgerEntrySchema as any);
+    await Promise.all([accountModel.init(), orderModel.init(), ledgerModel.init()]);
+  });
+
+  afterAll(async () => {
+    await conn?.close();
+    await replSet?.stop();
+  });
+
+  beforeEach(async () => {
+    jest.restoreAllMocks();
+    await Promise.all([accountModel.deleteMany({}), orderModel.deleteMany({}), ledgerModel.deleteMany({})]);
+    const freshProvider = {
+      getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }),
+    };
+    service = new PaperTradingService(accountModel as never, orderModel as never, ledgerModel as never, freshProvider as never);
+  });
+
+  async function readAccount(id: string): Promise<{ cashBalance: number; reservedCash: number } | null> {
+    return (await accountModel.findById(id).lean()) as unknown as { cashBalance: number; reservedCash: number } | null;
+  }
+
+  async function newAccount(initial = 100000) {
+    return service.createAccount(userId, 'Test', initial);
+  }
+
+  function buy(accountId: string, clientOrderId: string, quantity = 10) {
+    return service.submitOrder(userId, {
+      accountId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'MARKET',
+      quantity,
+      requestedPrice: 1000,
+      clientOrderId,
+    });
+  }
+
+  it('a MARKET BUY writes one order, one ledger entry, and a balance that reconciles', async () => {
+    const account = await newAccount();
+    await buy(account.id, 'order-000001');
+
+    const deltas = (await ledgerModel.find({ accountId: new Types.ObjectId(account.id) }).lean()).map((e) => e.cashDelta);
+    expect(await orderModel.countDocuments({ accountId: new Types.ObjectId(account.id) })).toBe(1);
+    expect(deltas).toHaveLength(1);
+    const stored = await readAccount(account.id);
+    expect(stored?.cashBalance).toBe(reconcileAccount(100000, deltas));
+  });
+
+  it('leaves no order and no balance change when the ledger write fails mid-fill', async () => {
+    const account = await newAccount();
+    jest.spyOn(ledgerModel, 'create').mockRejectedValueOnce(new Error('simulated write failure'));
+
+    await expect(buy(account.id, 'order-000002')).rejects.toThrow('simulated write failure');
+
+    expect(await orderModel.countDocuments({ accountId: new Types.ObjectId(account.id) })).toBe(0);
+    expect(await ledgerModel.countDocuments({ accountId: new Types.ObjectId(account.id) })).toBe(0);
+    const stored = await readAccount(account.id);
+    expect(stored?.cashBalance).toBe(100000);
+  });
+
+  it('two concurrent BUYs that together exceed cash: exactly one succeeds and cash never goes negative', async () => {
+    const account = await newAccount(100000);
+    // Each order needs about 70k; both are affordable alone, not together.
+    const results = await Promise.allSettled([
+      buy(account.id, 'order-000003', 70),
+      buy(account.id, 'order-000004', 70),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0].reason as { response?: { code?: string } }).response?.code).toBe('INSUFFICIENT_VIRTUAL_CASH');
+    const stored = await readAccount(account.id);
+    expect(stored?.cashBalance).toBeGreaterThanOrEqual(0);
+  });
+
+  it('reconcile reports a balanced account after buys, a sell, and a cancelled LIMIT buy', async () => {
+    const account = await newAccount();
+    await buy(account.id, 'recon-buy-000001', 10);
+    await buy(account.id, 'recon-buy-000002', 5);
+    await service.submitOrder(userId, {
+      accountId: account.id,
+      symbol: 'RELIANCE',
+      side: SetupDirection.SELL,
+      orderType: 'MARKET',
+      quantity: 4,
+      requestedPrice: 1000,
+      clientOrderId: 'recon-sell-000001',
+    });
+    const limit = await service.submitOrder(userId, {
+      accountId: account.id,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity: 3,
+      requestedPrice: 900,
+      clientOrderId: 'recon-limit-000001',
+    });
+    await service.cancelOrder(userId, limit.id);
+
+    const report = await service.reconcile(userId, account.id);
+    expect(report.balanced).toBe(true);
+    expect(report.expectedCash).toBe(report.actualCash);
+  });
+
+  it('two concurrent MARKET SELLs for all held units: exactly one succeeds', async () => {
+    const account = await newAccount();
+    await buy(account.id, 'sell-race-buy-01', 10);
+    const sell = (clientOrderId: string) =>
+      service.submitOrder(userId, {
+        accountId: account.id,
+        symbol: 'RELIANCE',
+        side: SetupDirection.SELL,
+        orderType: 'MARKET',
+        quantity: 10,
+        requestedPrice: 1000,
+        clientOrderId,
+      });
+
+    const results = await Promise.allSettled([sell('sell-race-sell-01'), sell('sell-race-sell-02')]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0].reason as { response?: { code?: string } }).response?.code).toBe('INSUFFICIENT_HOLDINGS');
+  });
+
+  function limitBuy(accountId: string, clientOrderId: string, quantity: number) {
+    return service.submitOrder(userId, {
+      accountId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity,
+      requestedPrice: 1000,
+      clientOrderId,
+    });
+  }
+
+  it('two concurrent LIMIT BUYs that together exceed cash: exactly one is accepted', async () => {
+    const account = await newAccount(100000);
+    const results = await Promise.allSettled([
+      limitBuy(account.id, 'limit-race-000001', 70),
+      limitBuy(account.id, 'limit-race-000002', 70),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0].reason as { response?: { code?: string } }).response?.code).toBe('INSUFFICIENT_VIRTUAL_CASH');
+    const stored = await readAccount(account.id);
+    const pending = await orderModel.find({ accountId: new Types.ObjectId(account.id), status: 'PENDING' }).lean();
+    expect(stored?.reservedCash).toBe(round2(pending.reduce((t, o) => t + (o.reservedAmount ?? 0), 0)));
+    expect(stored?.reservedCash ?? 0).toBeLessThanOrEqual(stored?.cashBalance ?? 0);
+  });
+
+  it('cancelling a pending LIMIT BUY while another is placed leaves reserved cash equal to open reservations', async () => {
+    const account = await newAccount(100000);
+    const first = await limitBuy(account.id, 'cancel-race-000001', 70);
+    await Promise.allSettled([
+      service.cancelOrder(userId, first.id),
+      limitBuy(account.id, 'cancel-race-000002', 70),
+    ]);
+
+    const stored = await readAccount(account.id);
+    const pending = await orderModel.find({ accountId: new Types.ObjectId(account.id), status: 'PENDING' }).lean();
+    expect(stored?.reservedCash).toBe(round2(pending.reduce((t, o) => t + (o.reservedAmount ?? 0), 0)));
+  });
+});

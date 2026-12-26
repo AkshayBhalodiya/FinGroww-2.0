@@ -1,0 +1,131 @@
+import { DataFreshness, SetupDirection } from './trading';
+
+export interface PaperAccountDto {
+  id: string;
+  name: string;
+  initialBalance: number;
+  cashBalance: number;
+  totalChargesPaid: number;
+  realizedPnl: number;
+  label: 'SIMULATED';
+  createdAt: string;
+}
+
+export interface PaperOrderDto {
+  id: string;
+  accountId: string;
+  symbol: string;
+  side: SetupDirection;
+  orderType: 'MARKET' | 'LIMIT';
+  quantity: number;
+  requestedPrice: number;
+  fillPrice?: number;
+  slippage: number;
+  charges: number;
+  status: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
+  label: 'SIMULATED';
+  createdAt: string;
+}
+
+export interface PaperPositionDto {
+  symbol: string;
+  quantity: number;
+  averagePrice: number;
+  realizedPnl: number;
+}
+
+export interface ReplayBar {
+  timestamp: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface ReplaySessionDto {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  state: 'PAUSED' | 'PLAYING' | 'COMPLETED';
+  cursorIndex: number;
+  totalBars: number;
+  currentBar?: ReplayBar;
+  freshness: DataFreshness;
+}
+
+export interface BacktestResultDto {
+  id: string;
+  strategyName: string;
+  symbol: string;
+  timeframe: string;
+  totalReturnPercent: number;
+  maxDrawdownPercent: number;
+  winRatePercent: number;
+  tradeCount: number;
+  transactionCostPerTrade: number;
+  label: 'HISTORICAL_SIMULATION';
+  disclaimer: string;
+  createdAt: string;
+}
+
+export interface BacktestTradeDto {
+  entryTime: string;
+  exitTime: string;
+  side: SetupDirection;
+  entryPrice: number;
+  exitPrice: number;
+  netPnl: number;
+}
+
+export interface CoachWeeklyReviewDto {
+  periodStart: string;
+  periodEnd: string;
+  totalTrades: number;
+  winRatePercent: number;
+  netPnl: number;
+  observations: string[];
+  disclaimer: string;
+}
+
+export interface UserGoalDto {
+  id: string;
+  title: string;
+  targetMetric: string;
+  completed: boolean;
+  createdAt: string;
+}
+
+export interface AdvancedAlertCondition {
+  conditionType: 'PRICE_ABOVE' | 'PRICE_BELOW';
+  targetValue: number;
+}
+
+export interface AdvancedAlertRuleItem {
+  id: string;
+  symbol: string;
+  logic: 'AND' | 'OR';
+  conditions: AdvancedAlertCondition[];
+  cooldownMinutes: number;
+  isActive: boolean;
+  triggeredAt?: string;
+  createdAt: string;
+}
+
+export interface StressScenarioDto {
+  code: string;
+  name: string;
+  description: string;
+  marketShockPercent: number;
+  sectorShocks?: Record<string, number>;
+}
+
+export interface StressScenarioResultDto {
+  portfolioId: string;
+  scenario: string;
+  currentValue: number;
+  projectedValue: number;
+  projectedImpact: number;
+  projectedImpactPercent: number;
+  note: string;
+}

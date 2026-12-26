@@ -1,0 +1,25 @@
+{
+  "name": "ai-trading-platform",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @atp/api dev",
+    "dev:web": "pnpm --filter @atp/web dev",
+    "dev:worker": "pnpm --filter @atp/worker dev",
+    "dev:mobile": "pnpm --filter @atp/mobile start",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "docker:up": "docker compose -f infrastructure/docker-compose.yml up -d",
+    "docker:down": "docker compose -f infrastructure/docker-compose.yml down"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "react-native-worklets": "0.13.0"
+    }
+  }
+}

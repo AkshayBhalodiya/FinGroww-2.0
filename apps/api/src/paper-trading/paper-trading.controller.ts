@@ -1,0 +1,89 @@
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { SetupDirection } from '@atp/types';
+import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
+import { PaperTradingService } from './paper-trading.service';
+
+class CreatePaperAccountDto {
+  @IsString() name!: string;
+  @IsNumber() @Min(1000) initialBalance!: number;
+}
+
+class SubmitPaperOrderDto {
+  @IsString() accountId!: string;
+  @IsString() symbol!: string;
+  @IsEnum(SetupDirection) side!: SetupDirection;
+  @IsEnum(['MARKET', 'LIMIT']) orderType!: 'MARKET' | 'LIMIT';
+  @IsInt() @Min(1) quantity!: number;
+  @IsNumber() @Min(0.05) requestedPrice!: number;
+  @IsString() @MinLength(6) clientOrderId!: string;
+}
+
+@ApiTags('Paper Trading')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('api/v1/paper')
+export class PaperTradingController {
+  constructor(private readonly paperService: PaperTradingService) {}
+
+  @Post('accounts')
+  @ApiOperation({ summary: 'Create virtual paper trading account (SIMULATED)' })
+  createAccount(@Req() req: { user: AuthenticatedUser }, @Body() dto: CreatePaperAccountDto) {
+    return this.paperService.createAccount(req.user.sub, dto.name, dto.initialBalance);
+  }
+
+  @Get('accounts')
+  @ApiOperation({ summary: "List the authenticated user's virtual paper accounts" })
+  listAccounts(@Req() req: { user: AuthenticatedUser }) {
+    return this.paperService.listAccounts(req.user.sub);
+  }
+
+  @Get('accounts/:id')
+  @ApiOperation({ summary: 'Read virtual balance and charges' })
+  getAccount(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.getAccount(req.user.sub, id);
+  }
+
+  @Get('accounts/:id/reconcile')
+  @ApiOperation({ summary: 'Check that virtual cash equals initial balance plus every ledger entry' })
+  reconcile(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.reconcile(req.user.sub, id);
+  }
+
+  @Get('orders')
+  @ApiOperation({ summary: 'List simulated orders' })
+  listOrders(@Req() req: { user: AuthenticatedUser }, @Query('accountId') accountId?: string) {
+    return this.paperService.listOrders(req.user.sub, accountId);
+  }
+
+  @Post('orders')
+  @ApiOperation({ summary: 'Submit simulated paper order with slippage and charges' })
+  submitOrder(@Req() req: { user: AuthenticatedUser }, @Body() dto: SubmitPaperOrderDto) {
+    return this.paperService.submitOrder(req.user.sub, dto);
+  }
+
+  @Post('orders/:id/cancel')
+  @ApiOperation({ summary: 'Cancel eligible simulated order' })
+  cancelOrder(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.cancelOrder(req.user.sub, id);
+  }
+
+  @Delete('orders/:id')
+  @ApiOperation({ summary: 'Cancel open simulated order (completed orders cannot be cancelled)' })
+  deleteOrder(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.cancelOrder(req.user.sub, id);
+  }
+
+  @Get('fills')
+  @ApiOperation({ summary: 'Read immutable paper fill & ledger entries for account' })
+  listFills(@Req() req: { user: AuthenticatedUser }, @Query('accountId') accountId: string) {
+    return this.paperService.listFills(req.user.sub, accountId);
+  }
+
+  @Get('positions')
+  @ApiOperation({ summary: 'Read simulated positions' })
+  listPositions(@Req() req: { user: AuthenticatedUser }, @Query('accountId') accountId: string) {
+    return this.paperService.listPositions(req.user.sub, accountId);
+  }
+}

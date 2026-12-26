@@ -1,0 +1,429 @@
+'use client';
+
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { io } from 'socket.io-client';
+import {
+  Activity,
+  Award,
+  BarChart3,
+  Bell,
+  Bookmark,
+  BookOpen,
+  Bot,
+  Briefcase,
+  CreditCard,
+  FlaskConical,
+  GraduationCap,
+  HeartPulse,
+  Layers,
+  Link2,
+  LogIn,
+  LogOut,
+  Newspaper,
+  PieChart,
+  PlayCircle,
+  Radar,
+  Rocket,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  TrendingDown,
+  TrendingUp,
+  UserCog,
+  UserPlus,
+  Wallet,
+  Zap,
+} from 'lucide-react';
+import { InstrumentItem, MarketOverviewData } from '@atp/types';
+import { colors } from '@atp/ui-tokens';
+import { apiClient } from '../lib/api';
+
+interface LiveMarketContextValue {
+  overview: MarketOverviewData | null;
+  connected: boolean;
+}
+
+const LiveMarketContext = createContext<LiveMarketContextValue>({
+  overview: null,
+  connected: false,
+});
+
+export function useLiveMarket(): LiveMarketContextValue {
+  return useContext(LiveMarketContext);
+}
+
+const navGroups = [
+  {
+    label: 'Core Workspace',
+    items: [
+      { href: '/', label: 'Market Overview', icon: Activity },
+      { href: '/trade-desk', label: 'AI Trade Desk', icon: Zap },
+      { href: '/my-trades', label: 'My Trade Desk', icon: Briefcase },
+      { href: '/watchlists', label: 'Watchlists', icon: Bookmark },
+      { href: '/alerts', label: 'Alerts & Inbox', icon: Bell },
+      { href: '/capital-guard', label: 'CapitalGuard', icon: ShieldCheck },
+    ],
+  },
+  {
+    label: 'Intelligence',
+    items: [
+      { href: '/scanners', label: 'Market Scanners', icon: Radar },
+      { href: '/screeners', label: 'Screeners', icon: SlidersHorizontal },
+      { href: '/options', label: 'Options & Payoff', icon: Layers },
+      { href: '/mutual-funds', label: 'Mutual Funds', icon: PieChart },
+      { href: '/ipo', label: 'IPOs', icon: Rocket },
+      { href: '/portfolio', label: 'Portfolio Health', icon: HeartPulse },
+      { href: '/news', label: 'News & Events', icon: Newspaper },
+      { href: '/results', label: 'Results', icon: BarChart3 },
+      { href: '/academy', label: 'Academy', icon: GraduationCap },
+      { href: '/assistant', label: 'AI Assistant', icon: Bot },
+    ],
+  },
+  {
+    label: 'Simulation & Review',
+    items: [
+      { href: '/paper-trading', label: 'Paper Trading', icon: Wallet },
+      { href: '/replay', label: 'Trade Replay', icon: PlayCircle },
+      { href: '/backtesting', label: 'Backtesting', icon: FlaskConical },
+      { href: '/journal', label: 'TradeJournal', icon: BookOpen },
+      { href: '/coach', label: 'AI Coach', icon: Award },
+    ],
+  },
+  {
+    label: 'Ecosystem & Plans',
+    items: [
+      { href: '/brokers', label: 'Brokers & Tax', icon: Link2 },
+      { href: '/subscriptions', label: 'Plans & Billing', icon: CreditCard },
+      { href: '/account', label: 'Account & Privacy', icon: UserCog },
+    ],
+  },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [overview, setOverview] = useState<MarketOverviewData | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<InstrumentItem[]>([]);
+  const [alertToast, setAlertToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSignedIn(Boolean(window.localStorage.getItem('atp_access_token')));
+  }, [pathname]);
+
+  useEffect(() => {
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
+    const socket = io(`${apiBase}/ws`, {
+      transports: ['websocket', 'polling'],
+      reconnectionDelay: 1000,
+    });
+
+    socket.on('connect', () => setConnected(true));
+    socket.on('disconnect', () => setConnected(false));
+    socket.on('market.overview.updated', (data: MarketOverviewData) => {
+      setOverview(data);
+    });
+    socket.on('alert.triggered', (evt: { symbol: string; price: number }) => {
+      setAlertToast(`Alert Triggered: ${evt.symbol} reached ₹${evt.price}`);
+      setTimeout(() => setAlertToast(null), 6000);
+    });
+
+    const poll = setInterval(() => {
+      if (!socket.connected) {
+        apiClient
+          .getMarketOverview()
+          .then((res) => setOverview(res.data))
+          .catch(() => undefined);
+      }
+    }, 1000);
+
+    return () => {
+      clearInterval(poll);
+      socket.disconnect();
+    };
+  }, []);
+
+  function onSignOut() {
+    window.localStorage.removeItem('atp_access_token');
+    window.localStorage.removeItem('atp_refresh_token');
+    setSignedIn(false);
+    router.push('/login');
+  }
+
+  async function onSearchChange(val: string) {
+    setSearchQuery(val);
+    if (!val.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    try {
+      const res = await apiClient.searchInstruments(val.trim());
+      setSearchResults(res.data.slice(0, 5));
+    } catch {
+      setSearchResults([]);
+    }
+  }
+
+  return (
+    <LiveMarketContext.Provider value={{ overview, connected }}>
+      <div className="app-shell">
+        <aside className="sidebar">
+          <Link
+            href="/"
+            style={{
+              textDecoration: 'none',
+              color: colors.textPrimary,
+              fontWeight: 800,
+              fontSize: '1.02rem',
+              letterSpacing: '-0.02em',
+              padding: '6px 10px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <span
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: 'linear-gradient(135deg, #3B82F6, #10B981)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#fff',
+              }}
+            >
+              <Zap size={16} />
+            </span>
+            <span>AI Trading Desk</span>
+          </Link>
+
+          {navGroups.map((group) => (
+            <div key={group.label}>
+              <div className="nav-group-label">{group.label}</div>
+              <div style={{ display: 'grid', gap: 2 }}>
+                {group.items.map((item) => {
+                  const active = pathname === item.href;
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`nav-item ${active ? 'nav-item-active' : ''}`}
+                    >
+                      <Icon size={15} />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+
+          <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: `1px solid ${colors.borderSubtle}` }}>
+            {signedIn ? (
+              <div style={{ display: 'grid', gap: 8 }}>
+                <div style={{ fontSize: '0.78rem', color: colors.bullish, padding: '0 6px', fontWeight: 600 }}>
+                  ● Active Session
+                </div>
+                <button
+                  onClick={onSignOut}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: `1px solid ${colors.borderSubtle}`,
+                    backgroundColor: colors.bgElevated,
+                    color: colors.textPrimary,
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <LogOut size={14} /> Sign Out
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: 6 }}>
+                <Link
+                  href="/login"
+                  style={{
+                    textAlign: 'center',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    backgroundColor: colors.brandPrimary,
+                    color: '#fff',
+                    textDecoration: 'none',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <LogIn size={14} /> Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  style={{
+                    textAlign: 'center',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: `1px solid ${colors.borderSubtle}`,
+                    backgroundColor: colors.bgElevated,
+                    color: colors.textPrimary,
+                    textDecoration: 'none',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <UserPlus size={14} /> Create Account
+                </Link>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <header className="ticker-bar">
+            <div className="ticker-strip">
+              {overview?.indices.map((idx) => {
+                const up = idx.change >= 0;
+                return (
+                  <div key={idx.symbol} className="ticker-pill tabular-nums">
+                    <span style={{ color: colors.textSecondary, fontWeight: 600 }}>{idx.symbol}</span>
+                    <span style={{ fontWeight: 700 }}>{idx.lastPrice.toLocaleString('en-IN')}</span>
+                    <span
+                      style={{
+                        color: up ? colors.bullish : colors.bearish,
+                        fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                      }}
+                    >
+                      {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+                      {up ? '+' : ''}
+                      {idx.changePercent}%
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative' }}>
+                <Search
+                  size={14}
+                  color={colors.textMuted}
+                  style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }}
+                />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder="Search symbol..."
+                  style={{
+                    padding: '6px 10px 6px 30px',
+                    borderRadius: 8,
+                    border: `1px solid ${colors.borderSubtle}`,
+                    backgroundColor: colors.bgElevated,
+                    color: colors.textPrimary,
+                    fontSize: '0.78rem',
+                    width: 200,
+                  }}
+                />
+                {searchResults.length > 0 && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '112%',
+                      left: 0,
+                      right: 0,
+                      backgroundColor: colors.bgSurface,
+                      border: `1px solid ${colors.borderSubtle}`,
+                      borderRadius: 9,
+                      zIndex: 40,
+                      boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {searchResults.map((item) => (
+                      <Link
+                        key={item.id}
+                        href={item.instrumentType.startsWith('OPT') ? '/options' : '/trade-desk'}
+                        onClick={() => {
+                          setSearchQuery('');
+                          setSearchResults([]);
+                        }}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          padding: '8px 10px',
+                          fontSize: '0.78rem',
+                          color: colors.textPrimary,
+                          textDecoration: 'none',
+                          borderBottom: `1px solid ${colors.borderSubtle}`,
+                        }}
+                      >
+                        <strong>{item.symbol}</strong>
+                        <span style={{ color: colors.textMuted }}>{item.instrumentType}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: colors.textSecondary }}>
+                <span
+                  className="live-dot"
+                  style={{ backgroundColor: connected ? colors.bullish : colors.warning }}
+                />
+                <span className="tabular-nums">
+                  {connected ? 'WS 1s' : 'POLL 1s'} • {overview?.freshness ?? 'SYNCING'} •{' '}
+                  {overview ? new Date(overview.timestamp).toLocaleTimeString() : '--:--:--'}
+                </span>
+              </div>
+            </div>
+          </header>
+
+          {alertToast && (
+            <div
+              style={{
+                margin: '12px 24px 0',
+                padding: '10px 14px',
+                borderRadius: 8,
+                backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                border: `1px solid ${colors.bullish}`,
+                color: colors.bullish,
+                fontSize: '0.86rem',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <Bell size={15} />
+              <span>{alertToast}</span>
+            </div>
+          )}
+
+          <main style={{ padding: '24px', maxWidth: 1240, width: '100%', margin: '0 auto' }}>
+            {children}
+          </main>
+        </div>
+      </div>
+    </LiveMarketContext.Provider>
+  );
+}

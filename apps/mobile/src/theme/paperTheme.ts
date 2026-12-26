@@ -1,0 +1,42 @@
+import { MD3DarkTheme, type MD3Theme } from 'react-native-paper';
+import { colors, radii, tints } from '@atp/ui-tokens';
+
+export const atpPaperTheme: MD3Theme = {
+  ...MD3DarkTheme,
+  dark: true,
+  roundness: radii.md,
+  colors: {
+    ...MD3DarkTheme.colors,
+    primary: colors.brandPrimary,
+    onPrimary: '#ffffff',
+    primaryContainer: tints.brand,
+    onPrimaryContainer: colors.brandPrimaryHover,
+    secondary: colors.bullish,
+    onSecondary: '#042f1e',
+    secondaryContainer: tints.bullish,
+    onSecondaryContainer: colors.bullish,
+    tertiary: colors.warning,
+    onTertiary: '#2e1a03',
+    error: colors.bearish,
+    onError: '#ffffff',
+    errorContainer: tints.bearish,
+    onErrorContainer: '#ffb4c0',
+    background: colors.bgPrimary,
+    onBackground: colors.textPrimary,
+    surface: colors.bgSurface,
+    onSurface: colors.textPrimary,
+    surfaceVariant: colors.bgElevated,
+    onSurfaceVariant: colors.textSecondary,
+    outline: colors.borderSubtle,
+    outlineVariant: '#2e334a',
+    elevation: {
+      ...MD3DarkTheme.colors.elevation,
+      level0: 'transparent',
+      level1: colors.bgSurface,
+      level2: colors.bgElevated,
+      level3: '#1e2231',
+      level4: '#23283a',
+      level5: '#282e43',
+    },
+  },
+};

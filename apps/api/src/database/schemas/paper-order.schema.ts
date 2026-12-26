@@ -1,0 +1,51 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument, Types } from 'mongoose';
+import { SetupDirection } from '@atp/types';
+
+export type PaperOrderDocument = HydratedDocument<PaperOrder>;
+
+@Schema({ collection: 'paperOrders', timestamps: true })
+export class PaperOrder {
+  @Prop({ type: Types.ObjectId, ref: 'PaperAccount', required: true, index: true })
+  accountId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  userId!: Types.ObjectId;
+
+  @Prop({ required: true, uppercase: true, trim: true })
+  symbol!: string;
+
+  @Prop({ type: String, enum: Object.values(SetupDirection), required: true })
+  side!: SetupDirection;
+
+  @Prop({ required: true, enum: ['MARKET', 'LIMIT'] })
+  orderType!: 'MARKET' | 'LIMIT';
+
+  @Prop({ required: true })
+  quantity!: number;
+
+  @Prop({ required: true })
+  requestedPrice!: number;
+
+  @Prop({ trim: true })
+  clientOrderId?: string;
+
+  @Prop()
+  fillPrice?: number;
+
+  @Prop({ default: 0 })
+  slippage!: number;
+
+  @Prop({ default: 0 })
+  charges!: number;
+
+  /** Cash reserved (BUY LIMIT) or units reserved (SELL LIMIT); undefined on orders created before Task 5. */
+  @Prop()
+  reservedAmount?: number;
+
+  @Prop({ required: true, enum: ['FILLED', 'PENDING', 'CANCELLED', 'REJECTED', 'PARTIALLY_FILLED'] })
+  status!: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
+}
+
+export const PaperOrderSchema = SchemaFactory.createForClass(PaperOrder);
+PaperOrderSchema.index({ accountId: 1, clientOrderId: 1 }, { unique: true, sparse: true });

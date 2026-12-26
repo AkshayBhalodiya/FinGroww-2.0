@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "AI Trading Intelligence",
+    "slug": "ai-trading-intelligence",
+    "version": "0.1.0",
+    "scheme": "aitrading",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.aitrading.intelligence"
+    },
+    "android": {
+      "package": "com.aitrading.intelligence"
+    },
+    "plugins": ["expo-router", "expo-secure-store"]
+  }
+}

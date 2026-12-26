@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared packages & API
+        run: |
+          pnpm --filter @atp/types build
+          pnpm --filter @atp/ui-tokens build
+          pnpm --filter @atp/api-client build
+          pnpm --filter @atp/api build
+          pnpm --filter @atp/worker build
+
+      - name: Run API unit tests
+        run: pnpm --filter @atp/api test
+
+      - name: Typecheck Web & Mobile
+        run: |
+          pnpm --filter @atp/web lint
+          pnpm --filter @atp/mobile lint

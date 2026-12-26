@@ -1,0 +1,265 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { PortfolioDto, PortfolioHealthDto, StressScenarioDto, StressScenarioResultDto } from '@atp/types';
+import { colors } from '@atp/ui-tokens';
+import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
+import { BarList, Donut, Ring } from '../../components/ui/Charts';
+import { apiClient } from '../../lib/api';
+
+export default function PortfolioPage() {
+  const [portfolios, setPortfolios] = useState<PortfolioDto[]>([]);
+  const [health, setHealth] = useState<PortfolioHealthDto | null>(null);
+  const [name, setName] = useState('Core Equity');
+  const [scenarios, setScenarios] = useState<StressScenarioDto[]>([]);
+  const [stress, setStress] = useState<StressScenarioResultDto | null>(null);
+  const [holdingSymbol, setHoldingSymbol] = useState('');
+  const [holdingSector, setHoldingSector] = useState('');
+  const [holdingQuantity, setHoldingQuantity] = useState('');
+  const [averageCost, setAverageCost] = useState('');
+  const [currentPrice, setCurrentPrice] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
+  const [refreshNote, setRefreshNote] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  function load() {
+    setLoading(true);
+    apiClient
+      .listPortfolios()
+      .then((res) => setPortfolios(res.data))
+      .catch((err) => setError((err as Error).message))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function onCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiClient.createPortfolio(name);
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function onAddHolding(portfolioId: string) {
+    setError(null);
+    const quantity = Number(holdingQuantity);
+    const cost = Number(averageCost);
+    const price = Number(currentPrice);
+    if (
+      !holdingSymbol.trim() ||
+      !holdingSector.trim() ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      !Number.isFinite(cost) ||
+      cost < 0.05 ||
+      !Number.isFinite(price) ||
+      price < 0.05
+    ) {
+      setError('Enter a symbol, sector, whole-number quantity, and valid average/current prices.');
+      return;
+    }
+
+    try {
+      const result = await apiClient.addHolding(portfolioId, {
+        symbol: holdingSymbol.trim().toUpperCase(),
+        sector: holdingSector.trim().toUpperCase(),
+        quantity,
+        averageCost: cost,
+        currentPrice: price,
+      });
+      setPortfolios((current) =>
+        current.map((portfolio) => portfolio.id === result.data.id ? result.data : portfolio),
+      );
+      setHoldingSymbol('');
+      setHoldingSector('');
+      setHoldingQuantity('');
+      setAverageCost('');
+      setCurrentPrice('');
+      const h = await apiClient.getPortfolioHealth(portfolioId);
+      setHealth(h.data);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function onRefresh(portfolioId: string) {
+    setError(null);
+    setRefreshing(portfolioId);
+    try {
+      const res = await apiClient.refreshPortfolio(portfolioId);
+      setPortfolios((cur) => cur.map((x) => (x.id === portfolioId ? res.data.portfolio : x)));
+      setRefreshNote((n) => ({
+        ...n,
+        [portfolioId]: res.data.updated.length === 0
+          ? 'No live quotes available right now; prices unchanged.'
+          : `Updated ${res.data.updated.length} holding(s)${res.data.failed.length ? `; no quote for ${res.data.failed.join(', ')}` : ''}.`,
+      }));
+      const h = await apiClient.getPortfolioHealth(portfolioId);
+      setHealth(h.data);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setRefreshing(null);
+    }
+  }
+
+  async function onStress(portfolioId: string, scenarioCode: string) {
+    setError(null);
+    try {
+      const res = await apiClient.runStressTest(portfolioId, { scenarioCode });
+      setStress(res.data);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  useEffect(() => {
+    if (portfolios.length > 0 && scenarios.length === 0) {
+      apiClient
+        .listStressScenarios(portfolios[0].id)
+        .then((res) => setScenarios(res.data))
+        .catch((err) => setError((err as Error).message));
+    }
+  }, [portfolios, scenarios.length]);
+
+  return (
+    <div style={{ display: 'grid', gap: 20 }}>
+      <Card title="Portfolio Intelligence" subtitle="Holdings, diversification score, and concentration checks">
+        <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'rgba(251, 191, 36, 0.12)', border: `1px solid ${colors.warning}`, color: colors.textSecondary, marginBottom: 14 }}>
+          Prices come from your entries until you press Refresh, which re-prices holdings from the market-data provider (if available).
+        </div>
+        {error && <ErrorState message={error} />}
+        <form onSubmit={onCreate} style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <input value={name} onChange={(e) => setName(e.target.value)} style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }} />
+          <button type="submit" style={{ padding: '8px 14px', borderRadius: 6, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 600 }}>
+            Create Portfolio
+          </button>
+        </form>
+        {loading && <LoadingState label="Loading portfolios..." />}
+        {portfolios.map((p) => (
+          <div key={p.id} style={{ padding: 14, borderRadius: 10, backgroundColor: colors.bgElevated, border: `1px solid ${colors.borderSubtle}`, marginBottom: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong>{p.name} — ₹{p.totalValue.toLocaleString('en-IN')}</strong>
+              <button
+                onClick={() => void onRefresh(p.id)}
+                disabled={refreshing === p.id}
+                style={{ padding: '6px 12px', borderRadius: 6, border: `1px solid ${colors.warning}`, background: 'transparent', color: colors.warning, cursor: 'pointer', fontWeight: 600 }}
+              >
+                {refreshing === p.id ? 'Refreshing…' : '⟳ Refresh'}
+              </button>
+            </div>
+            <div className="tabular-nums" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', margin: '8px 0', fontSize: '0.86rem' }}>
+              <span>Invested: <strong>₹{(p.totalInvested ?? 0).toLocaleString('en-IN')}</strong></span>
+              <span style={{ color: p.totalUnrealizedPnl >= 0 ? colors.bullish : colors.bearish }}>
+                Total P&L: <strong>₹{p.totalUnrealizedPnl.toLocaleString('en-IN')} ({p.totalPnlPercent ?? 0}%)</strong>
+              </span>
+              <span style={{ color: (p.dayReturn ?? 0) >= 0 ? colors.bullish : colors.bearish }}>
+                1 day return: <strong>₹{p.dayReturn ?? 0} ({p.dayReturnPercent ?? 0}%)</strong>
+              </span>
+            </div>
+            {p.pricesStale && p.holdings.length > 0 && (
+              <div style={{ color: colors.bearish, fontSize: '0.82rem', marginBottom: 6 }}>
+                Holdings outdated{p.pricesAsOf ? ` (last updated ${new Date(p.pricesAsOf).toLocaleString()})` : ''}. Press Refresh.
+              </div>
+            )}
+            {refreshNote[p.id] && <div style={{ color: colors.textSecondary, fontSize: '0.8rem', marginBottom: 6 }}>{refreshNote[p.id]}</div>}
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onAddHolding(p.id);
+              }}
+              style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}
+            >
+              <input aria-label="Holding symbol" value={holdingSymbol} onChange={(event) => setHoldingSymbol(event.target.value)} placeholder="Symbol" required style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgSurface, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }} />
+              <input aria-label="Holding sector" value={holdingSector} onChange={(event) => setHoldingSector(event.target.value)} placeholder="Sector" required style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgSurface, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }} />
+              <input aria-label="Holding quantity" type="number" min={1} step={1} value={holdingQuantity} onChange={(event) => setHoldingQuantity(event.target.value)} placeholder="Quantity" required style={{ width: 110, padding: 8, borderRadius: 6, backgroundColor: colors.bgSurface, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }} />
+              <input aria-label="Average cost" type="number" min={0.05} step="0.05" value={averageCost} onChange={(event) => setAverageCost(event.target.value)} placeholder="Avg cost ₹" required style={{ width: 130, padding: 8, borderRadius: 6, backgroundColor: colors.bgSurface, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }} />
+              <input aria-label="Current price" type="number" min={0.05} step="0.05" value={currentPrice} onChange={(event) => setCurrentPrice(event.target.value)} placeholder="Current price ₹" required style={{ width: 140, padding: 8, borderRadius: 6, backgroundColor: colors.bgSurface, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }} />
+              <button type="submit" style={{ padding: '8px 12px', borderRadius: 6, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 600 }}>
+                Add holding
+              </button>
+            </form>
+            {p.holdings.length > 0 && (
+              <div style={{ display: 'grid', gap: 28, gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', margin: '18px 0' }}>
+                <div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Allocation by sector</div>
+                  <Donut
+                    centerLabel="Value"
+                    centerValue={'₹' + Math.round(p.totalValue).toLocaleString('en-IN')}
+                    format={(v) => '₹' + Math.round(v).toLocaleString('en-IN')}
+                    slices={Object.entries(
+                      p.holdings.reduce<Record<string, number>>((acc, h) => ({ ...acc, [h.sector]: (acc[h.sector] ?? 0) + h.marketValue }), {}),
+                    ).map(([label, value]) => ({ label, value }))}
+                  />
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Unrealised P&amp;L by holding</div>
+                  <BarList
+                    diverging
+                    format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')}
+                    rows={[...p.holdings].sort((a, b) => b.unrealizedPnl - a.unrealizedPnl).map((h) => ({ label: h.symbol, value: h.unrealizedPnl }))}
+                  />
+                </div>
+              </div>
+            )}
+            {p.holdings.map((holding) => (
+              <div key={holding.symbol} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '9px 0', borderBottom: `1px solid ${colors.borderSubtle}`, fontSize: '0.84rem' }}>
+                <strong>{holding.symbol} · {holding.quantity}</strong>
+                <span>₹{holding.currentPrice} · P&L ₹{holding.unrealizedPnl}</span>
+              </div>
+            ))}
+            {scenarios.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                {scenarios.map((sc) => (
+                  <button
+                    key={sc.code}
+                    title={sc.description}
+                    onClick={() => onStress(p.id, sc.code)}
+                    style={{ padding: '4px 10px', borderRadius: 6, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, cursor: 'pointer', fontSize: '0.8rem' }}
+                  >
+                    Stress: {sc.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </Card>
+
+      {stress && (
+        <Card title={`Stress Test: ${stress.scenario}`} subtitle={stress.note}>
+          <div>Current: <strong>₹{stress.currentValue}</strong> → Projected: <strong>₹{stress.projectedValue}</strong></div>
+          <div style={{ color: stress.projectedImpact < 0 ? colors.bearish : colors.bullish }}>
+            Impact: ₹{stress.projectedImpact} ({stress.projectedImpactPercent}%)
+          </div>
+        </Card>
+      )}
+
+      {health && (
+        <Card title="Portfolio Health Report" subtitle={`${health.label ?? ''} · Score ${health.score ?? '-'}/10 · Diversification ${health.diversificationScore}/100`}>
+          <div style={{ display: 'flex', gap: 24, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+            <Ring value={health.score ?? 0} max={10} display={String(health.score ?? '-')} label="HEALTH /10" color={(health.score ?? 0) >= 7 ? colors.bullish : (health.score ?? 0) >= 4 ? colors.warning : colors.bearish} />
+            <Ring value={health.diversificationScore} max={100} display={String(health.diversificationScore)} label="DIVERSIFICATION" />
+            <Ring value={health.topHoldingWeightPercent} max={100} display={health.topHoldingWeightPercent + '%'} label="TOP HOLDING" color={health.topHoldingWeightPercent > 40 ? colors.bearish : colors.info} />
+          </div>
+          <div>Top Holding Weight: <strong>{health.topHoldingWeightPercent}%</strong></div>
+          {health.warnings.map((w, i) => (
+            <div key={i} style={{ color: colors.warning, marginTop: 4 }}>{w}</div>
+          ))}
+        </Card>
+      )}
+
+      <Card title="Mutual funds & IPOs" subtitle="Sample data, clearly labelled">
+        <a href="/mutual-funds" style={{ color: colors.warning, marginRight: 16 }}>Mutual funds →</a>
+        <a href="/ipo" style={{ color: colors.warning }}>IPOs →</a>
+      </Card>
+    </div>
+  );
+}

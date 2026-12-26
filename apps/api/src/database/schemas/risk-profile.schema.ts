@@ -1,0 +1,27 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument, Types } from 'mongoose';
+
+export type RiskProfileDocument = HydratedDocument<RiskProfile>;
+
+@Schema({ collection: 'riskProfiles', timestamps: true })
+export class RiskProfile {
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true, unique: true })
+  userId!: Types.ObjectId;
+
+  @Prop({ required: true, default: 100000 })
+  capital!: number;
+
+  @Prop({ required: true, default: 1 })
+  riskPerTradePercent!: number;
+
+  @Prop({ required: true, default: 3000 })
+  dailyLossLimit!: number;
+
+  @Prop({ required: true, default: 7500 })
+  weeklyLossLimit!: number;
+
+  @Prop({ required: true, default: 5 })
+  maxOpenPositions!: number;
+}
+
+export const RiskProfileSchema = SchemaFactory.createForClass(RiskProfile);

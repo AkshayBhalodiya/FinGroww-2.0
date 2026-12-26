@@ -1,0 +1,35 @@
+services:
+  mongodb:
+    image: mongo:7
+    container_name: atp-mongodb
+    restart: unless-stopped
+    # Single-node replica set: paper-order fills use multi-document transactions, which require one.
+    # One-time init after first start: docker exec -it atp-mongodb mongosh --eval "rs.initiate()"
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - atp_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: atp-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - atp_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  atp_mongo_data:
+  atp_redis_data:

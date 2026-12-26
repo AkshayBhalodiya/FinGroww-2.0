@@ -1,0 +1,532 @@
+import { BadRequestException } from '@nestjs/common';
+import { Types } from 'mongoose';
+import { SetupDirection } from '@atp/types';
+import { PaperTradingService } from './paper-trading.service';
+
+describe('PaperTradingService', () => {
+  const mockMarketData = { getQuote: jest.fn() };
+  const quoteAt = (secondsAgo: number) => ({
+    symbol: 'RELIANCE',
+    price: 1000,
+    asOf: new Date(Date.now() - secondsAgo * 1000),
+    source: 'TEST',
+    label: 'DEVELOPMENT' as const,
+  });
+  const mockAccountModel = {
+    create: jest.fn(),
+    find: jest.fn(),
+    findById: jest.fn(),
+    updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }),
+    // Unit tests run the transaction callback directly; real transactions are covered by paper-ledger.integration.spec.ts.
+    db: {
+      startSession: jest.fn(async () => ({ withTransaction: async (fn: () => Promise<void>) => fn(), endSession: async () => undefined })),
+    },
+  };
+  const mockOrderModel = { create: jest.fn(), find: jest.fn(), findById: jest.fn(), findOne: jest.fn(), findOneAndUpdate: jest.fn() };
+  const mockLedgerModel = { create: jest.fn() };
+
+  let service: PaperTradingService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockMarketData.getQuote.mockResolvedValue(quoteAt(0));
+    service = new PaperTradingService(
+      mockAccountModel as never,
+      mockOrderModel as never,
+      mockLedgerModel as never,
+      mockMarketData as never,
+    );
+  });
+
+  it("lists only the authenticated user's paper accounts, newest first", async () => {
+    const userId = new Types.ObjectId();
+    const accountDoc = {
+      _id: new Types.ObjectId(),
+      userId,
+      name: 'Virtual',
+      initialBalance: 100000,
+      cashBalance: 100000,
+      totalChargesPaid: 0,
+      realizedPnl: 0,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    };
+    const sort = jest.fn().mockResolvedValue([accountDoc]);
+    mockAccountModel.find.mockReturnValue({ sort });
+
+    const result = await service.listAccounts(userId.toString());
+
+    expect(mockAccountModel.find).toHaveBeenCalledWith({ userId });
+    expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
+    expect(result).toEqual([
+      expect.objectContaining({
+        id: accountDoc._id.toString(),
+        name: 'Virtual',
+        label: 'SIMULATED',
+      }),
+    ]);
+  });
+
+  it('reconciles virtual cash balance exactly against fill price, slippage, and charges', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const accountDoc = {
+      _id: accountId,
+      userId,
+      name: 'Virtual',
+      initialBalance: 100000,
+      cashBalance: 100000,
+      totalChargesPaid: 0,
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+
+    mockAccountModel.findById.mockResolvedValue(accountDoc);
+    mockOrderModel.create.mockResolvedValue([{
+      _id: new Types.ObjectId(),
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'MARKET',
+      quantity: 10,
+      requestedPrice: 1000,
+      fillPrice: 1000.5,
+      slippage: 0.5,
+      charges: 23,
+      status: 'FILLED',
+    }]);
+    mockLedgerModel.create.mockResolvedValue([{}]);
+
+    const expected = service.computeOrderFill(SetupDirection.BUY, 1000, 10);
+    await service.submitOrder(userId.toString(), {
+      accountId: accountId.toString(),
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'MARKET',
+      quantity: 10,
+      requestedPrice: 1000,
+      clientOrderId: 'market-client-order',
+    });
+
+    expect(mockAccountModel.updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: accountId }),
+      expect.objectContaining({
+        $set: expect.objectContaining({ cashBalance: 100000 + expected.cashDelta, totalChargesPaid: expected.charges }),
+      }),
+      expect.anything(),
+    );
+    expect(mockLedgerModel.create).toHaveBeenCalledWith(
+      [expect.objectContaining({ cashDelta: expected.cashDelta, charges: expected.charges })],
+      expect.anything(),
+    );
+  });
+
+  it('rejects BUY order when virtual cash is insufficient', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    mockAccountModel.findById.mockResolvedValue({
+      _id: accountId,
+      userId,
+      cashBalance: 500,
+    });
+
+    await expect(
+      service.submitOrder(userId.toString(), {
+        accountId: accountId.toString(),
+        symbol: 'RELIANCE',
+        side: SetupDirection.BUY,
+        orderType: 'MARKET',
+        quantity: 10,
+        requestedPrice: 1000,
+        clientOrderId: 'insufficient-cash-order',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('returns the existing order for a repeated clientOrderId', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const existingId = new Types.ObjectId();
+    mockAccountModel.findById.mockResolvedValue({
+      _id: accountId,
+      userId,
+      cashBalance: 100000,
+    });
+    mockOrderModel.findOne.mockResolvedValue({
+      _id: existingId,
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity: 10,
+      requestedPrice: 1000,
+      fillPrice: undefined,
+      slippage: 0,
+      charges: 0,
+      status: 'PENDING',
+      createdAt: new Date(),
+    });
+
+    const result = await service.submitOrder(userId.toString(), {
+      accountId: accountId.toString(),
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity: 10,
+      requestedPrice: 1000,
+      clientOrderId: 'same-client-order',
+    });
+
+    expect(result.id).toBe(existingId.toString());
+    expect(result.status).toBe('PENDING');
+    expect(mockOrderModel.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a clientOrderId reused for a different order request', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    mockAccountModel.findById.mockResolvedValue({
+      _id: accountId,
+      userId,
+      cashBalance: 100000,
+    });
+    mockOrderModel.findOne.mockResolvedValue({
+      _id: new Types.ObjectId(),
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity: 10,
+      requestedPrice: 1000,
+      status: 'PENDING',
+    });
+
+    await expect(
+      service.submitOrder(userId.toString(), {
+        accountId: accountId.toString(),
+        symbol: 'RELIANCE',
+        side: SetupDirection.BUY,
+        orderType: 'LIMIT',
+        quantity: 11,
+        requestedPrice: 1000,
+        clientOrderId: 'same-client-order',
+      }),
+    ).rejects.toThrow('clientOrderId was already used with a different order request');
+    expect(mockOrderModel.create).not.toHaveBeenCalled();
+  });
+
+  it('resolves a concurrent duplicate insert to the original order', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const existingOrder = {
+      _id: new Types.ObjectId(),
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'MARKET' as const,
+      quantity: 10,
+      requestedPrice: 1000,
+      fillPrice: 1000.5,
+      slippage: 0.5,
+      charges: 23,
+      status: 'FILLED' as const,
+      createdAt: new Date(),
+    };
+    mockAccountModel.findById.mockResolvedValue({
+      _id: accountId,
+      userId,
+      cashBalance: 100000,
+    });
+    mockOrderModel.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(existingOrder);
+    mockOrderModel.create.mockRejectedValue({ code: 11000 });
+
+    const result = await service.submitOrder(userId.toString(), {
+      accountId: accountId.toString(),
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'MARKET',
+      quantity: 10,
+      requestedPrice: 1000,
+      clientOrderId: 'same-client-order',
+    });
+
+    expect(result.id).toBe(existingOrder._id.toString());
+    expect(result.status).toBe('FILLED');
+    expect(mockLedgerModel.create).not.toHaveBeenCalled();
+  });
+
+  it('creates LIMIT orders in PENDING state without reducing cash', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const accountDoc = {
+      _id: accountId,
+      userId,
+      cashBalance: 100000,
+      reservedCash: 0,
+      totalChargesPaid: 0,
+      save: jest.fn(),
+    };
+    mockAccountModel.findById.mockResolvedValue(accountDoc);
+    mockOrderModel.findOne.mockResolvedValue(null);
+    mockOrderModel.create.mockResolvedValue([{
+      _id: new Types.ObjectId(),
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity: 10,
+      requestedPrice: 1000,
+      slippage: 0,
+      charges: 0,
+      status: 'PENDING',
+      createdAt: new Date(),
+    }]);
+
+    const result = await service.submitOrder(userId.toString(), {
+      accountId: accountId.toString(),
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity: 10,
+      requestedPrice: 1000,
+      clientOrderId: 'limit-client-order',
+    });
+
+    expect(result.status).toBe('PENDING');
+    expect(accountDoc.cashBalance).toBe(100000);
+    expect(mockAccountModel.updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: accountId }),
+      expect.objectContaining({ $set: expect.objectContaining({ reservedCash: 10028 }) }),
+      expect.anything(),
+    );
+  });
+
+  it('updates account realized P&L after a simulated sell closes a position', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const accountDoc = {
+      _id: accountId,
+      userId,
+      cashBalance: 100000,
+      totalChargesPaid: 0,
+      realizedPnl: 0,
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    const buyOrder = {
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      quantity: 10,
+      fillPrice: 100.05,
+      requestedPrice: 100,
+    };
+    const sellOrder = {
+      _id: new Types.ObjectId(),
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.SELL,
+      orderType: 'MARKET',
+      quantity: 4,
+      requestedPrice: 110,
+      fillPrice: 109.95,
+      slippage: 0.05,
+      charges: 20.13,
+      status: 'FILLED',
+    };
+    const sort = jest.fn().mockResolvedValue([buyOrder, sellOrder]);
+    mockAccountModel.findById.mockResolvedValue(accountDoc);
+    mockOrderModel.create.mockResolvedValue([sellOrder]);
+    mockOrderModel.find.mockReturnValue({ sort });
+    mockLedgerModel.create.mockResolvedValue([{}]);
+
+    await service.submitOrder(userId.toString(), {
+      accountId: accountId.toString(),
+      symbol: 'RELIANCE',
+      side: SetupDirection.SELL,
+      orderType: 'MARKET',
+      quantity: 4,
+      requestedPrice: 110,
+      clientOrderId: 'sell-client-order',
+    });
+
+    expect(mockAccountModel.updateOne).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ $set: expect.objectContaining({ realizedPnl: 39.6 }) }),
+      expect.anything(),
+    );
+  });
+
+  it('rejects SELL orders that exceed the held virtual position', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    mockAccountModel.findById.mockResolvedValue({
+      _id: accountId,
+      userId,
+      cashBalance: 100000,
+    });
+    mockOrderModel.find.mockReturnValue({
+      sort: jest.fn().mockResolvedValue([
+        {
+          symbol: 'RELIANCE',
+          side: SetupDirection.BUY,
+          quantity: 10,
+          fillPrice: 100,
+          requestedPrice: 100,
+        },
+      ]),
+    });
+
+    await expect(
+      service.submitOrder(userId.toString(), {
+        accountId: accountId.toString(),
+        symbol: 'RELIANCE',
+        side: SetupDirection.SELL,
+        orderType: 'MARKET',
+        quantity: 11,
+        requestedPrice: 110,
+        clientOrderId: 'oversell-client-order',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(mockOrderModel.create).not.toHaveBeenCalled();
+  });
+
+  describe('server-side feed freshness for MARKET orders', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const marketBuy = (clientOrderId: string, extra: Record<string, unknown> = {}) =>
+      service.submitOrder(userId.toString(), {
+        accountId: accountId.toString(),
+        symbol: 'RELIANCE',
+        side: SetupDirection.BUY,
+        orderType: 'MARKET',
+        quantity: 1,
+        requestedPrice: 1000,
+        clientOrderId,
+        ...extra,
+      } as never);
+
+    function arrangeFillableAccount() {
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.create.mockResolvedValue([{ _id: new Types.ObjectId(), accountId, userId, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 1, requestedPrice: 1000, status: 'FILLED', createdAt: new Date() }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+    }
+
+    it('rejects when the provider has no quote, and creates no order', async () => {
+      mockMarketData.getQuote.mockResolvedValue(null);
+
+      await expect(marketBuy('no-quote-order')).rejects.toThrow('Paper order rejected because market feed is stale');
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a quote older than PAPER_MAX_QUOTE_AGE_SECONDS (default 60 s)', async () => {
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(61));
+
+      await expect(marketBuy('old-quote-order')).rejects.toThrow('Paper order rejected because market feed is stale');
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('accepts a quote 10 s old', async () => {
+      arrangeFillableAccount();
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(10));
+
+      await expect(marketBuy('fresh-quote-order')).resolves.toBeDefined();
+    });
+
+    it('ignores a client-sent feedFreshness of STALE when the provider quote is fresh', async () => {
+      arrangeFillableAccount();
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(0));
+
+      await expect(marketBuy('client-flag-order', { feedFreshness: 'STALE' })).resolves.toBeDefined();
+    });
+  });
+
+  it('rejects cancelling a FILLED order', async () => {
+    const userId = new Types.ObjectId();
+    const orderId = new Types.ObjectId();
+
+    mockOrderModel.findById.mockResolvedValue({
+      _id: orderId,
+      userId,
+      status: 'FILLED',
+    });
+
+    await expect(service.cancelOrder(userId.toString(), orderId.toString())).rejects.toThrow(
+      'Completed paper orders cannot be cancelled',
+    );
+  });
+
+  it('reserves pending SELL quantity so a second LIMIT SELL cannot oversell', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const filledBuy = { symbol: 'RELIANCE', side: SetupDirection.BUY, status: 'FILLED', quantity: 10, fillPrice: 100, requestedPrice: 100 };
+    let pendingSells: unknown[] = [];
+    mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0 });
+    mockOrderModel.find.mockImplementation((filter: { status: string }) => ({
+      sort: jest.fn().mockResolvedValue(filter.status === 'PENDING' ? pendingSells : [filledBuy]),
+    }));
+    mockOrderModel.findOne.mockResolvedValue(null);
+    mockOrderModel.create.mockImplementation(async (doc: Record<string, unknown>[]) => [{
+      _id: new Types.ObjectId(),
+      ...doc[0],
+      createdAt: new Date(),
+    }]);
+    const submit = (quantity: number, clientOrderId: string) =>
+      service.submitOrder(userId.toString(), {
+        accountId: accountId.toString(),
+        symbol: 'RELIANCE',
+        side: SetupDirection.SELL,
+        orderType: 'LIMIT',
+        quantity,
+        requestedPrice: 110,
+        clientOrderId,
+      });
+
+    await submit(6, 'pending-sell-six');
+    pendingSells = [{ symbol: 'RELIANCE', side: SetupDirection.SELL, status: 'PENDING', quantity: 6 }];
+    await expect(submit(5, 'pending-sell-five')).rejects.toThrow('only 4 available');
+
+    pendingSells = [];
+    await expect(submit(5, 'pending-sell-after-cancel')).resolves.toBeDefined();
+  });
+
+  it('releases a pending BUY LIMIT reservation only once when cancelled twice', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const orderId = new Types.ObjectId();
+    const account = { _id: accountId, userId, cashBalance: 100000, reservedCash: 10010, version: 1, save: jest.fn().mockResolvedValue(undefined) };
+    const pendingOrder = {
+      _id: orderId,
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      orderType: 'LIMIT',
+      quantity: 10,
+      requestedPrice: 1000,
+      status: 'PENDING',
+      reservedAmount: 10010,
+      createdAt: new Date(),
+    };
+    mockOrderModel.findById.mockResolvedValue(pendingOrder);
+    mockOrderModel.findOneAndUpdate
+      .mockResolvedValueOnce({ ...pendingOrder, status: 'CANCELLED' })
+      .mockResolvedValueOnce(null);
+    mockAccountModel.findById.mockResolvedValue(account);
+
+    await service.cancelOrder(userId.toString(), orderId.toString());
+    await service.cancelOrder(userId.toString(), orderId.toString());
+
+    expect(mockAccountModel.updateOne).toHaveBeenCalledTimes(1);
+    expect(mockAccountModel.updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: accountId }),
+      expect.objectContaining({ $set: { reservedCash: 0 } }),
+      expect.anything(),
+    );
+  });
+});

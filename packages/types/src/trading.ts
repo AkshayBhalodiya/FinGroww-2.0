@@ -1,0 +1,309 @@
+export enum InstrumentType {
+  EQUITY = 'EQUITY',
+  INDEX = 'INDEX',
+  OPTIDX = 'OPTIDX',
+  OPTSTK = 'OPTSTK',
+  FUTIDX = 'FUTIDX',
+  FUTSTK = 'FUTSTK',
+}
+
+export enum OptionType {
+  CE = 'CE',
+  PE = 'PE',
+}
+
+export enum DataFreshness {
+  LIVE = 'LIVE',
+  DELAYED = 'DELAYED',
+  HISTORICAL = 'HISTORICAL',
+  SIMULATED = 'SIMULATED',
+  STALE = 'STALE',
+}
+
+export enum CandleInterval {
+  M1 = '1m',
+  M5 = '5m',
+  M15 = '15m',
+  H1 = '1h',
+  D1 = '1d',
+}
+
+export interface MarketCandleDto {
+  instrumentId: string;
+  interval: CandleInterval;
+  openTime: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  source: string;
+  isClosed: boolean;
+}
+
+export enum SetupCategory {
+  STOCKS = 'STOCKS',
+  INDEX_OPTIONS = 'INDEX_OPTIONS',
+  STOCK_OPTIONS = 'STOCK_OPTIONS',
+  SWING = 'SWING',
+  POSITIONAL = 'POSITIONAL',
+}
+
+export enum SetupDirection {
+  BUY = 'BUY',
+  SELL = 'SELL',
+}
+
+export enum SetupStatus {
+  DRAFT = 'DRAFT',
+  ACTIVE = 'ACTIVE',
+  TRIGGERED = 'TRIGGERED',
+  INVALIDATED = 'INVALIDATED',
+  TARGET_1_REACHED = 'TARGET_1_REACHED',
+  TARGET_2_REACHED = 'TARGET_2_REACHED',
+  TARGET_3_REACHED = 'TARGET_3_REACHED',
+  STOP_REACHED = 'STOP_REACHED',
+  EXPIRED = 'EXPIRED',
+  CANCELLED = 'CANCELLED',
+}
+
+export enum TradeMode {
+  TRACKING = 'TRACKING',
+  PAPER = 'PAPER',
+  LIVE_MANUAL = 'LIVE_MANUAL',
+}
+
+export enum TradeStatus {
+  PENDING = 'PENDING',
+  ACTIVE = 'ACTIVE',
+  CLOSED = 'CLOSED',
+  EXPIRED = 'EXPIRED',
+  CANCELLED = 'CANCELLED',
+}
+
+export enum AlertConditionType {
+  PRICE_ABOVE = 'PRICE_ABOVE',
+  PRICE_BELOW = 'PRICE_BELOW',
+  PERCENT_MOVE = 'PERCENT_MOVE',
+}
+
+export interface UserPreferencesDto {
+  tradingStyle: string;
+  preferredInstruments: string[];
+  preferredIndices: string[];
+  experienceLevel: string;
+  notificationsEnabled: boolean;
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+}
+
+export interface InstrumentItem {
+  id: string;
+  exchange: string;
+  symbol: string;
+  name: string;
+  segment: string;
+  instrumentType: InstrumentType;
+  lotSize: number;
+  tickSize: number;
+  expiry?: string;
+  strike?: number;
+  optionType?: OptionType;
+}
+
+export interface MarketIndexItem {
+  symbol: string;
+  name: string;
+  lastPrice: number;
+  change: number;
+  changePercent: number;
+  freshness: DataFreshness;
+  source: string;
+  timestamp: string;
+}
+
+export interface MarketOverviewData {
+  indices: MarketIndexItem[];
+  breadth: {
+    advances: number;
+    declines: number;
+    unchanged: number;
+  };
+  gainers: Array<{ symbol: string; lastPrice: number; changePercent: number }>;
+  losers: Array<{ symbol: string; lastPrice: number; changePercent: number }>;
+  freshness: DataFreshness;
+  source: string;
+  timestamp: string;
+}
+
+export interface SetupLeg {
+  symbol: string;
+  optionType?: OptionType;
+  strike?: number;
+  expiry?: string;
+  side: SetupDirection;
+  indicativePremium?: number;
+  lotSize: number;
+}
+
+export interface SetupItem {
+  id: string;
+  symbol: string;
+  instrumentType: InstrumentType;
+  category: SetupCategory;
+  direction: SetupDirection;
+  strategyType: string;
+  timeframe: string;
+  entryZone: { min: number; max: number };
+  stopLoss: number;
+  targets: number[];
+  riskReward: number;
+  score: number;
+  scoreComponents: Record<string, number>;
+  rationale: string[];
+  invalidationCondition: string;
+  legs?: SetupLeg[];
+  status: SetupStatus;
+  freshness: DataFreshness;
+  source: string;
+  validUntil: string;
+  ruleVersion: string;
+  createdAt: string;
+}
+
+export interface ApplySetupRequest {
+  mode: TradeMode;
+  quantity: number;
+  userAcknowledgedRisk: boolean;
+  idempotencyKey: string;
+}
+
+export interface ApplySetupResponse {
+  appliedSetupId: string;
+  tradeId: string;
+  mode: TradeMode;
+  brokerOrderPlaced: false;
+  status: TradeStatus;
+}
+
+export interface RiskSettings {
+  capital: number;
+  riskPerTradePercent: number;
+  dailyLossLimit: number;
+  weeklyLossLimit: number;
+  maxOpenPositions: number;
+}
+
+export interface PositionSizeRequest {
+  capital: number;
+  riskPercent: number;
+  entryPrice: number;
+  stopPrice: number;
+  instrumentType: InstrumentType;
+  lotSize?: number;
+  availableCash?: number;
+}
+
+export interface PositionSizeResponse {
+  riskAmount: number;
+  riskPerUnit: number;
+  quantity: number;
+  estimatedExposure: number;
+  estimatedRisk?: number;
+  cappedQuantity?: number;
+  warnings: string[];
+}
+
+export interface RiskRewardRequest {
+  entryPrice: number;
+  stopPrice: number;
+  targetPrice: number;
+  direction: SetupDirection;
+}
+
+export interface RiskRewardResponse {
+  riskPerUnit: number;
+  rewardPerUnit: number;
+  riskRewardRatio: number;
+  valid: boolean;
+}
+
+export interface WatchlistItemEntry {
+  id: string;
+  symbol: string;
+  exchange: string;
+  notes?: string;
+  addedAt: string;
+}
+
+export interface WatchlistDto {
+  id: string;
+  name: string;
+  items: WatchlistItemEntry[];
+  createdAt: string;
+}
+
+export interface TradeItem {
+  id: string;
+  symbol: string;
+  instrumentType: InstrumentType;
+  direction: SetupDirection;
+  mode: TradeMode;
+  status: TradeStatus;
+  plannedEntry: number;
+  actualEntry?: number;
+  stopLoss: number;
+  targets: number[];
+  quantity: number;
+  exitPrice?: number;
+  realizedPnl?: number;
+  notes?: string;
+  setupId?: string;
+  brokerOrderPlaced: false;
+  createdAt: string;
+}
+
+export interface AlertRuleItem {
+  id: string;
+  symbol: string;
+  conditionType: AlertConditionType;
+  targetValue: number;
+  isActive: boolean;
+  triggeredAt?: string;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface JournalEntryItem {
+  id: string;
+  tradeId?: string;
+  symbol: string;
+  direction: SetupDirection;
+  entryPrice: number;
+  exitPrice?: number;
+  quantity: number;
+  charges: number;
+  netPnl?: number;
+  strategyTag?: string;
+  emotionTag?: string;
+  mistakeTag?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface JournalSummary {
+  totalEntries: number;
+  closedCount: number;
+  wins: number;
+  losses: number;
+  winRatePercent: number;
+  totalNetPnl: number;
+  assumptionsNote: string;
+}
