@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import {
   BarChart2,
@@ -17,79 +17,17 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { CandleInterval, MarketCandleDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, LoadingState } from '../components/ui/Primitives';
 import { BarList } from '../components/ui/Charts';
-import { CandlestickChart } from '../components/ui/CandlestickChart';
 import { useLiveMarket } from '../components/AppShell';
 import { TelegramBanner } from '../components/TelegramBanner';
 import { HomeSummary } from '../components/HomeSummary';
-import { apiClient } from '../lib/api';
-
-const INTERVAL_MS: Record<CandleInterval, number> = {
-  [CandleInterval.M1]: 60_000,
-  [CandleInterval.M5]: 5 * 60_000,
-  [CandleInterval.M15]: 15 * 60_000,
-  [CandleInterval.H1]: 60 * 60_000,
-  [CandleInterval.D1]: 24 * 60 * 60_000,
-};
-
-const INTERVAL_LOOKBACK_DAYS: Record<CandleInterval, number> = {
-  [CandleInterval.M1]: 1,
-  [CandleInterval.M5]: 3,
-  [CandleInterval.M15]: 5,
-  [CandleInterval.H1]: 20,
-  [CandleInterval.D1]: 120,
-};
 
 export default function HomePage() {
   const { overview, connected } = useLiveMarket();
-  const [selectedSymbol, setSelectedSymbol] = useState<string>('NIFTY');
-  const [chartInterval, setChartInterval] = useState<CandleInterval>(CandleInterval.D1);
-  const [candles, setCandles] = useState<MarketCandleDto[]>([]);
-  const [chartMeta, setChartMeta] = useState<string>('Loading...');
   const [indexFilter, setIndexFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO'>('ALL');
   const [stockSearch, setStockSearch] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-    setChartMeta('Loading real OHLCV candles...');
-    (async () => {
-      try {
-        const searchRes = await apiClient.searchInstruments(selectedSymbol);
-        const match =
-          searchRes.data.find((item) => item.symbol.toUpperCase() === selectedSymbol.toUpperCase()) ??
-          searchRes.data[0];
-        if (!match) {
-          if (!cancelled) {
-            setCandles([]);
-            setChartMeta(`No instrument found for ${selectedSymbol}`);
-          }
-          return;
-        }
-        const stepMs = INTERVAL_MS[chartInterval];
-        const toMs = Math.floor(Date.now() / stepMs) * stepMs;
-        const fromMs = toMs - INTERVAL_LOOKBACK_DAYS[chartInterval] * 24 * 60 * 60_000;
-        const res = await apiClient.getInstrumentCandles(match.id, chartInterval, {
-          from: new Date(fromMs).toISOString(),
-          to: new Date(toMs).toISOString(),
-        });
-        if (!cancelled) {
-          setCandles(res.data.candles);
-          setChartMeta(`${res.data.source} • ${res.data.label} (${res.data.candles.length} bars)`);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setCandles([]);
-          setChartMeta((err as Error).message);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSymbol, chartInterval]);
 
   const totalBreadth = overview
     ? Math.max(1, overview.breadth.advances + overview.breadth.declines + overview.breadth.unchanged)
@@ -295,34 +233,6 @@ export default function HomePage() {
               );
             })}
           </div>
-
-          <Card
-            title={`${selectedSymbol} — Real Candlestick Chart`}
-            subtitle={`${chartMeta} • Click any index or stock below to load its chart`}
-          >
-            <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-              {[CandleInterval.M5, CandleInterval.M15, CandleInterval.H1, CandleInterval.D1].map((tf) => (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setChartInterval(tf)}
-                  style={{
-                    padding: '5px 11px',
-                    borderRadius: 6,
-                    border: `1px solid ${chartInterval === tf ? colors.brandPrimary : colors.borderSubtle}`,
-                    backgroundColor: chartInterval === tf ? colors.brandPrimary : 'transparent',
-                    color: chartInterval === tf ? '#fff' : colors.textPrimary,
-                    fontSize: '0.78rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
-            <CandlestickChart candles={candles} height={340} />
-          </Card>
 
           <Card title="Today's movers" subtitle={'Change % of tracked stocks • ' + overview.freshness}>
             <BarList

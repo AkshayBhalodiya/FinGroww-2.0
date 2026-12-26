@@ -16,10 +16,7 @@ test.describe('Full App Functional & Live Data Audit', () => {
     await expect(page.getByText('NIFTY BANK').first()).toBeVisible();
     await expect(page.getByText('BSE SENSEX').first()).toBeVisible();
 
-    // Real Candlestick chart + timeframe switch + stock click -> /chart/RELIANCE
-    await expect(page.getByRole('heading', { name: /NIFTY — Real Candlestick Chart/i })).toBeVisible();
-    await expect(page.locator('canvas').first()).toBeVisible({ timeout: 10000 });
-    await page.getByRole('button', { name: '15m', exact: true }).click();
+    // Constituents filter + stock click -> /chart/RELIANCE with real candlestick chart
     await expect(page.getByRole('heading', { name: /Index & F&O Constituents \(/i })).toBeVisible();
     await page.getByRole('button', { name: 'BANK NIFTY', exact: true }).click();
     await page.getByRole('button', { name: 'All Stocks', exact: true }).click();
@@ -27,6 +24,7 @@ test.describe('Full App Functional & Live Data Audit', () => {
     await page.waitForURL('**/chart/RELIANCE');
     await expect(page.getByRole('heading', { name: /RELIANCE — Real Candlestick Chart/i })).toBeVisible();
     await expect(page.locator('canvas').first()).toBeVisible({ timeout: 10000 });
+    await page.getByRole('button', { name: '15m', exact: true }).click();
 
     // 2. Login with 2FA field visible
     await page.goto('/login');
