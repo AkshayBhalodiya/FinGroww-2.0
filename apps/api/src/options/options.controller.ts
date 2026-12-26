@@ -20,7 +20,7 @@ export class OptionsController {
   @Get('chain')
   @ApiOperation({ summary: 'Read option chain snapshot with OI, IV, PCR and Greeks' })
   getChain(@Query('underlying') underlying = 'NIFTY', @Query('expiry') expiry?: string) {
-    return this.optionsService.getChain(underlying, expiry);
+    return this.optionsService.getLiveOrSimulatedChain(underlying, expiry);
   }
 
   @Get('contracts')

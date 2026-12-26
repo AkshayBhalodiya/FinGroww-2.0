@@ -14,6 +14,13 @@ export class InstrumentsController {
     return this.instrumentsService.search(q);
   }
 
+  @Get('quote')
+  @ApiOperation({ summary: 'Fetch latest quote for a symbol from NSE/Yahoo development providers' })
+  @ApiQuery({ name: 'symbol', required: true, example: 'RELIANCE' })
+  getQuote(@Query('symbol') symbol: string) {
+    return this.instrumentsService.getQuote(symbol);
+  }
+
   @Get(':id/levels')
   @ApiOperation({ summary: 'Daily pivot levels from stored daily bars (HISTORICAL)' })
   getLevels(@Param('id') id: string) {

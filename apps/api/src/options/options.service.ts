@@ -81,6 +81,112 @@ export class OptionsService {
     };
   }
 
+  async getLiveOrSimulatedChain(underlying = 'NIFTY', expiry?: string): Promise<OptionChainSnapshotDto> {
+    const allowed = process.env.NODE_ENV !== 'production' || process.env.MARKET_DATA_ALLOW_UNLICENSED === 'true';
+    if (!allowed) return this.getChain(underlying, expiry);
+
+    const clean = underlying.toUpperCase().trim() || 'NIFTY';
+    const isIndex = clean === 'NIFTY' || clean === 'BANKNIFTY' || clean === 'FINNIFTY' || clean === 'MIDCPNIFTY';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const headers: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      Accept: 'application/json, text/plain, */*',
+      'Accept-Language': 'en-US,en;q=0.9',
+      Referer: 'https://www.nseindia.com/option-chain',
+    };
+    try {
+      const homeRes = await fetch('https://www.nseindia.com', { headers, signal: controller.signal });
+      const rawCookie = homeRes.headers.get('set-cookie');
+      const cookie = rawCookie
+        ?.split(',')
+        .map((p) => p.split(';')[0]?.trim())
+        .filter(Boolean)
+        .join('; ');
+      const endpoint = isIndex
+        ? `https://www.nseindia.com/api/option-chain-indices?symbol=${encodeURIComponent(clean)}`
+        : `https://www.nseindia.com/api/option-chain-equities?symbol=${encodeURIComponent(clean)}`;
+      const res = await fetch(endpoint, { headers: cookie ? { ...headers, Cookie: cookie } : headers, signal: controller.signal });
+      if (!res.ok) return this.getChain(clean, expiry);
+
+      const json = (await res.json()) as {
+        records?: {
+          underlyingValue?: number;
+          expiryDates?: string[];
+          data?: Array<{
+            strikePrice?: number;
+            expiryDate?: string;
+            CE?: { lastPrice?: number; bidprice?: number; askPrice?: number; openInterest?: number; changeinOpenInterest?: number; totalTradedVolume?: number; impliedVolatility?: number };
+            PE?: { lastPrice?: number; bidprice?: number; askPrice?: number; openInterest?: number; changeinOpenInterest?: number; totalTradedVolume?: number; impliedVolatility?: number };
+          }>;
+        };
+      };
+      const spot = json.records?.underlyingValue;
+      const expiries = json.records?.expiryDates ?? [];
+      const rows = json.records?.data ?? [];
+      if (typeof spot !== 'number' || rows.length === 0 || expiries.length === 0) {
+        return this.getChain(clean, expiry);
+      }
+      const targetExpiry = expiry && expiries.includes(expiry) ? expiry : expiries[0];
+      const filtered = rows
+        .filter((r) => typeof r.strikePrice === 'number' && r.expiryDate === targetExpiry)
+        .sort((a, b) => Math.abs((a.strikePrice ?? 0) - spot) - Math.abs((b.strikePrice ?? 0) - spot))
+        .slice(0, 17)
+        .sort((a, b) => (a.strikePrice ?? 0) - (b.strikePrice ?? 0));
+
+      if (filtered.length === 0) return this.getChain(clean, expiry);
+
+      const strikes: OptionStrikeRow[] = filtered.map((r) => {
+        const strike = r.strikePrice!;
+        const ceIv = Math.max(1, r.CE?.impliedVolatility ?? 14);
+        const peIv = Math.max(1, r.PE?.impliedVolatility ?? 14);
+        return {
+          strike,
+          ce: {
+            ltp: round2(r.CE?.lastPrice ?? 0),
+            bid: round2(r.CE?.bidprice ?? r.CE?.lastPrice ?? 0),
+            ask: round2(r.CE?.askPrice ?? r.CE?.lastPrice ?? 0),
+            oi: r.CE?.openInterest ?? 0,
+            changeInOi: r.CE?.changeinOpenInterest ?? 0,
+            volume: r.CE?.totalTradedVolume ?? 0,
+            iv: round2(ceIv),
+            greeks: this.calculateGreeks({ spot, strike, daysToExpiry: 7, ivPercent: ceIv, optionType: OptionType.CE }),
+          },
+          pe: {
+            ltp: round2(r.PE?.lastPrice ?? 0),
+            bid: round2(r.PE?.bidprice ?? r.PE?.lastPrice ?? 0),
+            ask: round2(r.PE?.askPrice ?? r.PE?.lastPrice ?? 0),
+            oi: r.PE?.openInterest ?? 0,
+            changeInOi: r.PE?.changeinOpenInterest ?? 0,
+            volume: r.PE?.totalTradedVolume ?? 0,
+            iv: round2(peIv),
+            greeks: this.calculateGreeks({ spot, strike, daysToExpiry: 7, ivPercent: peIv, optionType: OptionType.PE }),
+          },
+        };
+      });
+
+      const analytics = OptionsService.analyze(strikes, spot);
+      return {
+        underlying: clean,
+        spotPrice: spot,
+        expiry: targetExpiry,
+        expiries: expiries.slice(0, 6),
+        analytics,
+        pcr: analytics.totalCeOi > 0 ? round2(analytics.totalPeOi / analytics.totalCeOi) : 0,
+        maxPain: OptionsService.computeMaxPain(strikes),
+        freshness: DataFreshness.DELAYED,
+        label: 'DEVELOPMENT',
+        source: 'NSE_OPTION_CHAIN',
+        timestamp: new Date().toISOString(),
+        strikes,
+      };
+    } catch {
+      return this.getChain(clean, expiry);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   getChain(underlying = 'NIFTY', expiry: string = OptionsService.nextExpiry()): OptionChainSnapshotDto {
     const spot = underlying.toUpperCase() === 'BANKNIFTY' ? 52140 : 24485;
     const step = underlying.toUpperCase() === 'BANKNIFTY' ? 100 : 50;

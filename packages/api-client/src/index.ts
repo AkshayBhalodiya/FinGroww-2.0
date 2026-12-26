@@ -224,6 +224,9 @@ export class AtpApiClient {
   searchInstruments(q: string): Promise<ApiSuccessResponse<InstrumentItem[]>> {
     return this.request(`/api/v1/instruments/search?q=${encodeURIComponent(q)}`);
   }
+  getQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; source: string; label: string }>> {
+    return this.request(`/api/v1/instruments/quote?symbol=${encodeURIComponent(symbol)}`);
+  }
   getInstrument(id: string): Promise<ApiSuccessResponse<InstrumentItem>> {
     return this.request(`/api/v1/instruments/${encodeURIComponent(id)}`);
   }
@@ -235,7 +238,8 @@ export class AtpApiClient {
     instrument: InstrumentItem;
     interval: CandleInterval;
     candles: MarketCandleDto[];
-    freshness: 'SIMULATED';
+    freshness: string;
+    label: 'DEVELOPMENT' | 'SIMULATED';
     source: string;
     from: string;
     to: string;

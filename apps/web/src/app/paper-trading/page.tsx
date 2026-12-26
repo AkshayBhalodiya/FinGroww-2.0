@@ -26,6 +26,7 @@ export default function PaperTradingPage() {
   const [fills, setFills] = useState<Array<{ id: string; orderId: string; cashDelta: number; charges: number; createdAt?: string }>>([]);
   const [reconcileInfo, setReconcileInfo] = useState<{ expectedCash: number; actualCash: number; balanced: boolean } | null>(null);
   const [sessionStream, setSessionStream] = useState<{ label: string; snapshotAt: string; enabled: boolean; symbols: string[] } | null>(null);
+  const [quoteMeta, setQuoteMeta] = useState<string | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
   const [quantity, setQuantity] = useState('10');
   const [price, setPrice] = useState('');
@@ -175,6 +176,21 @@ export default function PaperTradingPage() {
     }
   }
 
+  async function onFetchQuote() {
+    if (!symbol.trim()) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const res = await apiClient.getQuote(symbol.trim().toUpperCase());
+      setPrice(String(res.data.price));
+      setQuoteMeta(`${res.data.source} (${res.data.label}) at ${new Date(res.data.asOf).toLocaleTimeString()}`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
   async function onReconcile() {
     if (!account) return;
     setWorking(true);
@@ -257,6 +273,9 @@ export default function PaperTradingPage() {
                 <input aria-label="Symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} placeholder="Symbol" style={fieldStyle} />
                 <input aria-label="Quantity" type="number" min={1} step={1} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity" style={fieldStyle} />
                 <input aria-label="Reference price" type="number" min={0.05} step="0.05" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Reference price (₹)" style={fieldStyle} />
+                <button type="button" disabled={working} onClick={() => void onFetchQuote()} style={{ padding: '9px 14px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, fontWeight: 600, cursor: 'pointer' }}>
+                  Fetch price
+                </button>
                 <button type="submit" disabled={working} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.bullish, color: '#fff', fontWeight: 700 }}>
                   {working ? 'Submitting...' : 'Simulate buy'}
                 </button>
@@ -266,7 +285,7 @@ export default function PaperTradingPage() {
               </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ color: colors.textMuted, fontSize: '0.78rem' }}>
-                Enter the reference price yourself. This simulator does not fetch a live quote or place real orders.
+                {quoteMeta ? `Fetched from ${quoteMeta}.` : 'Use "Fetch price" (NSE/Yahoo) or enter a reference price yourself.'}
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button

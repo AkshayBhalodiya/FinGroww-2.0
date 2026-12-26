@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { DailyCandlesService } from '../market-data/daily-candles.service';
+import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { computeLevels, LevelsResult } from './levels';
 import { Model, Types } from 'mongoose';
 import {
@@ -31,7 +32,26 @@ export class InstrumentsService implements OnModuleInit {
     @InjectModel(Instrument.name) private readonly instrumentModel: Model<InstrumentDocument>,
     @InjectModel(Candle.name) private readonly candleModel: Model<CandleDocument>,
     private readonly daily: DailyCandlesService,
+    @Optional() @Inject(MARKET_DATA_PROVIDER) private readonly marketData?: MarketDataProvider,
   ) {}
+
+  async getQuote(symbol: string) {
+    const clean = symbol.toUpperCase().trim();
+    if (!clean) {
+      throw new BadRequestException({ code: 'INVALID_SYMBOL', message: 'Symbol is required' });
+    }
+    const quote = await this.marketData?.getQuote(clean);
+    if (!quote) {
+      throw new NotFoundException({ code: 'QUOTE_UNAVAILABLE', message: `No live/dev quote available for ${clean}` });
+    }
+    return {
+      symbol: quote.symbol,
+      price: quote.price,
+      asOf: quote.asOf.toISOString(),
+      source: quote.source,
+      label: quote.label,
+    };
+  }
 
   /** Daily pivot levels for one instrument, from stored daily bars (Phase 2, Task 5). */
   async getLevels(instrumentId: string): Promise<LevelsResult & { symbol: string; source: string; label: string }> {
@@ -53,6 +73,18 @@ export class InstrumentsService implements OnModuleInit {
       { exchange: 'NSE', symbol: 'INFY', name: 'Infosys Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
       { exchange: 'NSE', symbol: 'ICICIBANK', name: 'ICICI Bank Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
       { exchange: 'NSE', symbol: 'SBIN', name: 'State Bank of India', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'BHARTIARTL', name: 'Bharti Airtel Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'ITC', name: 'ITC Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'LT', name: 'Larsen & Toubro Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'AXISBANK', name: 'Axis Bank Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'KOTAKBANK', name: 'Kotak Mahindra Bank Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'MARUTI', name: 'Maruti Suzuki India Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'SUNPHARMA', name: 'Sun Pharmaceutical Industries Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'TITAN', name: 'Titan Company Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'BAJFINANCE', name: 'Bajaj Finance Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'WIPRO', name: 'Wipro Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'HCLTECH', name: 'HCL Technologies Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'TATAMOTORS', name: 'Tata Motors Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
       { exchange: 'NFO', symbol: 'NIFTY 24500 CE', name: 'NIFTY Weekly 24500 CE', segment: 'F&O', instrumentType: InstrumentType.OPTIDX, lotSize: 75, tickSize: 0.05, strike: 24500, optionType: OptionType.CE, expiry: '2026-12-31' },
       { exchange: 'NFO', symbol: 'BANKNIFTY 52000 PE', name: 'BANKNIFTY Weekly 52000 PE', segment: 'F&O', instrumentType: InstrumentType.OPTIDX, lotSize: 30, tickSize: 0.05, strike: 52000, optionType: OptionType.PE, expiry: '2026-12-31' },
     ]);
@@ -93,8 +125,8 @@ export class InstrumentsService implements OnModuleInit {
     instrument: InstrumentItem;
     interval: CandleInterval;
     candles: MarketCandleDto[];
-    freshness: DataFreshness.SIMULATED;
-    label: 'SIMULATED';
+    freshness: DataFreshness;
+    label: 'DEVELOPMENT' | 'SIMULATED';
     source: string;
     from: string;
     to: string;
@@ -158,6 +190,35 @@ export class InstrumentsService implements OnModuleInit {
         code: 'CANDLE_RANGE_TOO_LARGE',
         message: `At most ${MAX_CANDLE_COUNT} candles may be requested`,
       });
+    }
+
+    if (interval === CandleInterval.D1 && instrument.instrumentType === InstrumentType.EQUITY && this.marketData) {
+      const realBars = await this.marketData.getCandles(instrument.symbol, '1d', from, to);
+      if (realBars && realBars.length > 0) {
+        const candles: MarketCandleDto[] = realBars.map((bar) => ({
+          instrumentId: instrument.id,
+          symbol: instrument.symbol,
+          interval,
+          openTime: bar.time.toISOString(),
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume,
+          source: this.marketData!.source,
+          isClosed: true,
+        }));
+        return {
+          instrument,
+          interval,
+          candles,
+          freshness: DataFreshness.DELAYED,
+          label: this.marketData.label,
+          source: this.marketData.source,
+          from: from.toISOString(),
+          to: to.toISOString(),
+        };
+      }
     }
 
     const candles = generateSyntheticCandles(
