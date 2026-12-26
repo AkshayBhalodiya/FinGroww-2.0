@@ -14,11 +14,13 @@ describe('InstrumentsService', () => {
     bulkWrite: jest.fn(),
   };
 
+  const daily = { getDailyBars: jest.fn() };
+
   let service: InstrumentsService;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new InstrumentsService(instrumentModel as never, candleModel as never);
+    service = new InstrumentsService(instrumentModel as never, candleModel as never, daily as never);
   });
 
   it('returns and stores bounded candles with simulated-source metadata', async () => {
@@ -85,5 +87,15 @@ describe('InstrumentsService', () => {
   it('returns not found for an unknown instrument', async () => {
     instrumentModel.findById.mockResolvedValue(null);
     await expect(service.getById(new Types.ObjectId().toString())).rejects.toThrow(NotFoundException);
+  });
+
+  it('returns daily pivot levels labelled HISTORICAL with the provider source', async () => {
+    const id = new Types.ObjectId();
+    instrumentModel.findById.mockResolvedValue({ _id: id, exchange: 'NSE', symbol: 'RELIANCE', name: 'Reliance', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 });
+    const bars = Array.from({ length: 20 }, (_, i) => ({ time: new Date(Date.UTC(2026, 0, 1) + i * 86400000), open: 100, high: i === 0 ? 110 : 105, low: i === 0 ? 90 : 95, close: i === 19 ? 100 : 100, volume: 1000 }));
+    daily.getDailyBars.mockResolvedValue({ bars, source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
+
+    const res = await service.getLevels(id.toString());
+    expect(res).toMatchObject({ symbol: 'RELIANCE', source: 'YAHOO_DEV', freshness: DataFreshness.HISTORICAL, pivot: 100 });
   });
 });

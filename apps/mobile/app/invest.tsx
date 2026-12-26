@@ -3,7 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, Vie
 import { IpoDto, MfPortfolioDto, MutualFundDto, PresetScreenerDto, PresetScreenerRunDto } from '@atp/types';
 import { colors, radii, spacing, tints } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
-import { MobileEmptyState, MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
+import { MobileEmptyState, MobileErrorBanner, MobileLoader, SourceBadge, StatusBadge, UnavailableCard, unavailableReason } from '../src/components/MobilePrimitives';
 import { Allocation, BarList } from '../src/components/MobileCharts';
 
 type Segment = 'screeners' | 'funds' | 'ipo';
@@ -45,6 +45,7 @@ export default function InvestScreen() {
 function Screeners({ onError }: { onError: (m: string | null) => void }) {
   const [items, setItems] = useState<PresetScreenerDto[] | null>(null);
   const [run, setRun] = useState<PresetScreenerRunDto | null>(null);
+  const [unavailable, setUnavailable] = useState<PresetScreenerDto | null>(null);
 
   useEffect(() => {
     mobileApiClient.listPresetScreeners().then((r) => setItems(r.data)).catch((e) => onError((e as Error).message));
@@ -56,6 +57,12 @@ function Screeners({ onError }: { onError: (m: string | null) => void }) {
       return;
     }
     onError(null);
+    if (!item.available) {
+      setRun(null);
+      setUnavailable(item);
+      return;
+    }
+    setUnavailable(null);
     try {
       setRun((await mobileApiClient.runPresetScreener(item.id)).data);
     } catch (e) {
@@ -66,7 +73,7 @@ function Screeners({ onError }: { onError: (m: string | null) => void }) {
   if (!items) return <MobileLoader label="Loading screeners..." />;
   return (
     <>
-      <Text style={styles.note}>Sample universe (CURATED_MVP_FEED) — not live exchange scans.</Text>
+      <Text style={styles.note}>20-stock NSE universe on stored daily bars (Yahoo, DEVELOPMENT data). Not a live scan.</Text>
       {(['SIGNAL', 'GROWTH'] as const).map((g) => (
         <View key={g} style={{ gap: spacing.sm }}>
           <Text style={styles.sectionTitle}>{g === 'SIGNAL' ? 'Signal based screeners' : 'Growth screeners'}</Text>
@@ -77,16 +84,19 @@ function Screeners({ onError }: { onError: (m: string | null) => void }) {
                   {i.tier === 'FREE' ? 'FREE' : i.locked ? '🔒 ONE' : 'ONE'}
                 </Text>
                 <Text style={styles.tileTitle}>{i.name}</Text>
-                <Text style={styles.muted}>{i.stockCount} stocks</Text>
+                {i.available ? <Text style={styles.muted}>{i.stockCount} stocks</Text> : <Text style={[styles.muted, { color: colors.warning }]}>{unavailableReason(i.reason)}</Text>}
               </Pressable>
             ))}
           </View>
         </View>
       ))}
+      {unavailable && <UnavailableCard title={unavailable.name} reason={unavailable.reason} />}
       {run && (
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>{run.screener.name}</Text>
           <Text style={styles.muted}>{run.screener.description}</Text>
+          <SourceBadge source={run.source} freshness={run.freshness} label={run.label} />
+          {run.skipped ? <Text style={styles.muted}>{run.skipped} skipped (missing or short history, or a split suspected)</Text> : null}
           {run.results.length === 0 && <MobileEmptyState title="No matches" description="No stocks match right now." />}
           {run.results.length > 0 && (
             <BarList diverging format={(v) => (v >= 0 ? '+' : '') + v.toFixed(2) + '%'} rows={run.results.map((r) => ({ label: r.symbol, value: r.changePercent, sub: '₹' + r.lastPrice }))} />

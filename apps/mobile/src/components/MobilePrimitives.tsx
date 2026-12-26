@@ -61,6 +61,35 @@ export function MobileErrorBanner({
   );
 }
 
+const UNAVAILABLE_REASONS: Record<string, string> = {
+  FUNDAMENTALS_NOT_CONNECTED: 'Fundamentals data is not connected yet. No numbers are shown for this screener.',
+};
+
+export function unavailableReason(reason?: string): string {
+  return (reason && UNAVAILABLE_REASONS[reason]) || 'This data is not available right now.';
+}
+
+/** Where a result came from and how fresh it is (Phase 2: every response carries these labels). */
+export function SourceBadge({ source, freshness, label }: { source: string; freshness: string; label?: string }) {
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+      <StatusBadge label={`Source: ${source}`} tone="info" />
+      <StatusBadge label={freshness} tone="warning" />
+      {label && label !== freshness && <StatusBadge label={label} tone="info" />}
+    </View>
+  );
+}
+
+/** Replaces numbers for a preset whose inputs are not connected (Phase 2 D1). */
+export function UnavailableCard({ title, reason }: { title: string; reason?: string }) {
+  return (
+    <Surface style={styles.emptyBox} elevation={0}>
+      <Text variant="titleSmall" style={styles.emptyTitle}>{title} is unavailable</Text>
+      <Text variant="bodySmall" style={styles.emptyDesc}>{unavailableReason(reason)}</Text>
+    </Surface>
+  );
+}
+
 export function StatusBadge({
   label,
   tone = 'info',

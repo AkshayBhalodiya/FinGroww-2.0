@@ -16,6 +16,8 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { classifyQuoteAge } from '../market-data/quote-freshness';
+import { RiskService } from '../risk/risk.service';
+import { realisedLossToday } from './daily-risk';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
@@ -31,6 +33,7 @@ export class PaperTradingService {
     @InjectModel(PaperOrder.name) private readonly orderModel: Model<PaperOrderDocument>,
     @InjectModel(PaperLedgerEntry.name) private readonly ledgerModel: Model<PaperLedgerEntryDocument>,
     @Inject(MARKET_DATA_PROVIDER) private readonly marketData: MarketDataProvider,
+    private readonly risk: RiskService,
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
@@ -232,6 +235,7 @@ export class PaperTradingService {
         if (!fresh) {
           throw new NotFoundException({ code: 'PAPER_ACCOUNT_NOT_FOUND', message: 'Account not found' });
         }
+        await this.assertDailyRiskAllowed(userId, account._id, payload.side, normalizedSymbol, session);
         if (payload.side === SetupDirection.SELL) {
           const positions = await this.computePositions(account._id, session);
           const held = positions.find((p) => p.symbol === normalizedSymbol)?.quantity ?? 0;
@@ -324,6 +328,35 @@ export class PaperTradingService {
     const dto = this.toOrderDto(order as PaperOrderDocument);
     this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
     return dto;
+  }
+
+  /** Phase 2 D5: daily loss limit (IST day) for any order, max open positions for a BUY on a new symbol. Runs in the order transaction. */
+  private async assertDailyRiskAllowed(
+    userId: string,
+    accountId: Types.ObjectId,
+    side: SetupDirection,
+    symbol: string,
+    session: ClientSession,
+  ): Promise<void> {
+    const settings = await this.risk.getSettings(userId);
+    const fills = await this.orderModel.find({ accountId, status: 'FILLED' }, null, { session }).sort({ createdAt: 1 });
+    const loss = realisedLossToday(fills, new Date());
+    if (settings.dailyLossLimit > 0 && loss >= settings.dailyLossLimit) {
+      throw new ForbiddenException({
+        code: 'DAILY_LOSS_LIMIT_REACHED',
+        message: 'Daily loss limit reached; new orders are blocked until the next IST trading day',
+      });
+    }
+    if (side === SetupDirection.BUY) {
+      const open = (await this.computePositions(accountId, session)).filter((p) => p.quantity > 0);
+      const alreadyHeld = open.some((p) => p.symbol === symbol);
+      if (!alreadyHeld && open.length >= settings.maxOpenPositions) {
+        throw new BadRequestException({
+          code: 'MAX_OPEN_POSITIONS_REACHED',
+          message: `Maximum of ${settings.maxOpenPositions} open positions reached`,
+        });
+      }
+    }
   }
 
   private async pendingSellQuantity(accountId: Types.ObjectId, symbol: string, session?: ClientSession): Promise<number> {

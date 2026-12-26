@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { LogicalOperator, ScannerDefinitionDto, ScannerRunDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
+import { SourceBadge } from '../../components/ui/SourceBadge';
 import { apiClient } from '../../lib/api';
 
 export default function ScannersPage() {
@@ -78,7 +79,10 @@ export default function ScannersPage() {
       </Card>
 
       {runResult && (
-        <Card title="Scanner Results" subtitle={`Freshness: ${runResult.freshness} • Source: ${runResult.source}`}>
+        <Card title="Scanner Results">
+          <div style={{ marginBottom: 12 }}>
+            <SourceBadge source={runResult.source} freshness={runResult.freshness} label={runResult.label} />
+          </div>
           {runResult.results.map((r) => (
             <div key={r.symbol} style={{ padding: 8, borderBottom: `1px solid ${colors.borderSubtle}`, display: 'flex', justifyContent: 'space-between' }}>
               <strong>{r.symbol}</strong>

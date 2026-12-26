@@ -129,6 +129,7 @@ export class OptionsService {
       pcr: analytics.totalCeOi > 0 ? round2(analytics.totalPeOi / analytics.totalCeOi) : 0,
       maxPain: OptionsService.computeMaxPain(strikes),
       freshness: DataFreshness.SIMULATED,
+      label: 'SIMULATED',
       source: 'CURATED_MVP_FEED',
       timestamp: now,
       strikes,

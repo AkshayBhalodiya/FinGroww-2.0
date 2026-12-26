@@ -60,3 +60,38 @@ describe('YahooDevProvider', () => {
     await expect(new YahooDevProvider().getQuote('RELIANCE')).resolves.toBeNull();
   });
 });
+
+describe('YahooDevProvider daily candles', () => {
+  it('maps daily bars and skips a bar with a null open', async () => {
+    process.env.NODE_ENV = 'development';
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        chart: {
+          result: [{
+            timestamp: [1000, 2000, 3000],
+            indicators: { quote: [{ open: [10, 11, null], high: [12, 13, 14], low: [9, 10, 11], close: [11, 12, 13], volume: [100, 200, 300] }] },
+          }],
+        },
+      }),
+    }) as unknown as typeof fetch;
+    const bars = await new YahooDevProvider().getCandles('RELIANCE', '1d', new Date(0), new Date(4000000));
+    expect(bars).toEqual([
+      { time: new Date(1000 * 1000), open: 10, high: 12, low: 9, close: 11, volume: 100 },
+      { time: new Date(2000 * 1000), open: 11, high: 13, low: 10, close: 12, volume: 200 },
+    ]);
+  });
+
+  it('returns null for intraday intervals and in production without the flag', async () => {
+    process.env.NODE_ENV = 'development';
+    expect(await new YahooDevProvider().getCandles('RELIANCE', '1m' as never, new Date(0), new Date(1))).toBeNull();
+    process.env.NODE_ENV = 'production';
+    delete process.env.MARKET_DATA_ALLOW_UNLICENSED;
+    expect(await new YahooDevProvider().getCandles('RELIANCE', '1d', new Date(0), new Date(1))).toBeNull();
+  });
+
+  it('exposes its source and label for cache keys', () => {
+    expect(new YahooDevProvider().source).toBe('YAHOO_DEV');
+    expect(new YahooDevProvider().label).toBe('DEVELOPMENT');
+  });
+});

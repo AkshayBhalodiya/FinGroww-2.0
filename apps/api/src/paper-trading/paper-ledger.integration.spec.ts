@@ -42,7 +42,13 @@ describe('PaperTradingService ledger (replica set)', () => {
     const freshProvider = {
       getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }),
     };
-    service = new PaperTradingService(accountModel as never, orderModel as never, ledgerModel as never, freshProvider as never);
+    service = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      freshProvider as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 }) } as never,
+    );
   });
 
   async function readAccount(id: string): Promise<{ cashBalance: number; reservedCash: number } | null> {

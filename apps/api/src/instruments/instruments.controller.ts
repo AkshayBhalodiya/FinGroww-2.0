@@ -14,6 +14,12 @@ export class InstrumentsController {
     return this.instrumentsService.search(q);
   }
 
+  @Get(':id/levels')
+  @ApiOperation({ summary: 'Daily pivot levels from stored daily bars (HISTORICAL)' })
+  getLevels(@Param('id') id: string) {
+    return this.instrumentsService.getLevels(id);
+  }
+
   @Get(':id/candles')
   @ApiOperation({ summary: 'Get bounded OHLC candles with source and simulated freshness metadata' })
   @ApiQuery({ name: 'interval', required: false, example: '15m' })

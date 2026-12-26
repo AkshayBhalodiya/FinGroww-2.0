@@ -43,6 +43,9 @@ export class PaperOrder {
   @Prop()
   reservedAmount?: number;
 
+  /** Set by Mongoose timestamps; declared for typing only (no @Prop). */
+  createdAt!: Date;
+
   @Prop({ required: true, enum: ['FILLED', 'PENDING', 'CANCELLED', 'REJECTED', 'PARTIALLY_FILLED'] })
   status!: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
 }

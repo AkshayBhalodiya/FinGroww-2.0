@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { DailyCandlesService } from '../market-data/daily-candles.service';
+import { computeLevels, LevelsResult } from './levels';
 import { Model, Types } from 'mongoose';
 import {
   CandleInterval,
@@ -28,7 +30,15 @@ export class InstrumentsService implements OnModuleInit {
   constructor(
     @InjectModel(Instrument.name) private readonly instrumentModel: Model<InstrumentDocument>,
     @InjectModel(Candle.name) private readonly candleModel: Model<CandleDocument>,
+    private readonly daily: DailyCandlesService,
   ) {}
+
+  /** Daily pivot levels for one instrument, from stored daily bars (Phase 2, Task 5). */
+  async getLevels(instrumentId: string): Promise<LevelsResult & { symbol: string; source: string; label: string }> {
+    const instrument = await this.getById(instrumentId);
+    const daily = await this.daily.getDailyBars(instrument.symbol, 60);
+    return { ...computeLevels(daily.bars), symbol: instrument.symbol, source: daily.source, label: daily.label };
+  }
 
   async onModuleInit(): Promise<void> {
     const count = await this.instrumentModel.estimatedDocumentCount();

@@ -1,8 +1,26 @@
 import { DataFreshness, LogicalOperator, UserRole } from '@atp/types';
 import { ScannersService } from './scanners.service';
+import { UNIVERSE } from './preset-screeners';
+import { ProviderCandle } from '../market-data/market-data.provider';
 
 describe('ScannersService', () => {
-  const service = new ScannersService({} as never, {} as never);
+  const dailyBars = jest.fn();
+  const daily = { getDailyBars: dailyBars };
+  const service = new ScannersService({} as never, {} as never, daily as never);
+
+  /** 20 bars: 19 prior bars with high 100, then a last bar closing at 101 on the given volume. */
+  function breakoutSeries(lastVolume: number): ProviderCandle[] {
+    const start = Date.UTC(2026, 0, 1);
+    const specs = [
+      ...Array.from({ length: 19 }, () => ({ close: 95, high: 100, low: 90, volume: 1000 })),
+      { close: 101, high: 101, low: 99, volume: lastVolume },
+    ];
+    return specs.map((s, i) => ({ time: new Date(start + i * 86400000), open: s.close, high: s.high, low: s.low, close: s.close, volume: s.volume }));
+  }
+
+  beforeEach(() => {
+    dailyBars.mockReset();
+  });
 
   const snapshot = [
     { symbol: 'A', lastPrice: 100, changePercent: 2.0, rsi14: 65, volumeRatio: 1.8 },
@@ -32,8 +50,43 @@ describe('ScannersService', () => {
     expect(res.map((r) => r.symbol)).toEqual(['A', 'B', 'C']);
   });
 
-  it('labels preset results from the curated snapshot SIMULATED, not DELAYED', () => {
-    expect(service.runPreset('daily-watchlist', UserRole.PREMIUM).freshness).toBe(DataFreshness.SIMULATED);
+  it('labels daily preset results HISTORICAL with the provider label', async () => {
+    dailyBars.mockResolvedValue({ bars: breakoutSeries(1600), source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
+    const run = await service.runPreset('daily-watchlist', UserRole.PREMIUM);
+    expect(run.freshness).toBe(DataFreshness.HISTORICAL);
+    expect(run.label).toBe('DEVELOPMENT');
+  });
+
+  it('lists the five fundamental presets as unavailable with a reason', () => {
+    const unavailable = service.listPresets(UserRole.PREMIUM).filter((p) => !p.available);
+    expect(unavailable.map((p) => p.id).sort()).toEqual(['blue-chips', 'high-dividend-yield', 'monopoly', 'multibagger', 'value-investing'].sort());
+    expect(unavailable.every((p) => p.reason === 'FUNDAMENTALS_NOT_CONNECTED')).toBe(true);
+  });
+
+  it('returns no rows and no numbers for an unavailable fundamental preset', async () => {
+    const run = await service.runPreset('value-investing', UserRole.PREMIUM);
+    expect(run.screener.available).toBe(false);
+    expect(run.results).toEqual([]);
+    expect(dailyBars).not.toHaveBeenCalled();
+  });
+
+  it('matches the daily breakout preset only with volume at least 1.5x and counts skipped symbols', async () => {
+    dailyBars.mockResolvedValueOnce({ bars: breakoutSeries(1600), source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
+    dailyBars.mockResolvedValue({ bars: breakoutSeries(1600), source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
+    const hit = await service.runPreset('breakout', UserRole.PREMIUM);
+    expect(hit.results.length).toBe(UNIVERSE.length);
+    expect(hit.results[0].metric).toContain('1.6');
+
+    dailyBars.mockResolvedValue({ bars: breakoutSeries(1200), source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
+    const miss = await service.runPreset('breakout', UserRole.PREMIUM);
+    expect(miss.results).toEqual([]);
+  });
+
+  it('counts a symbol with no bars as skipped instead of failing', async () => {
+    dailyBars.mockResolvedValue({ bars: [], source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
+    const run = await service.runPreset('breakout', UserRole.PREMIUM);
+    expect(run.skipped).toBe(UNIVERSE.length);
+    expect(run.results).toEqual([]);
   });
 
   it('lists 10 presets, locking premium ones for FREE users only', () => {
@@ -44,13 +97,12 @@ describe('ScannersService', () => {
     expect(service.listPresets(UserRole.PREMIUM).some((p) => p.locked)).toBe(false);
   });
 
-  it('runs a free preset, blocks a premium one for FREE users, 404s unknown ids', () => {
-    const run = service.runPreset('high-dividend-yield', UserRole.FREE);
-    expect(run.results.length).toBeGreaterThan(0);
-    expect(run.results.length).toBe(run.screener.stockCount);
-    expect(run.source).toBe('CURATED_MVP_FEED');
-    expect(() => service.runPreset('breakout', UserRole.FREE)).toThrow();
-    expect(service.runPreset('breakout', UserRole.PRO).results.every((r) => r.metric.startsWith('Above'))).toBe(true);
-    expect(() => service.runPreset('nope', UserRole.PRO)).toThrow();
+  it('runs a FREE daily preset for FREE users, blocks PREMIUM presets, 404s unknown ids', async () => {
+    dailyBars.mockResolvedValue({ bars: breakoutSeries(1600), source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
+    const run = await service.runPreset('52w-low', UserRole.FREE);
+    expect(run.screener.available).toBe(true);
+    expect(run.source).toBe('YAHOO_DEV');
+    await expect(service.runPreset('breakout', UserRole.FREE)).rejects.toThrow();
+    await expect(service.runPreset('nope', UserRole.PRO)).rejects.toThrow();
   });
 });

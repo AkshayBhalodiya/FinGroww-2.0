@@ -1,5 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { MarketDataProvider, Quote } from './market-data.provider';
+import { MarketDataProvider, ProviderCandle, Quote, SourceLabel } from './market-data.provider';
+
+interface YahooQuoteArrays {
+  open?: Array<number | null>;
+  high?: Array<number | null>;
+  low?: Array<number | null>;
+  close?: Array<number | null>;
+  volume?: Array<number | null>;
+}
 
 interface YahooChartMeta {
   symbol?: string;
@@ -15,8 +23,50 @@ const FETCH_TIMEOUT_MS = 3500;
  */
 @Injectable()
 export class YahooDevProvider implements MarketDataProvider {
+  readonly source = 'YAHOO_DEV';
+  readonly label: SourceLabel = 'DEVELOPMENT';
+
   private isSourceAllowed(): boolean {
     return process.env.NODE_ENV !== 'production' || process.env.MARKET_DATA_ALLOW_UNLICENSED === 'true';
+  }
+
+  async getCandles(symbol: string, interval: '1d', from: Date, to: Date): Promise<ProviderCandle[] | null> {
+    if (interval !== '1d' || !this.isSourceAllowed()) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const apiSymbol = `${symbol.toUpperCase().trim()}.NS`;
+      const period1 = Math.floor(from.getTime() / 1000);
+      const period2 = Math.floor(to.getTime() / 1000);
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(apiSymbol)}?interval=1d&period1=${period1}&period2=${period2}`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: controller.signal });
+      if (!res.ok) return null;
+
+      const json = (await res.json()) as {
+        chart?: { result?: Array<{ timestamp?: number[]; indicators?: { quote?: YahooQuoteArrays[] } }> };
+      };
+      const result = json.chart?.result?.[0];
+      const q = result?.indicators?.quote?.[0];
+      if (!result?.timestamp || !q) return null;
+
+      const bars: ProviderCandle[] = [];
+      result.timestamp.forEach((ts, i) => {
+        const open = q.open?.[i];
+        const high = q.high?.[i];
+        const low = q.low?.[i];
+        const close = q.close?.[i];
+        const volume = q.volume?.[i];
+        // Skip incomplete bars (Yahoo returns nulls for non-trading slots).
+        if ([open, high, low, close].some((v) => typeof v !== 'number')) return;
+        bars.push({ time: new Date(ts * 1000), open: open!, high: high!, low: low!, close: close!, volume: typeof volume === 'number' ? volume : 0 });
+      });
+      return bars;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async getQuote(symbol: string): Promise<Quote | null> {

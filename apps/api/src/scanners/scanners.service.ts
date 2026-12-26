@@ -4,6 +4,7 @@ import { Model, Types } from 'mongoose';
 import {
   DataFreshness,
   PresetScreenerDto,
+  PresetScreenerRow,
   PresetScreenerRunDto,
   UserRole,
   LogicalOperator,
@@ -15,6 +16,8 @@ import {
 import { ScannerDefinition, ScannerDefinitionDocument } from '../database/schemas/scanner-definition.schema';
 import { RealtimeService } from '../realtime/realtime.service';
 import { PRESETS, PresetDefinition, UNIVERSE, toRow } from './preset-screeners';
+import { computeRow, EodRow } from './eod-screener';
+import { DailyCandlesService } from '../market-data/daily-candles.service';
 import { ScannerRun, ScannerRunDocument } from '../database/schemas/scanner-run.schema';
 
 const CURATED_SNAPSHOT: ScannerResultItem[] = [
@@ -31,6 +34,7 @@ export class ScannersService {
   constructor(
     @InjectModel(ScannerDefinition.name) private readonly defModel: Model<ScannerDefinitionDocument>,
     @InjectModel(ScannerRun.name) private readonly runModel: Model<ScannerRunDocument>,
+    private readonly daily: DailyCandlesService,
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
@@ -93,14 +97,17 @@ export class ScannersService {
   }
 
   private toPresetDto(def: PresetDefinition, role: UserRole): PresetScreenerDto {
+    const available = def.requires === 'DAILY';
     return {
       id: def.id,
       name: def.name,
       group: def.group,
       tier: def.tier,
       description: def.description,
-      stockCount: UNIVERSE.filter(def.match).length,
+      stockCount: available ? UNIVERSE.length : 0,
       locked: def.tier === 'PREMIUM' && !this.isPremiumRole(role),
+      available,
+      ...(available ? {} : { reason: 'FUNDAMENTALS_NOT_CONNECTED' }),
     };
   }
 
@@ -108,7 +115,7 @@ export class ScannersService {
     return PRESETS.map((p) => this.toPresetDto(p, role));
   }
 
-  runPreset(id: string, role: UserRole): PresetScreenerRunDto {
+  async runPreset(id: string, role: UserRole): Promise<PresetScreenerRunDto> {
     const def = PRESETS.find((p) => p.id === id);
     if (!def) {
       throw new NotFoundException({ code: 'PRESET_NOT_FOUND', message: 'Screener not found' });
@@ -117,12 +124,33 @@ export class ScannersService {
     if (screener.locked) {
       throw new ForbiddenException({ code: 'PREMIUM_REQUIRED', message: 'This screener needs a Premium plan' });
     }
+    if (!screener.available || !def.matchRow) {
+      return { screener, freshness: DataFreshness.STALE, source: 'NONE', asOf: new Date().toISOString(), results: [], skipped: 0 };
+    }
+
+    const results: PresetScreenerRow[] = [];
+    let skipped = 0;
+    let source = 'NONE';
+    let label: string | undefined;
+    for (const symbol of UNIVERSE) {
+      const daily = await this.daily.getDailyBars(symbol, 300);
+      source = daily.source;
+      label = daily.label;
+      const row = computeRow(symbol, daily.bars);
+      if ('skipped' in row) {
+        skipped++;
+        continue;
+      }
+      if (def.matchRow(row as EodRow)) results.push(toRow(row as EodRow, def));
+    }
     return {
       screener,
-      freshness: DataFreshness.SIMULATED,
-      source: 'CURATED_MVP_FEED',
+      freshness: DataFreshness.HISTORICAL,
+      label,
+      source,
       asOf: new Date().toISOString(),
-      results: UNIVERSE.filter(def.match).map((s) => toRow(s, def)),
+      results,
+      skipped,
     };
   }
 
@@ -180,6 +208,7 @@ export class ScannersService {
       userId: def.userId,
       status: 'COMPLETED',
       freshness: DataFreshness.SIMULATED,
+      label: 'SIMULATED',
       source: 'CURATED_MVP_FEED',
       results,
     });

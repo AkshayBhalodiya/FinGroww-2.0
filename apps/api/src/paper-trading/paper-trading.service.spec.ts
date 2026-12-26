@@ -5,6 +5,7 @@ import { PaperTradingService } from './paper-trading.service';
 
 describe('PaperTradingService', () => {
   const mockMarketData = { getQuote: jest.fn() };
+  const mockRisk = { getSettings: jest.fn() };
   const quoteAt = (secondsAgo: number) => ({
     symbol: 'RELIANCE',
     price: 1000,
@@ -30,11 +31,14 @@ describe('PaperTradingService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockMarketData.getQuote.mockResolvedValue(quoteAt(0));
+    mockRisk.getSettings.mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 });
+    mockOrderModel.find.mockReturnValue({ sort: jest.fn().mockResolvedValue([]) });
     service = new PaperTradingService(
       mockAccountModel as never,
       mockOrderModel as never,
       mockLedgerModel as never,
       mockMarketData as never,
+      mockRisk as never,
     );
   });
 
@@ -323,6 +327,7 @@ describe('PaperTradingService', () => {
       quantity: 10,
       fillPrice: 100.05,
       requestedPrice: 100,
+      createdAt: new Date(Date.now() - 60_000),
     };
     const sellOrder = {
       _id: new Types.ObjectId(),
@@ -335,6 +340,7 @@ describe('PaperTradingService', () => {
       requestedPrice: 110,
       fillPrice: 109.95,
       slippage: 0.05,
+      createdAt: new Date(),
       charges: 20.13,
       status: 'FILLED',
     };
@@ -528,5 +534,41 @@ describe('PaperTradingService', () => {
       expect.objectContaining({ $set: { reservedCash: 0 } }),
       expect.anything(),
     );
+  });
+  describe('daily risk limits (Phase 2, Task 6)', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const today = () => new Date();
+    const filled = (symbol: string, side: SetupDirection, quantity: number, price: number, createdAt = today()) => ({
+      symbol, side, quantity, fillPrice: price, requestedPrice: price, status: 'FILLED', createdAt,
+    });
+    const arrange = (orders: unknown[]) => {
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.find.mockImplementation((filter: { status?: string }) => ({
+        sort: jest.fn().mockResolvedValue(filter.status === 'FILLED' ? orders : []),
+      }));
+    };
+    const buy = (symbol: string) =>
+      service.submitOrder(userId.toString(), {
+        accountId: accountId.toString(), symbol, side: SetupDirection.BUY, orderType: 'MARKET',
+        quantity: 1, requestedPrice: 1000, clientOrderId: `risk-${symbol}-${Math.random()}`,
+      });
+
+    it('blocks the next order once today\'s realised loss reaches the daily limit (Review Focus 5)', async () => {
+      mockRisk.getSettings.mockResolvedValue({ dailyLossLimit: 500, maxOpenPositions: 5 });
+      arrange([filled('RELIANCE', SetupDirection.BUY, 10, 100, new Date(Date.now() - 3600_000)), filled('RELIANCE', SetupDirection.SELL, 10, 50)]);
+
+      await expect(buy('RELIANCE')).rejects.toMatchObject({ response: { code: 'DAILY_LOSS_LIMIT_REACHED' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('blocks a BUY on a new symbol once max open positions is reached', async () => {
+      mockRisk.getSettings.mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 1 });
+      arrange([filled('TCS', SetupDirection.BUY, 1, 100)]);
+
+      await expect(buy('RELIANCE')).rejects.toMatchObject({ response: { code: 'MAX_OPEN_POSITIONS_REACHED' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
   });
 });

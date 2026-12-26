@@ -6,6 +6,13 @@ describe('OptionsService', () => {
 
   it('labels the synthetic option chain SIMULATED, not DELAYED', () => {
     expect(service.getChain().freshness).toBe(DataFreshness.SIMULATED);
+    expect(service.getChain().label).toBe('SIMULATED');
+  });
+
+  it('keeps an unknown underlying SIMULATED, never LIVE or DELAYED (Review Focus 4)', () => {
+    const chain = service.getChain('NOTAREALSYMBOL');
+    expect(chain.freshness).toBe(DataFreshness.SIMULATED);
+    expect(chain.label).toBe('SIMULATED');
   });
 
   it('computes Black-Scholes Greeks with valid delta bounds and metadata', () => {

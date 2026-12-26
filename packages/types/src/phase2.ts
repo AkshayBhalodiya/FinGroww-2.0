@@ -34,6 +34,7 @@ export interface ScannerRunDto {
   scannerId: string;
   status: 'COMPLETED' | 'RUNNING' | 'FAILED';
   freshness: DataFreshness;
+  label?: string;
   source: string;
   results: ScannerResultItem[];
   executedAt: string;
@@ -85,6 +86,8 @@ export interface OptionChainAnalytics {
 }
 
 export interface OptionChainSnapshotDto {
+  /** Origin label; 'SIMULATED' for synthetic chains (Phase 2 D4). */
+  label?: string;
   underlying: string;
   spotPrice: number;
   expiry: string;
@@ -248,6 +251,9 @@ export interface PresetScreenerDto {
   description: string;
   stockCount: number;
   locked: boolean;
+  /** False for presets whose inputs are not connected (Phase 2 D1); such presets return no numbers. */
+  available: boolean;
+  reason?: string;
 }
 
 export interface PresetScreenerRow {
@@ -260,9 +266,12 @@ export interface PresetScreenerRow {
 export interface PresetScreenerRunDto {
   screener: PresetScreenerDto;
   freshness: DataFreshness;
+  label?: string;
   source: string;
   asOf: string;
   results: PresetScreenerRow[];
+  /** Symbols left out because their bars were missing, too short, or split-suspected. */
+  skipped?: number;
 }
 
 export interface MutualFundDto {
