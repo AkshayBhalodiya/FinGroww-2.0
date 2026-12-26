@@ -294,6 +294,19 @@ export class AuthService {
       }
     }
 
+    // Phase 3 D4: signing in during the grace period keeps the account and cancels the pending deletion.
+    if (user.deletionRequestedAt) {
+      await this.userModel.updateOne({ _id: user._id }, { $unset: { deletionRequestedAt: 1 } });
+      await this.auditService.record({
+        actorId: user._id.toString(),
+        action: 'USER_DELETION_CANCELLED',
+        targetType: 'User',
+        targetId: user._id.toString(),
+        traceId: ctx.traceId,
+        ipAddress: ctx.ipAddress,
+      });
+    }
+
     const tokens = await this.issueTokensForUser(user, dto.deviceName ?? 'Web/Mobile Client', ctx);
 
     await this.auditService.record({

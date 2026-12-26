@@ -20,6 +20,7 @@ describe('AuthService', () => {
     findOne: jest.fn(),
     findById: jest.fn(),
     create: jest.fn(),
+    updateOne: jest.fn(),
   };
 
   const mockSessionModel = {
@@ -195,6 +196,30 @@ describe('AuthService', () => {
       mockSessionModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
       const res = await authService.login({ email: 'trader@example.com', password, mfaCode: '123456' } as never, ctx);
       expect(res.tokens.accessToken).toBe('signed-access-jwt');
+    });
+  });
+  describe('Phase 3 Task 5: login cancels a pending deletion (Review Focus 5)', () => {
+    it('clears deletionRequestedAt when a user with a pending request signs in', async () => {
+      const password = 'Correct#Horse9';
+      mockUserModel.findOne.mockResolvedValue({
+        _id: new Types.ObjectId(),
+        email: 'back@example.com',
+        passwordHash: bcryptjs.hashSync(password, 4),
+        displayName: 'Back',
+        role: UserRole.FREE,
+        status: UserStatus.ACTIVE,
+        mfaEnabled: false,
+        emailVerified: true,
+        mobileVerified: false,
+        timezone: 'Asia/Kolkata',
+        preferredLanguage: 'en',
+        deletionRequestedAt: new Date('2026-12-01T00:00:00Z'),
+      });
+      mockSessionModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
+
+      await authService.login({ email: 'back@example.com', password } as never, { traceId: 't', ipAddress: '127.0.0.1' });
+
+      expect(mockUserModel.updateOne).toHaveBeenCalledWith(expect.anything(), { $unset: { deletionRequestedAt: 1 } });
     });
   });
 });
