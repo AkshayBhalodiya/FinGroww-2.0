@@ -21,6 +21,11 @@ class SubmitPaperOrderDto {
   @IsString() @MinLength(6) clientOrderId!: string;
 }
 
+class ClosePaperPositionDto {
+  @IsString() accountId!: string;
+  @IsString() @MinLength(6) idempotencyKey!: string;
+}
+
 @ApiTags('Paper Trading')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -83,6 +88,12 @@ export class PaperTradingController {
     return this.paperService.exportTradesCsv(req.user.sub, accountId).then((csv) => {
       res.type('text/csv; charset=utf-8').attachment('paper-trades.csv').send(csv);
     });
+  }
+
+  @Post('positions/:symbol/close')
+  @ApiOperation({ summary: 'Close an open simulated long at market (paper only)' })
+  closePosition(@Req() req: { user: AuthenticatedUser }, @Param('symbol') symbol: string, @Body() dto: ClosePaperPositionDto) {
+    return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey);
   }
 
   @Get('fills')

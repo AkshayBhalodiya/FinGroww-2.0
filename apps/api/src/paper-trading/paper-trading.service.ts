@@ -466,6 +466,31 @@ export class PaperTradingService {
     };
   }
 
+  /**
+   * Manual close of one open long (P8). A MARKET sell of the full held quantity at the fresh quote,
+   * through submitOrder, so the stale-quote, daily-risk and holdings rules all apply again.
+   * The idempotency key is scoped to the symbol, so the same key on another symbol is a new request.
+   */
+  async closePosition(userId: string, accountId: string, symbol: string, idempotencyKey: string): Promise<PaperOrderDto> {
+    const normalizedSymbol = symbol.toUpperCase().trim();
+    const positions = await this.listPositions(userId, accountId);
+    const held = positions.find((p) => p.symbol === normalizedSymbol)?.quantity ?? 0;
+    if (held <= 0) {
+      throw new NotFoundException({ code: 'POSITION_NOT_FOUND', message: 'No open position for this symbol' });
+    }
+    // assertFreshQuote inside submitOrder throws STALE_FEED for a missing quote, so the ?? 0 is never used.
+    const quote = await this.marketData.getQuote(normalizedSymbol);
+    return this.submitOrder(userId, {
+      accountId,
+      symbol: normalizedSymbol,
+      side: SetupDirection.SELL,
+      orderType: 'MARKET',
+      quantity: held,
+      requestedPrice: quote?.price ?? 0,
+      clientOrderId: `close-${normalizedSymbol}-${idempotencyKey}`,
+    });
+  }
+
   /** Filled orders of one owned account as CSV (P11). Paper-only; every row is labelled SIMULATED. */
   async exportTradesCsv(userId: string, accountId: string): Promise<string> {
     await this.getOwnedAccount(userId, accountId);
