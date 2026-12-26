@@ -1,0 +1,195 @@
+{
+ "source": "FinGroww-Trading js/options-analytics.js: checks, score, replay (leg, state), backtest (MIN_SAMPLE 5, LOOKBACK 40, MIN_LEG_PCT 0.004, HORIZON 26); volume check reads c[len-2] as in the source",
+ "commit": "8bb6336018a56813aaf6d9aa11880457a2398511",
+ "sequences": [
+  {
+   "id": "full-long",
+   "dir": "long",
+   "count": 200,
+   "checks": {
+    "rsi": "PASS",
+    "vwap": "PASS",
+    "ema9_21": "PASS",
+    "volume": "FAIL",
+    "supertrend": "PASS",
+    "cpr": "PASS"
+   },
+   "score": 83.3,
+   "leg": {
+    "from": 1027.24,
+    "to": 1067.79
+   },
+   "zone": {
+    "low": 1042.7301,
+    "high": 1047.5149999999999
+   },
+   "state": "WAIT",
+   "backtest": {
+    "samples": 1,
+    "hitRate": null
+   }
+  },
+  {
+   "id": "full-short",
+   "dir": "short",
+   "count": 200,
+   "checks": {
+    "rsi": "FAIL",
+    "vwap": "FAIL",
+    "ema9_21": "FAIL",
+    "volume": "FAIL",
+    "supertrend": "FAIL",
+    "cpr": "FAIL"
+   },
+   "score": 0,
+   "leg": {
+    "from": 1065.94,
+    "to": 1058.62
+   },
+   "zone": {
+    "low": 1062.28,
+    "high": 1063.14376
+   },
+   "state": "CANCELLED",
+   "backtest": {
+    "samples": 4,
+    "hitRate": null
+   }
+  },
+  {
+   "id": "prefix120-long",
+   "dir": "long",
+   "count": 120,
+   "checks": {
+    "rsi": "PASS",
+    "vwap": "PASS",
+    "ema9_21": "PASS",
+    "volume": "PASS",
+    "supertrend": "PASS",
+    "cpr": "PASS"
+   },
+   "score": 100,
+   "leg": {
+    "from": 985.63,
+    "to": 1049.39
+   },
+   "zone": {
+    "low": 1009.98632,
+    "high": 1017.51
+   },
+   "state": "WAIT",
+   "backtest": {
+    "samples": 0,
+    "hitRate": null
+   }
+  },
+  {
+   "id": "buy-long",
+   "dir": "long",
+   "count": 157,
+   "checks": {
+    "rsi": "FAIL",
+    "vwap": "FAIL",
+    "ema9_21": "PASS",
+    "volume": "FAIL",
+    "supertrend": "PASS",
+    "cpr": "FAIL"
+   },
+   "score": 33.3,
+   "leg": {
+    "from": 1037.36,
+    "to": 1055.37
+   },
+   "zone": {
+    "low": 1044.23982,
+    "high": 1046.3649999999998
+   },
+   "state": "BUY",
+   "backtest": {
+    "samples": 0,
+    "hitRate": null
+   }
+  },
+  {
+   "id": "in-process-long",
+   "dir": "long",
+   "count": 162,
+   "checks": {
+    "rsi": "FAIL",
+    "vwap": "FAIL",
+    "ema9_21": "FAIL",
+    "volume": "FAIL",
+    "supertrend": "PASS",
+    "cpr": "FAIL"
+   },
+   "score": 16.7,
+   "leg": {
+    "from": 1037.36,
+    "to": 1055.37
+   },
+   "zone": {
+    "low": 1044.23982,
+    "high": 1046.3649999999998
+   },
+   "state": "IN_PROCESS",
+   "backtest": {
+    "samples": 0,
+    "hitRate": null
+   }
+  },
+  {
+   "id": "buy-short",
+   "dir": "short",
+   "count": 197,
+   "checks": {
+    "rsi": "FAIL",
+    "vwap": "FAIL",
+    "ema9_21": "FAIL",
+    "volume": "FAIL",
+    "supertrend": "FAIL",
+    "cpr": "FAIL"
+   },
+   "score": 0,
+   "leg": {
+    "from": 1065.94,
+    "to": 1058.62
+   },
+   "zone": {
+    "low": 1062.28,
+    "high": 1063.14376
+   },
+   "state": "BUY",
+   "backtest": {
+    "samples": 3,
+    "hitRate": null
+   }
+  },
+  {
+   "id": "in-process-short",
+   "dir": "short",
+   "count": 198,
+   "checks": {
+    "rsi": "FAIL",
+    "vwap": "FAIL",
+    "ema9_21": "FAIL",
+    "volume": "FAIL",
+    "supertrend": "FAIL",
+    "cpr": "FAIL"
+   },
+   "score": 0,
+   "leg": {
+    "from": 1065.94,
+    "to": 1058.62
+   },
+   "zone": {
+    "low": 1062.28,
+    "high": 1063.14376
+   },
+   "state": "IN_PROCESS",
+   "backtest": {
+    "samples": 3,
+    "hitRate": null
+   }
+  }
+ ]
+}
