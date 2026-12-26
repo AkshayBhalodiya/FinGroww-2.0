@@ -89,6 +89,7 @@ function round2(n: number): number {
 export class LiveMarketDataAdapter {
   private readonly logger = new Logger(LiveMarketDataAdapter.name);
   private lastOverview: MarketOverviewData | null = null;
+  private lastFetchedAt = 0;
   private inflight: Promise<MarketOverviewData> | null = null;
 
   private async fetchQuote(apiSymbol: string): Promise<YahooChartMeta | null> {
@@ -157,6 +158,10 @@ export class LiveMarketDataAdapter {
         source: 'NO_LICENSED_PROVIDER_CONFIGURED',
         timestamp: new Date().toISOString(),
       };
+    }
+    const cacheTtlMs = process.env.NODE_ENV === 'test' ? 0 : 10000;
+    if (cacheTtlMs > 0 && this.lastOverview && Date.now() - this.lastFetchedAt < cacheTtlMs) {
+      return this.lastOverview;
     }
     if (this.inflight) return this.inflight;
 
@@ -231,6 +236,7 @@ export class LiveMarketDataAdapter {
         };
 
         this.lastOverview = overview;
+        this.lastFetchedAt = Date.now();
         return overview;
       } catch (err) {
         this.logger.warn(`Live market fetch failed: ${(err as Error).message}`);
