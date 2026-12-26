@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { Model, Types } from 'mongoose';
@@ -73,7 +73,13 @@ export class SubscriptionsService {
 
   verifyWebhookSignature(rawPayload: string, signatureHeader: string | undefined): boolean {
     if (!signatureHeader) return false;
-    const secret = this.configService.get<string>('PAYMENT_WEBHOOK_SECRET', 'dev-webhook-secret');
+    // Phase 3 D1: no default in production. Dev keeps the default so local webhooks still work.
+    const configured = this.configService.get<string>('PAYMENT_WEBHOOK_SECRET');
+    const isProduction = this.configService.get<string>('nodeEnv') === 'production';
+    if (!configured && isProduction) {
+      throw new ServiceUnavailableException({ code: 'WEBHOOK_NOT_CONFIGURED', message: 'Payment webhook secret is not configured' });
+    }
+    const secret = configured ?? 'dev-webhook-secret';
     const expected = createHmac('sha256', secret).update(rawPayload).digest('hex');
     const a = Buffer.from(signatureHeader.trim());
     const b = Buffer.from(expected);
@@ -105,12 +111,18 @@ export class SubscriptionsService {
       return { processed: true, duplicate: true };
     }
 
-    await this.webhookModel.create({
-      provider,
-      eventId: body.eventId,
-      eventType: body.eventType,
-      payload: body as unknown as Record<string, unknown>,
-    });
+    // Phase 3 Task 2: the unique eventId index decides a race. A lost race is a duplicate, not a 500.
+    try {
+      await this.webhookModel.create({
+        provider,
+        eventId: body.eventId,
+        eventType: body.eventType,
+        payload: body as unknown as Record<string, unknown>,
+      });
+    } catch (err) {
+      if ((err as { code?: number }).code === 11000) return { processed: true, duplicate: true };
+      throw err;
+    }
 
     if (body.paymentStatus === 'CAPTURED' && Types.ObjectId.isValid(body.userId)) {
       const days = body.billingPeriod === 'ANNUAL' ? 365 : 30;
