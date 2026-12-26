@@ -131,6 +131,7 @@ export interface MarketOverviewData {
   };
   gainers: Array<{ symbol: string; lastPrice: number; changePercent: number }>;
   losers: Array<{ symbol: string; lastPrice: number; changePercent: number }>;
+  stocks?: Array<{ symbol: string; lastPrice: number; changePercent: number; indices: Array<'NIFTY50' | 'BANKNIFTY' | 'SENSEX'> }>;
   freshness: DataFreshness;
   source: string;
   timestamp: string;

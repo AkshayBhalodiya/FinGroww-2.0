@@ -61,33 +61,55 @@ export class InstrumentsService implements OnModuleInit {
   }
 
   async onModuleInit(): Promise<void> {
-    const count = await this.instrumentModel.estimatedDocumentCount();
-    if (count > 0) return;
-
-    await this.instrumentModel.insertMany([
+    const baseInstruments = [
       { exchange: 'NSE', symbol: 'NIFTY', name: 'Nifty 50 Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 75, tickSize: 0.05 },
       { exchange: 'NSE', symbol: 'BANKNIFTY', name: 'Nifty Bank Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 30, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'RELIANCE', name: 'Reliance Industries Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'TCS', name: 'Tata Consultancy Services Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'HDFCBANK', name: 'HDFC Bank Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'INFY', name: 'Infosys Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'ICICIBANK', name: 'ICICI Bank Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'SBIN', name: 'State Bank of India', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'BHARTIARTL', name: 'Bharti Airtel Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'ITC', name: 'ITC Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'LT', name: 'Larsen & Toubro Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'AXISBANK', name: 'Axis Bank Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'KOTAKBANK', name: 'Kotak Mahindra Bank Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'MARUTI', name: 'Maruti Suzuki India Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'SUNPHARMA', name: 'Sun Pharmaceutical Industries Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'TITAN', name: 'Titan Company Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'BAJFINANCE', name: 'Bajaj Finance Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'WIPRO', name: 'Wipro Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'HCLTECH', name: 'HCL Technologies Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
-      { exchange: 'NSE', symbol: 'TATAMOTORS', name: 'Tata Motors Ltd', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 },
+      { exchange: 'BSE', symbol: 'SENSEX', name: 'BSE Sensex Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 20, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'INDIAVIX', name: 'India VIX Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 1, tickSize: 0.01 },
+      { exchange: 'NSE', symbol: 'FINNIFTY', name: 'Nifty Financial Services Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 65, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'MIDCP50', name: 'Nifty Midcap 50 Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 50, tickSize: 0.05 },
+      ...[
+        ['ADANIENT', 'Adani Enterprises Ltd'], ['ADANIPORTS', 'Adani Ports & SEZ Ltd'], ['APOLLOHOSP', 'Apollo Hospitals Enterprise Ltd'],
+        ['ASIANPAINT', 'Asian Paints Ltd'], ['AUBANK', 'AU Small Finance Bank Ltd'], ['AXISBANK', 'Axis Bank Ltd'],
+        ['BAJAJ-AUTO', 'Bajaj Auto Ltd'], ['BAJAJFINSV', 'Bajaj Finserv Ltd'], ['BAJFINANCE', 'Bajaj Finance Ltd'],
+        ['BANDHANBNK', 'Bandhan Bank Ltd'], ['BANKBARODA', 'Bank of Baroda'], ['BEL', 'Bharat Electronics Ltd'],
+        ['BHARTIARTL', 'Bharti Airtel Ltd'], ['BPCL', 'Bharat Petroleum Corp Ltd'], ['BRITANNIA', 'Britannia Industries Ltd'],
+        ['CANBK', 'Canara Bank'], ['CIPLA', 'Cipla Ltd'], ['COALINDIA', 'Coal India Ltd'],
+        ['DRREDDY', 'Dr. Reddy\'s Laboratories Ltd'], ['EICHERMOT', 'Eicher Motors Ltd'], ['FEDERALBNK', 'Federal Bank Ltd'],
+        ['GRASIM', 'Grasim Industries Ltd'], ['HCLTECH', 'HCL Technologies Ltd'], ['HDFCBANK', 'HDFC Bank Ltd'],
+        ['HDFCLIFE', 'HDFC Life Insurance Co Ltd'], ['HEROMOTOCO', 'Hero MotoCorp Ltd'], ['HINDALCO', 'Hindalco Industries Ltd'],
+        ['HINDUNILVR', 'Hindustan Unilever Ltd'], ['ICICIBANK', 'ICICI Bank Ltd'], ['IDFCFIRSTB', 'IDFC First Bank Ltd'],
+        ['INDUSINDBK', 'IndusInd Bank Ltd'], ['INFY', 'Infosys Ltd'], ['ITC', 'ITC Ltd'],
+        ['JSWSTEEL', 'JSW Steel Ltd'], ['KOTAKBANK', 'Kotak Mahindra Bank Ltd'], ['LT', 'Larsen & Toubro Ltd'],
+        ['M&M', 'Mahindra & Mahindra Ltd'], ['MARUTI', 'Maruti Suzuki India Ltd'], ['NESTLEIND', 'Nestle India Ltd'],
+        ['NTPC', 'NTPC Ltd'], ['ONGC', 'Oil & Natural Gas Corp Ltd'], ['PNB', 'Punjab National Bank'],
+        ['POWERGRID', 'Power Grid Corp of India Ltd'], ['RELIANCE', 'Reliance Industries Ltd'], ['SBILIFE', 'SBI Life Insurance Co Ltd'],
+        ['SBIN', 'State Bank of India'], ['SHRIRAMFIN', 'Shriram Finance Ltd'], ['SUNPHARMA', 'Sun Pharmaceutical Industries Ltd'],
+        ['TATACONSUM', 'Tata Consumer Products Ltd'], ['TATAMOTORS', 'Tata Motors Ltd'], ['TATASTEEL', 'Tata Steel Ltd'],
+        ['TCS', 'Tata Consultancy Services Ltd'], ['TECHM', 'Tech Mahindra Ltd'], ['TITAN', 'Titan Company Ltd'],
+        ['TRENT', 'Trent Ltd'], ['ULTRACEMCO', 'UltraTech Cement Ltd'], ['WIPRO', 'Wipro Ltd'], ['ZOMATO', 'Zomato Ltd'],
+      ].map(([symbol, name]) => ({
+        exchange: 'NSE',
+        symbol,
+        name,
+        segment: 'EQ',
+        instrumentType: InstrumentType.EQUITY,
+        lotSize: 1,
+        tickSize: 0.05,
+      })),
       { exchange: 'NFO', symbol: 'NIFTY 24500 CE', name: 'NIFTY Weekly 24500 CE', segment: 'F&O', instrumentType: InstrumentType.OPTIDX, lotSize: 75, tickSize: 0.05, strike: 24500, optionType: OptionType.CE, expiry: '2026-12-31' },
       { exchange: 'NFO', symbol: 'BANKNIFTY 52000 PE', name: 'BANKNIFTY Weekly 52000 PE', segment: 'F&O', instrumentType: InstrumentType.OPTIDX, lotSize: 30, tickSize: 0.05, strike: 52000, optionType: OptionType.PE, expiry: '2026-12-31' },
-    ]);
+    ];
+
+    await this.instrumentModel.bulkWrite(
+      baseInstruments.map((doc) => ({
+        updateOne: {
+          filter: { exchange: doc.exchange, symbol: doc.symbol },
+          update: { $setOnInsert: doc },
+          upsert: true,
+        },
+      })),
+    );
   }
 
   async search(query: string): Promise<InstrumentItem[]> {
@@ -101,7 +123,7 @@ export class InstrumentsService implements OnModuleInit {
         }
       : {};
 
-    const docs = await this.instrumentModel.find(filter).limit(25).sort({ symbol: 1 });
+    const docs = await this.instrumentModel.find(filter).limit(100).sort({ symbol: 1 });
     return docs.map((d) => this.toItem(d));
   }
 

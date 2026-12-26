@@ -28,6 +28,8 @@ import { HomeSummary } from '../components/HomeSummary';
 export default function HomePage() {
   const { overview, connected } = useLiveMarket();
   const [selectedIndex, setSelectedIndex] = useState<'NIFTY' | 'BANKNIFTY' | 'SENSEX'>('NIFTY');
+  const [indexFilter, setIndexFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX'>('ALL');
+  const [stockSearch, setStockSearch] = useState('');
   const [history, setHistory] = useState<Record<string, ChartPoint[]>>({});
 
   useEffect(() => {
@@ -306,6 +308,85 @@ export default function HomePage() {
               </div>
             </Card>
           </div>
+
+          {overview.stocks && overview.stocks.length > 0 && (
+            <Card
+              title={`Index Constituents (${overview.stocks.length} Live Stocks)`}
+              subtitle={`NIFTY 50, BANK NIFTY & SENSEX live prices • ${overview.freshness}`}
+            >
+              <div style={{ display: 'grid', gap: 12 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX'] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        onClick={() => setIndexFilter(tab)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 8,
+                          border: `1px solid ${indexFilter === tab ? colors.brandPrimary : colors.borderSubtle}`,
+                          backgroundColor: indexFilter === tab ? colors.brandPrimary : 'transparent',
+                          color: indexFilter === tab ? '#fff' : colors.textPrimary,
+                          fontWeight: 600,
+                          fontSize: '0.8rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {tab === 'ALL' ? 'All Stocks' : tab === 'NIFTY50' ? 'NIFTY 50' : tab === 'BANKNIFTY' ? 'BANK NIFTY' : 'SENSEX'}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    placeholder="Filter symbol..."
+                    value={stockSearch}
+                    onChange={(e) => setStockSearch(e.target.value)}
+                    style={{
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      border: `1px solid ${colors.borderSubtle}`,
+                      backgroundColor: colors.bgElevated,
+                      color: colors.textPrimary,
+                      fontSize: '0.84rem',
+                    }}
+                  />
+                </div>
+                <div
+                  className="tabular-nums"
+                  style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 8 }}
+                >
+                  {overview.stocks
+                    .filter((s) => indexFilter === 'ALL' || s.indices.includes(indexFilter))
+                    .filter((s) => !stockSearch.trim() || s.symbol.includes(stockSearch.trim().toUpperCase()))
+                    .map((s) => (
+                      <div
+                        key={s.symbol}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '9px 11px',
+                          borderRadius: 8,
+                          backgroundColor: colors.bgElevated,
+                          fontSize: '0.84rem',
+                        }}
+                      >
+                        <div>
+                          <strong>{s.symbol}</strong>
+                          <div style={{ fontSize: '0.7rem', color: colors.textMuted }}>{s.indices.join(' · ')}</div>
+                        </div>
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontWeight: 700 }}>₹{s.lastPrice.toLocaleString('en-IN')}</div>
+                          <div style={{ fontSize: '0.76rem', fontWeight: 600, color: s.changePercent >= 0 ? colors.bullish : colors.bearish }}>
+                            {s.changePercent >= 0 ? '+' : ''}
+                            {s.changePercent}%
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </Card>
+          )}
         </>
       )}
     </div>
