@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataFreshness, MarketIndexItem, MarketOverviewData } from '@atp/types';
-import { FNO_UNIVERSE, IndexTag } from './fno-universe';
+import { FNO_UNIVERSE, IndexTag, sectorForSymbol } from './fno-universe';
 
 interface YahooChartMeta {
   symbol: string;
   regularMarketPrice?: number;
+  regularMarketVolume?: number;
   chartPreviousClose?: number;
   previousClose?: number;
   marketState?: string;
@@ -36,7 +37,7 @@ export class LiveMarketDataAdapter {
   private lastOverview: MarketOverviewData | null = null;
   private lastFetchedAt = 0;
   private inflight: Promise<MarketOverviewData> | null = null;
-  private readonly extendedCache = new Map<string, { symbol: string; lastPrice: number; changePercent: number; indices: IndexTag[] }>();
+  private readonly extendedCache = new Map<string, { symbol: string; lastPrice: number; changePercent: number; volume: number; sector: string; indices: IndexTag[] }>();
   private extendedRefreshing = false;
   private extendedLastAt = 0;
 
@@ -171,6 +172,8 @@ export class LiveMarketDataAdapter {
             symbol: cfg.symbol,
             lastPrice: round2(price),
             changePercent,
+            volume: meta?.regularMarketVolume ?? 0,
+            sector: sectorForSymbol(cfg.symbol),
             indices: cfg.indices,
           };
         }).filter((s) => s.lastPrice > 0);
@@ -184,6 +187,28 @@ export class LiveMarketDataAdapter {
         const sorted = [...stocks].sort((a, b) => b.changePercent - a.changePercent);
         const gainers = sorted.slice(0, 5);
         const losers = [...sorted].reverse().slice(0, 5);
+        const topVolume = [...stocks]
+          .filter((s) => s.volume > 0)
+          .sort((a, b) => b.volume - a.volume)
+          .slice(0, 5)
+          .map((s) => ({ symbol: s.symbol, lastPrice: s.lastPrice, changePercent: s.changePercent, volume: s.volume }));
+
+        const sectorBuckets = new Map<string, number[]>();
+        for (const s of stocks) {
+          if (s.sector === 'Other') continue;
+          const list = sectorBuckets.get(s.sector) ?? [];
+          list.push(s.changePercent);
+          sectorBuckets.set(s.sector, list);
+        }
+        const topSectors = [...sectorBuckets.entries()]
+          .map(([sector, changes]) => ({
+            sector,
+            avgChangePercent: round2(changes.reduce((a, b) => a + b, 0) / changes.length),
+            stockCount: changes.length,
+          }))
+          .sort((a, b) => b.avgChangePercent - a.avgChangePercent)
+          .slice(0, 6);
+
         const advances = stocks.filter((s) => s.changePercent > 0).length;
         const declines = stocks.filter((s) => s.changePercent < 0).length;
 
@@ -196,6 +221,8 @@ export class LiveMarketDataAdapter {
           },
           gainers,
           losers,
+          topVolume,
+          topSectors,
           stocks,
           freshness: anyRegular ? DataFreshness.LIVE : DataFreshness.DELAYED,
           source: 'YAHOO_NSE_FEED',
@@ -239,6 +266,8 @@ export class LiveMarketDataAdapter {
             symbol: cfg.symbol,
             lastPrice: round2(price),
             changePercent,
+            volume: meta?.regularMarketVolume ?? 0,
+            sector: sectorForSymbol(cfg.symbol),
             indices: cfg.indices,
           });
         }

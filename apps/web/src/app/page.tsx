@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { colors } from '@atp/ui-tokens';
 import { Card, LoadingState } from '../components/ui/Primitives';
-import { BarList } from '../components/ui/Charts';
 import { useLiveMarket } from '../components/AppShell';
 import { TelegramBanner } from '../components/TelegramBanner';
 import { HomeSummary } from '../components/HomeSummary';
@@ -234,81 +233,138 @@ export default function HomePage() {
             })}
           </div>
 
-          <Card title="Today's movers" subtitle={'Change % of tracked stocks • ' + overview.freshness}>
-            <BarList
-              diverging
-              format={(v) => (v >= 0 ? '+' : '') + v.toFixed(2) + '%'}
-              rows={[...overview.gainers, ...overview.losers].sort((a, b) => b.changePercent - a.changePercent).map((m) => ({ label: m.symbol, value: m.changePercent, sub: '₹' + m.lastPrice.toLocaleString('en-IN') }))}
-            />
-          </Card>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-            <Card title="Top Gainers" subtitle={`Feed leaders • ${overview.freshness}`}>
-              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 14 }}>
+            <Card title="Top Gainers" subtitle={`Top Buy • ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
                 {overview.gainers.map((g) => (
-                  <div
+                  <Link
                     key={g.symbol}
+                    href={`/chart/${encodeURIComponent(g.symbol)}`}
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       padding: '8px 10px',
                       borderRadius: 8,
                       backgroundColor: colors.bgElevated,
-                      fontSize: '0.88rem',
+                      color: colors.textPrimary,
+                      textDecoration: 'none',
+                      fontSize: '0.84rem',
                     }}
                   >
                     <strong>{g.symbol}</strong>
                     <span>
                       ₹{g.lastPrice.toLocaleString('en-IN')}{' '}
-                      <span style={{ color: colors.bullish, fontWeight: 600 }}>
+                      <span style={{ color: colors.bullish, fontWeight: 700 }}>
                         {g.changePercent >= 0 ? '+' : ''}
                         {g.changePercent}%
                       </span>
                     </span>
-                  </div>
+                  </Link>
                 ))}
               </div>
             </Card>
 
-            <Card title="Top Losers" subtitle={`Feed laggards • ${overview.freshness}`}>
-              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+            <Card title="Top Losers" subtitle={`Top Loss • ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
                 {overview.losers.map((l) => (
-                  <div
+                  <Link
                     key={l.symbol}
+                    href={`/chart/${encodeURIComponent(l.symbol)}`}
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       padding: '8px 10px',
                       borderRadius: 8,
                       backgroundColor: colors.bgElevated,
-                      fontSize: '0.88rem',
+                      color: colors.textPrimary,
+                      textDecoration: 'none',
+                      fontSize: '0.84rem',
                     }}
                   >
                     <strong>{l.symbol}</strong>
                     <span>
                       ₹{l.lastPrice.toLocaleString('en-IN')}{' '}
-                      <span style={{ color: colors.bearish, fontWeight: 600 }}>
+                      <span style={{ color: colors.bearish, fontWeight: 700 }}>
                         {l.changePercent >= 0 ? '+' : ''}
                         {l.changePercent}%
                       </span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </Card>
+
+            <Card title="Top Volume" subtitle={`Most Active • ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
+                {(overview.topVolume ?? []).map((v) => {
+                  const volLabel = v.volume >= 1_000_000 ? `${(v.volume / 1_000_000).toFixed(2)}M` : `${Math.round(v.volume / 1_000)}K`;
+                  return (
+                    <Link
+                      key={v.symbol}
+                      href={`/chart/${encodeURIComponent(v.symbol)}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        backgroundColor: colors.bgElevated,
+                        color: colors.textPrimary,
+                        textDecoration: 'none',
+                        fontSize: '0.84rem',
+                      }}
+                    >
+                      <strong>{v.symbol}</strong>
+                      <span>
+                        <span style={{ color: colors.brandPrimary, fontWeight: 700 }}>{volLabel}</span>{' '}
+                        <span style={{ color: v.changePercent >= 0 ? colors.bullish : colors.bearish, fontSize: '0.78rem' }}>
+                          ({v.changePercent >= 0 ? '+' : ''}{v.changePercent}%)
+                        </span>
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </Card>
+
+            <Card title="Top Sectors" subtitle={`Sector avg change • ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
+                {(overview.topSectors ?? []).map((sec) => (
+                  <div
+                    key={sec.sector}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      backgroundColor: colors.bgElevated,
+                      fontSize: '0.84rem',
+                    }}
+                  >
+                    <span>
+                      <strong>{sec.sector}</strong>{' '}
+                      <span style={{ color: colors.textMuted, fontSize: '0.74rem' }}>({sec.stockCount})</span>
+                    </span>
+                    <span style={{ color: sec.avgChangePercent >= 0 ? colors.bullish : colors.bearish, fontWeight: 700 }}>
+                      {sec.avgChangePercent >= 0 ? '+' : ''}
+                      {sec.avgChangePercent}%
                     </span>
                   </div>
                 ))}
               </div>
             </Card>
-
-            <Card title="Market Breadth" subtitle="Tracked NIFTY bellwethers">
-              <div style={{ display: 'grid', gap: 12 }}>
-                <div style={{ height: 10, borderRadius: 999, backgroundColor: colors.bearish, overflow: 'hidden' }}>
-                  <div style={{ width: `${advPct}%`, height: '100%', backgroundColor: colors.bullish }} />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem' }}>
-                  <span style={{ color: colors.bullish, fontWeight: 600 }}>Advances: {overview.breadth.advances}</span>
-                  <span style={{ color: colors.bearish, fontWeight: 600 }}>Declines: {overview.breadth.declines}</span>
-                </div>
-              </div>
-            </Card>
           </div>
+
+          <Card title="Market Breadth" subtitle={`Advance / Decline across ${totalBreadth} tracked stocks`}>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div style={{ height: 10, borderRadius: 999, backgroundColor: colors.bearish, overflow: 'hidden' }}>
+                <div style={{ width: `${advPct}%`, height: '100%', backgroundColor: colors.bullish }} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem' }}>
+                <span style={{ color: colors.bullish, fontWeight: 600 }}>Advances: {overview.breadth.advances}</span>
+                <span style={{ color: colors.bearish, fontWeight: 600 }}>Declines: {overview.breadth.declines}</span>
+              </div>
+            </div>
+          </Card>
 
           {overview.stocks && overview.stocks.length > 0 && (
             <Card

@@ -6,6 +6,27 @@ export interface FnoStockDef {
   indices: IndexTag[];
 }
 
+const SECTOR_MAP: Record<string, string> = {
+  HDFCBANK: 'Banking', ICICIBANK: 'Banking', SBIN: 'Banking', KOTAKBANK: 'Banking', AXISBANK: 'Banking',
+  INDUSINDBK: 'Banking', BANKBARODA: 'Banking', PNB: 'Banking', CANBK: 'Banking', FEDERALBNK: 'Banking',
+  AUBANK: 'Banking', BANDHANBNK: 'Banking', IDFCFIRSTB: 'Banking', INDIANB: 'Banking', BANKINDIA: 'Banking', YESBANK: 'Banking',
+  TCS: 'IT', INFY: 'IT', HCLTECH: 'IT', WIPRO: 'IT', TECHM: 'IT', LTIM: 'IT', COFORGE: 'IT', PERSISTENT: 'IT', MPHASIS: 'IT', KPITTECH: 'IT', OFSS: 'IT', BSOFT: 'IT', CYIENT: 'IT', TATAELXSI: 'IT',
+  RELIANCE: 'Energy', ONGC: 'Energy', BPCL: 'Energy', IOC: 'Energy', HINDPETRO: 'Energy', GAIL: 'Energy', NTPC: 'Energy', POWERGRID: 'Energy', ADANIGREEN: 'Energy', TATAPOWER: 'Energy', COALINDIA: 'Energy', NHPC: 'Energy', SJVN: 'Energy',
+  TATAMOTORS: 'Auto', MARUTI: 'Auto', 'M&M': 'Auto', 'BAJAJ-AUTO': 'Auto', EICHERMOT: 'Auto', HEROMOTOCO: 'Auto', TVSMOTOR: 'Auto', ASHOKLEY: 'Auto', MOTHERSON: 'Auto', BHARATFORG: 'Auto', BOSCHLTD: 'Auto',
+  SUNPHARMA: 'Pharma', DRREDDY: 'Pharma', CIPLA: 'Pharma', DIVISLAB: 'Pharma', LUPIN: 'Pharma', AUROPHARMA: 'Pharma', TORNTPHARM: 'Pharma', ALKEM: 'Pharma', BIOCON: 'Pharma', GLENMARK: 'Pharma', APOLLOHOSP: 'Pharma', MAXHEALTH: 'Pharma',
+  HINDUNILVR: 'FMCG', ITC: 'FMCG', NESTLEIND: 'FMCG', BRITANNIA: 'FMCG', TATACONSUM: 'FMCG', DABUR: 'FMCG', MARICO: 'FMCG', GODREJCP: 'FMCG', COLPAL: 'FMCG', VBL: 'FMCG', UNITDSPR: 'FMCG',
+  TATASTEEL: 'Metals', JSWSTEEL: 'Metals', HINDALCO: 'Metals', VEDL: 'Metals', JINDALSTEL: 'Metals', NMDC: 'Metals', NATIONALUM: 'Metals', HINDCOPPER: 'Metals', SAIL: 'Metals',
+  BAJFINANCE: 'Financials', BAJAJFINSV: 'Financials', JIOFIN: 'Financials', SHRIRAMFIN: 'Financials', CHOLAFIN: 'Financials', SBILIFE: 'Financials', HDFCLIFE: 'Financials', ICICIGI: 'Financials', ICICIPRULI: 'Financials', LICI: 'Financials', PFC: 'Financials', RECLTD: 'Financials', MUTHOOTFIN: 'Financials',
+  LT: 'Infra & CapGoods', BEL: 'Infra & CapGoods', HAL: 'Infra & CapGoods', SIEMENS: 'Infra & CapGoods', ABB: 'Infra & CapGoods', BHEL: 'Infra & CapGoods', ADANIPORTS: 'Infra & CapGoods', ADANIENT: 'Infra & CapGoods', ULTRACEMCO: 'Infra & CapGoods', GRASIM: 'Infra & CapGoods', AMBUJACEM: 'Infra & CapGoods',
+  BHARTIARTL: 'Telecom & Digital', INDUSTOWER: 'Telecom & Digital', ZOMATO: 'Telecom & Digital', NAUKRI: 'Telecom & Digital', PAYTM: 'Telecom & Digital', POLICYBZR: 'Telecom & Digital', NYKAA: 'Telecom & Digital', IRCTC: 'Telecom & Digital',
+  DLF: 'Realty', GODREJPROP: 'Realty', LODHA: 'Realty', OBEROIRLTY: 'Realty', PRESTIGE: 'Realty',
+  TITAN: 'Consumer', TRENT: 'Consumer', DMART: 'Consumer', ASIANPAINT: 'Consumer', HAVELLS: 'Consumer', VOLTAS: 'Consumer', DIXON: 'Consumer', POLYCAB: 'Consumer',
+};
+
+export function sectorForSymbol(symbol: string): string {
+  return SECTOR_MAP[symbol] ?? 'Other';
+}
+
 /** Complete NSE F&O equity universe (NIFTY 50, BANK NIFTY, SENSEX, and F&O eligible stocks). */
 export const FNO_UNIVERSE: FnoStockDef[] = [
   { symbol: 'AARTIIND', name: 'Aarti Industries Ltd', indices: ['FNO'] },

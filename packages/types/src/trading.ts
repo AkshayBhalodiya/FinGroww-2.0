@@ -131,7 +131,9 @@ export interface MarketOverviewData {
   };
   gainers: Array<{ symbol: string; lastPrice: number; changePercent: number }>;
   losers: Array<{ symbol: string; lastPrice: number; changePercent: number }>;
-  stocks?: Array<{ symbol: string; lastPrice: number; changePercent: number; indices: Array<'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO'> }>;
+  topVolume?: Array<{ symbol: string; lastPrice: number; changePercent: number; volume: number }>;
+  topSectors?: Array<{ sector: string; avgChangePercent: number; stockCount: number }>;
+  stocks?: Array<{ symbol: string; lastPrice: number; changePercent: number; volume?: number; sector?: string; indices: Array<'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO'> }>;
   freshness: DataFreshness;
   source: string;
   timestamp: string;
