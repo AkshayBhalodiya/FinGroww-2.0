@@ -9,7 +9,7 @@ export type ApprovalDocument = HydratedDocument<Approval>;
 /** Maker-checker request (Phase 3 D5). The change is applied only when a different super admin approves. */
 @Schema({ collection: 'admin_approvals', timestamps: true })
 export class Approval {
-  @Prop({ required: true, enum: APPROVAL_ACTIONS })
+  @Prop({ type: String, required: true, enum: APPROVAL_ACTIONS })
   action!: ApprovalAction;
 
   @Prop({ type: Object, required: true })
@@ -18,7 +18,7 @@ export class Approval {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
   requestedBy!: Types.ObjectId;
 
-  @Prop({ required: true, enum: ['PENDING', 'APPROVED', 'REJECTED', 'APPLIED'], default: 'PENDING', index: true })
+  @Prop({ type: String, required: true, enum: ['PENDING', 'APPROVED', 'REJECTED', 'APPLIED'], default: 'PENDING', index: true })
   status!: 'PENDING' | 'APPROVED' | 'REJECTED' | 'APPLIED';
 
   @Prop({ type: Types.ObjectId, ref: 'User' })
