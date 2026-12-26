@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { MarketDataProvider, ProviderCandle, Quote, SourceLabel } from './market-data.provider';
+import { MarketDataProvider, ProviderCandle, ProviderInterval, Quote, SourceLabel } from './market-data.provider';
 
 interface YahooQuoteArrays {
   open?: Array<number | null>;
@@ -30,16 +30,25 @@ export class YahooDevProvider implements MarketDataProvider {
     return process.env.NODE_ENV !== 'production' || process.env.MARKET_DATA_ALLOW_UNLICENSED === 'true';
   }
 
-  async getCandles(symbol: string, interval: '1d', from: Date, to: Date): Promise<ProviderCandle[] | null> {
-    if (interval !== '1d' || !this.isSourceAllowed()) return null;
+  private toYahooSymbol(symbol: string): string {
+    const clean = symbol.toUpperCase().trim();
+    if (clean === 'NIFTY') return '^NSEI';
+    if (clean === 'BANKNIFTY') return '^NSEBANK';
+    if (clean === 'SENSEX') return '^BSESN';
+    if (clean === 'INDIAVIX') return '^INDIAVIX';
+    return `${clean}.NS`;
+  }
+
+  async getCandles(symbol: string, interval: ProviderInterval, from: Date, to: Date): Promise<ProviderCandle[] | null> {
+    if (!this.isSourceAllowed()) return null;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const apiSymbol = `${symbol.toUpperCase().trim()}.NS`;
+      const apiSymbol = this.toYahooSymbol(symbol);
       const period1 = Math.floor(from.getTime() / 1000);
       const period2 = Math.floor(to.getTime() / 1000);
-      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(apiSymbol)}?interval=1d&period1=${period1}&period2=${period2}`;
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(apiSymbol)}?interval=${encodeURIComponent(interval)}&period1=${period1}&period2=${period2}`;
       const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: controller.signal });
       if (!res.ok) return null;
 
@@ -75,7 +84,7 @@ export class YahooDevProvider implements MarketDataProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const apiSymbol = `${symbol.toUpperCase().trim()}.NS`;
+      const apiSymbol = this.toYahooSymbol(symbol);
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(apiSymbol)}?interval=1m&range=1d`;
       const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: controller.signal });
       if (!res.ok) return null;

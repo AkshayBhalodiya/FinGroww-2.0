@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { MarketDataProvider, ProviderCandle, Quote, SourceLabel } from './market-data.provider';
+import { MarketDataProvider, ProviderCandle, ProviderInterval, Quote, SourceLabel } from './market-data.provider';
 import { NseChartingProvider } from './nse-charting.provider';
 import { YahooDevProvider } from './yahoo-dev.provider';
 
@@ -23,7 +23,7 @@ export class CompositeMarketDataProvider implements MarketDataProvider {
     return this.yahoo.getQuote(symbol);
   }
 
-  async getCandles(symbol: string, interval: '1d', from: Date, to: Date): Promise<ProviderCandle[] | null> {
+  async getCandles(symbol: string, interval: ProviderInterval, from: Date, to: Date): Promise<ProviderCandle[] | null> {
     return this.yahoo.getCandles(symbol, interval, from, to);
   }
 }

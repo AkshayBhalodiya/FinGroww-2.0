@@ -192,8 +192,20 @@ export class InstrumentsService implements OnModuleInit {
       });
     }
 
-    if (interval === CandleInterval.D1 && instrument.instrumentType === InstrumentType.EQUITY && this.marketData) {
-      const realBars = await this.marketData.getCandles(instrument.symbol, '1d', from, to);
+    const intervalMap: Partial<Record<CandleInterval, '1m' | '5m' | '15m' | '1h' | '1d'>> = {
+      [CandleInterval.M1]: '1m',
+      [CandleInterval.M5]: '5m',
+      [CandleInterval.M15]: '15m',
+      [CandleInterval.H1]: '1h',
+      [CandleInterval.D1]: '1d',
+    };
+    const providerInterval = intervalMap[interval];
+    if (
+      providerInterval &&
+      (instrument.instrumentType === InstrumentType.EQUITY || instrument.instrumentType === InstrumentType.INDEX) &&
+      this.marketData
+    ) {
+      const realBars = await this.marketData.getCandles(instrument.symbol, providerInterval, from, to);
       if (realBars && realBars.length > 0) {
         const candles: MarketCandleDto[] = realBars.map((bar) => ({
           instrumentId: instrument.id,

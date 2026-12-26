@@ -21,12 +21,14 @@ export interface ProviderCandle {
   volume: number;
 }
 
+export type ProviderInterval = '1m' | '5m' | '15m' | '1h' | '1d';
+
 export interface MarketDataProvider {
   /** Stored with each bar so different providers never mix in the cache. */
   readonly source: string;
   readonly label: SourceLabel;
   /** Returns null when no trustworthy quote is available. Never returns a made-up price. */
   getQuote(symbol: string): Promise<Quote | null>;
-  /** Daily bars only in Phase 2. Returns null when unavailable; never fabricates bars. */
-  getCandles(symbol: string, interval: '1d', from: Date, to: Date): Promise<ProviderCandle[] | null>;
+  /** Intraday & daily bars. Returns null when unavailable; never fabricates bars. */
+  getCandles(symbol: string, interval: ProviderInterval, from: Date, to: Date): Promise<ProviderCandle[] | null>;
 }
