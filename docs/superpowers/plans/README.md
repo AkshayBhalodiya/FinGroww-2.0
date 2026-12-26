@@ -8,6 +8,7 @@ Source: `docs/fingroww-integration-plan.md`, with decisions in its section 8a. R
 | 2 | [phase2-eod-features](2026-12-26-phase2-eod-features.md) | Daily bars, EOD screener, daily levels, daily risk limits, relabelled synthetic data | Phase 1 (Tasks 1, 2) | Local now |
 | 3 | [phase3-account-and-admin](2026-12-26-phase3-account-and-admin.md) | Production secret guard, webhook hardening, TOTP MFA, deletion grace period, approvals, feature flags | — (can run in parallel with 1 and 2) | Local now |
 | 4 | [phase4-intraday-strategy](2026-12-26-phase4-intraday-strategy.md) | Confluence, 100-point scorer, golden zone, auto-entry/exit (paper), risk supervisor | Phases 1, 2, 3 (Task 6) | Local only until a licensed intraday source is approved |
+| 5 | [phase5-paper-depth-and-account-support](2026-12-26-phase5-paper-depth-and-account-support.md) | Manual close, trades CSV export, paper snapshot on stream subscribe, login history and session revoke, support tickets | Phases 1, 3 | Local now |
 
 ## Data mode (current)
 
