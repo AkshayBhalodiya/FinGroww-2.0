@@ -18,8 +18,8 @@ test.describe('Full App Functional & Live Data Audit', () => {
 
     // Constituents filter + stock click -> /chart/RELIANCE with real candlestick chart
     await expect(page.getByRole('heading', { name: /Index & F&O Constituents \(/i })).toBeVisible();
-    await page.getByRole('button', { name: 'BANK NIFTY', exact: true }).click();
-    await page.getByRole('button', { name: 'All Stocks', exact: true }).click();
+    await page.getByRole('button', { name: /BANK NIFTY/i }).click();
+    await page.getByRole('button', { name: /^All\s+\d+/i }).click();
     await page.getByRole('link', { name: /RELIANCE/i }).first().click();
     await page.waitForURL('**/chart/RELIANCE');
     await expect(page.getByRole('heading', { name: /RELIANCE — Real Candlestick Chart/i })).toBeVisible();

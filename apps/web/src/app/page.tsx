@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
 import {
   BarChart2,
@@ -19,14 +19,13 @@ import {
 } from 'lucide-react';
 import { colors } from '@atp/ui-tokens';
 import { Card, LoadingState } from '../components/ui/Primitives';
+import { MarketHeatmap } from '../components/ui/MarketHeatmap';
 import { useLiveMarket } from '../components/AppShell';
 import { TelegramBanner } from '../components/TelegramBanner';
 import { HomeSummary } from '../components/HomeSummary';
 
 export default function HomePage() {
   const { overview, connected } = useLiveMarket();
-  const [indexFilter, setIndexFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO'>('ALL');
-  const [stockSearch, setStockSearch] = useState('');
 
   const totalBreadth = overview
     ? Math.max(1, overview.breadth.advances + overview.breadth.declines + overview.breadth.unchanged)
@@ -369,83 +368,9 @@ export default function HomePage() {
           {overview.stocks && overview.stocks.length > 0 && (
             <Card
               title={`Index & F&O Constituents (${overview.stocks.length} Live Stocks)`}
-              subtitle={`All NIFTY 50, BANK NIFTY, SENSEX & NSE F&O live prices • ${overview.freshness}`}
+              subtitle={`Heatmap by % change • Click any tile to open its Candlestick Chart (${overview.freshness})`}
             >
-              <div style={{ display: 'grid', gap: 12 }}>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX', 'FNO'] as const).map((tab) => (
-                      <button
-                        key={tab}
-                        onClick={() => setIndexFilter(tab)}
-                        style={{
-                          padding: '6px 12px',
-                          borderRadius: 8,
-                          border: `1px solid ${indexFilter === tab ? colors.brandPrimary : colors.borderSubtle}`,
-                          backgroundColor: indexFilter === tab ? colors.brandPrimary : 'transparent',
-                          color: indexFilter === tab ? '#fff' : colors.textPrimary,
-                          fontWeight: 600,
-                          fontSize: '0.8rem',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {tab === 'ALL' ? 'All Stocks' : tab === 'NIFTY50' ? 'NIFTY 50' : tab === 'BANKNIFTY' ? 'BANK NIFTY' : tab === 'SENSEX' ? 'SENSEX' : 'F&O All'}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    placeholder="Filter symbol..."
-                    value={stockSearch}
-                    onChange={(e) => setStockSearch(e.target.value)}
-                    style={{
-                      padding: '6px 10px',
-                      borderRadius: 8,
-                      border: `1px solid ${colors.borderSubtle}`,
-                      backgroundColor: colors.bgElevated,
-                      color: colors.textPrimary,
-                      fontSize: '0.84rem',
-                    }}
-                  />
-                </div>
-                <div
-                  className="tabular-nums"
-                  style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 8 }}
-                >
-                  {overview.stocks
-                    .filter((s) => indexFilter === 'ALL' || s.indices.includes(indexFilter))
-                    .filter((s) => !stockSearch.trim() || s.symbol.includes(stockSearch.trim().toUpperCase()))
-                    .map((s) => (
-                      <Link
-                        key={s.symbol}
-                        href={`/chart/${encodeURIComponent(s.symbol)}`}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          padding: '9px 11px',
-                          borderRadius: 8,
-                          backgroundColor: colors.bgElevated,
-                          border: '1px solid transparent',
-                          color: colors.textPrimary,
-                          textDecoration: 'none',
-                          fontSize: '0.84rem',
-                        }}
-                      >
-                        <div>
-                          <strong>{s.symbol}</strong>
-                          <div style={{ fontSize: '0.7rem', color: colors.textMuted }}>{s.indices.join(' · ')}</div>
-                        </div>
-                        <div style={{ textAlign: 'right' }}>
-                          <div style={{ fontWeight: 700 }}>₹{s.lastPrice.toLocaleString('en-IN')}</div>
-                          <div style={{ fontSize: '0.76rem', fontWeight: 600, color: s.changePercent >= 0 ? colors.bullish : colors.bearish }}>
-                            {s.changePercent >= 0 ? '+' : ''}
-                            {s.changePercent}%
-                          </div>
-                        </div>
-                      </Link>
-                    ))}
-                </div>
-              </div>
+              <MarketHeatmap stocks={overview.stocks} />
             </Card>
           )}
         </>
