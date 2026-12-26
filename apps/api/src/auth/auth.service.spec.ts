@@ -8,6 +8,7 @@ import { AuthService } from './auth.service';
 import { User } from '../database/schemas/user.schema';
 import { AuthSession } from '../database/schemas/auth-session.schema';
 import { OtpChallenge } from '../database/schemas/otp-challenge.schema';
+import { LoginEvent } from '../database/schemas/login-event.schema';
 import { AuditService } from '../audit/audit.service';
 import { UserRole, UserStatus } from '@atp/types';
 import { MfaService } from '../mfa/mfa.service';
@@ -48,6 +49,7 @@ describe('AuthService', () => {
         { provide: getModelToken(User.name), useValue: mockUserModel },
         { provide: getModelToken(AuthSession.name), useValue: mockSessionModel },
         { provide: getModelToken(OtpChallenge.name), useValue: mockOtpModel },
+        { provide: getModelToken(LoginEvent.name), useValue: { create: jest.fn(), find: jest.fn() } },
         {
           provide: JwtService,
           useValue: { signAsync: jest.fn().mockResolvedValue('signed-access-jwt') },

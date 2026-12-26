@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService, RequestContext } from './auth.service';
@@ -69,6 +69,22 @@ export class AuthController {
   @ApiOperation({ summary: 'Set a new password using the reset code; revokes all sessions' })
   resetPassword(@Body() dto: ResetPasswordDto, @Req() req: RequestWithTrace) {
     return this.authService.resetPassword(dto, this.extractContext(req));
+  }
+
+  @Get('login-history')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Last 50 sign-in attempts for the current user' })
+  loginHistory(@Req() req: { user: AuthenticatedUser }) {
+    return this.authService.listLoginHistory(req.user.sub);
+  }
+
+  @Delete('sessions/:id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke one of the current user\'s sessions' })
+  revokeSession(@Req() req: RequestWithTrace & { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.authService.revokeSession(req.user.sub, id, this.extractContext(req));
   }
 
   @Get('sessions')
