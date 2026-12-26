@@ -100,4 +100,25 @@ describe('PaperAutomationService.tick', () => {
     expect(t.orders.calls[0].payload.clientOrderId).toBe(`exit-${opened!.id}`);
     expect(await t.store.openEntries(ACCOUNT)).toHaveLength(0);
   });
+
+  it('no quote at 15:15 IST still squares off at the last known price (Review Focus 4)', async () => {
+    const t = setup();
+    await t.store.createSignal({
+      key: 'k-noquote', accountId: ACCOUNT, userId: USER, symbol: 'TEST', kind: 'ENTRY', status: 'OPEN', reason: 'ENTRY',
+      quantity: 1, entry: 100, stop: 98, target: 104, openedAt: MON_0930, barTime: MON_0930,
+    });
+    t.store.signals[0].lastPrice = 101;
+    // No quote for TEST at all.
+    expect(await t.svc.tick(MON_1515, USER, ACCOUNT)).toEqual({ action: 'EXITED', reason: 'INTRADAY_AUTO_SQUAREOFF' });
+    expect(t.orders.calls[0].payload.requestedPrice).toBe(101);
+    expect(await t.store.openEntries(ACCOUNT)).toHaveLength(0);
+  });
+it('a stale quote on a valid setup is refused and recorded as STALE_FEED (Review Focus 2)', async () => {
+    const t = setup();
+    readyToBuy(t);
+    t.quotes.prices.set('TEST', { price: 107.5, asOf: new Date(MON_0945.getTime() - 120_000) });
+    expect(await t.svc.tick(MON_0945, USER, ACCOUNT)).toEqual({ action: 'NONE', reason: 'STALE_FEED' });
+    expect(t.orders.calls).toHaveLength(0);
+    expect(t.store.signals.some((s) => s.kind === 'REJECTION' && s.reason === 'STALE_FEED' && s.status === 'REJECTED')).toBe(true);
+  });
 });

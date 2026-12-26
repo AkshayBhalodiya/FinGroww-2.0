@@ -35,7 +35,7 @@ export class MemoryStore implements PaperAutomationStore {
   }
   async createSignal(s: NewSignal): Promise<SignalRecord | null> {
     if (this.signals.some((x) => x.key === s.key)) return null;
-    const rec: SignalRecord = { ...s, id: `sig${++this.seq}`, highestSinceEntry: s.entry, exitReason: null };
+    const rec: SignalRecord = { ...s, id: `sig${++this.seq}`, highestSinceEntry: s.entry, lastPrice: s.entry, exitReason: null };
     this.signals.push(rec);
     return rec;
   }

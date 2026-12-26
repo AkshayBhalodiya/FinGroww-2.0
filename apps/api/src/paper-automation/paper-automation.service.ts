@@ -15,6 +15,7 @@ import { PaperAutomationStore, SignalRecord } from './paper-automation.store';
 
 export const EXIT_PARAMS: ExitParams = { breakevenAtProgress: 0.45, lockAtProgress: 0.9, lockFraction: 0.7, maxHoldMinutes: 240 };
 export const MAX_QUOTE_AGE_SECONDS = 60;
+const SQUARE_OFF_MINUTES = 15 * 60 + 15;
 
 export interface TickResult {
   action: 'NONE' | 'ENTERED' | 'EXITED';
@@ -94,18 +95,20 @@ export class PaperAutomationService {
     let exited: string | null = null;
     for (const pos of open) {
       const quote = await this.quotes.getQuote(pos.symbol);
-      if (!quote) continue;
-      const highest = Math.max(pos.highestSinceEntry, quote.price);
+      // No quote: square off at the last known price once the cutoff has passed (Review Focus 4); otherwise wait.
+      const price = quote ? quote.price : istParts(now).minutes >= SQUARE_OFF_MINUTES ? pos.lastPrice : null;
+      if (price === null) continue;
+      const highest = Math.max(pos.highestSinceEntry, price);
       const decision = evaluateExit(
         { entry: pos.entry, stop: pos.stop, target: pos.target, openedAt: pos.openedAt, highestSinceEntry: highest },
         now,
-        quote.price,
+        price,
         EXIT_PARAMS,
       );
       if (!decision.exit) {
         const stop = decision.newStop ?? pos.stop;
-        if (stop !== pos.stop || highest !== pos.highestSinceEntry) {
-          await this.store.updateSignal(pos.id, { stop, highestSinceEntry: highest });
+        if (stop !== pos.stop || highest !== pos.highestSinceEntry || (quote && price !== pos.lastPrice)) {
+          await this.store.updateSignal(pos.id, { stop, highestSinceEntry: highest, lastPrice: price });
         }
         continue;
       }
@@ -115,11 +118,11 @@ export class PaperAutomationService {
         side: SetupDirection.SELL,
         orderType: 'MARKET',
         quantity: pos.quantity,
-        requestedPrice: quote.price,
+        requestedPrice: price,
         clientOrderId: `exit-${pos.id}`,
       });
-      state = recordExit(state, { pnl: round2((quote.price - pos.entry) * pos.quantity), now }, this.limits());
-      await this.store.updateSignal(pos.id, { status: 'CLOSED', exitReason: decision.exit, highestSinceEntry: highest });
+      state = recordExit(state, { pnl: round2((price - pos.entry) * pos.quantity), now }, this.limits());
+      await this.store.updateSignal(pos.id, { status: 'CLOSED', exitReason: decision.exit, highestSinceEntry: highest, lastPrice: price });
       this.emit(userId, 'paper.signal', { accountId, symbol: pos.symbol, action: 'EXIT', reason: decision.exit, at: now.toISOString(), label: 'SIMULATED' });
       exited = exited ?? decision.exit;
     }
@@ -154,6 +157,16 @@ export class PaperAutomationService {
         maxQuoteAgeSeconds: MAX_QUOTE_AGE_SECONDS,
         ...features,
       });
+      if (decision.reason === 'STALE_FEED') {
+        const minute = Math.floor(now.getTime() / 60_000);
+        await this.store.createSignal({
+          key: `rej-${accountId}-${symbol}-${minute}-STALE_FEED`, accountId, userId, symbol, kind: 'REJECTION',
+          status: 'REJECTED', reason: 'STALE_FEED', quantity: settings.quantity, entry: quote.price, stop: 0,
+          target: 0, openedAt: now, barTime: null,
+        });
+        this.emit(userId, 'paper.signal', { accountId, symbol, action: 'REJECTED', reason: 'STALE_FEED', at: now.toISOString(), label: 'SIMULATED' });
+        return { action: 'NONE', reason: 'STALE_FEED' };
+      }
       if (!decision.signal || decision.stop === undefined || decision.target1 === undefined) {
         last = decision.reason ?? 'NO_SETUP';
         continue;

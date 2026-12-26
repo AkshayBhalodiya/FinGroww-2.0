@@ -42,6 +42,9 @@ export class PaperSignal {
   @Prop({ type: Number, required: true })
   highestSinceEntry!: number;
 
+  @Prop({ type: Number, default: null })
+  lastPrice!: number | null;
+
   @Prop({ type: Date, required: true })
   openedAt!: Date;
 

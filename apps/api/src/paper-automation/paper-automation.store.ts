@@ -22,12 +22,14 @@ export interface SignalRecord {
   stop: number;
   target: number;
   highestSinceEntry: number;
+  /** Last quote price seen for this position; used to square off when the quote is missing. */
+  lastPrice: number | null;
   openedAt: Date;
   barTime: Date | null;
   exitReason: string | null;
 }
 
-export type NewSignal = Omit<SignalRecord, 'id' | 'highestSinceEntry' | 'exitReason'>;
+export type NewSignal = Omit<SignalRecord, 'id' | 'highestSinceEntry' | 'exitReason' | 'lastPrice'>;
 
 /** Persistence port for the automation service. The Mongo implementation is in paper-automation.mongo-store.ts. */
 export interface PaperAutomationStore {

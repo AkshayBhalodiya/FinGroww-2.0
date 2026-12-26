@@ -40,6 +40,7 @@ export class MongoPaperAutomationStore implements PaperAutomationStore {
       stop: doc.stop as number,
       target: doc.target as number,
       highestSinceEntry: doc.highestSinceEntry as number,
+      lastPrice: (doc.lastPrice as number | null) ?? null,
       openedAt: doc.openedAt as Date,
       barTime: (doc.barTime as Date | null) ?? null,
       exitReason: (doc.exitReason as string | null) ?? null,
@@ -95,6 +96,7 @@ export class MongoPaperAutomationStore implements PaperAutomationStore {
         accountId: oid(signal.accountId),
         userId: oid(signal.userId),
         highestSinceEntry: signal.entry,
+        lastPrice: signal.entry,
         exitReason: null,
         label: 'SIMULATED',
       });
