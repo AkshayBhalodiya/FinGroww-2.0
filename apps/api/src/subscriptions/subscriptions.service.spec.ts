@@ -52,4 +52,44 @@ describe('SubscriptionsService', () => {
     expect(second).toEqual({ processed: true, duplicate: true });
     expect(mockSubModel.findOneAndUpdate).toHaveBeenCalledTimes(1);
   });
+  describe('Phase 3 Task 2: webhook hardening', () => {
+    const payload = {
+      eventId: 'evt_race',
+      eventType: 'payment.captured',
+      userId: new Types.ObjectId().toString(),
+      planCode: 'PREMIUM' as const,
+      billingPeriod: 'MONTHLY' as const,
+      paymentStatus: 'CAPTURED' as const,
+    };
+
+    it('refuses to verify in production when the webhook secret is unset (WEBHOOK_NOT_CONFIGURED)', () => {
+      const prod = { get: jest.fn((k: string) => (k === 'nodeEnv' ? 'production' : undefined)) } as unknown as ConfigService;
+      const prodService = new SubscriptionsService(mockSubModel as never, mockWebhookModel as never, prod);
+      let caught: unknown;
+      try {
+        prodService.verifyWebhookSignature('{}', 'anything');
+      } catch (err) {
+        caught = err;
+      }
+      expect((caught as { response?: { code?: string } }).response?.code).toBe('WEBHOOK_NOT_CONFIGURED');
+    });
+
+    it('two identical deliveries at once apply one subscription change; the second answers duplicate, not 500 (Review Focus 2)', async () => {
+      const raw = JSON.stringify(payload);
+      const sig = createHmac('sha256', 'dev-webhook-secret').update(raw).digest('hex');
+      mockWebhookModel.findOne.mockResolvedValue(null);
+      const duplicateKey = Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
+      mockWebhookModel.create.mockResolvedValueOnce({}).mockRejectedValueOnce(duplicateKey);
+      mockSubModel.findOneAndUpdate.mockResolvedValue({});
+
+      const [first, second] = await Promise.all([
+        service.handlePaymentWebhook('razorpay', sig, payload),
+        service.handlePaymentWebhook('razorpay', sig, payload),
+      ]);
+
+      expect(mockSubModel.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      expect(first).toEqual({ processed: true });
+      expect(second).toEqual({ processed: true, duplicate: true });
+    });
+  });
 });

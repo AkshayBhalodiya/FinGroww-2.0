@@ -7,20 +7,19 @@ import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response-envelope.interceptor';
 import { requestIdMiddleware } from './common/middleware/request-id.middleware';
+import { findInsecureSecrets } from './config/secrets.guard';
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
+  // Phase 3 D1: refuse to start in production with a missing or dev-default secret (exit 1, before Nest is created).
+  const insecure = findInsecureSecrets(process.env);
+  if (insecure.length > 0) {
+    logger.error(`Refusing to start in production: missing or default secrets: ${insecure.join(', ')}`);
+    process.exit(1);
+  }
+
   const app = await NestFactory.create(AppModule);
   const configService = app.get(ConfigService);
-
-  if (configService.get<string>('nodeEnv') === 'production') {
-    const weak = ['jwtAccessSecret', 'jwtRefreshSecret'].filter((k) =>
-      String(configService.get<string>(k) ?? '').startsWith('dev-'),
-    );
-    if (weak.length > 0) {
-      throw new Error(`Refusing to start in production with default secrets: ${weak.join(', ')}`);
-    }
-  }
 
   app.use(helmet());
   app.use(requestIdMiddleware);
