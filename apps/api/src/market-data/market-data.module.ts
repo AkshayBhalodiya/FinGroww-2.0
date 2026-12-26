@@ -5,6 +5,8 @@ import { Instrument, InstrumentSchema } from '../database/schemas/instrument.sch
 import { DailyCandlesService } from './daily-candles.service';
 import { MARKET_DATA_PROVIDER } from './market-data.provider';
 import { YahooDevProvider } from './yahoo-dev.provider';
+import { NseChartingProvider } from './nse-charting.provider';
+import { CompositeMarketDataProvider } from './composite-market-data.provider';
 
 @Module({
   imports: [
@@ -15,7 +17,9 @@ import { YahooDevProvider } from './yahoo-dev.provider';
   ],
   providers: [
     YahooDevProvider,
-    { provide: MARKET_DATA_PROVIDER, useExisting: YahooDevProvider },
+    NseChartingProvider,
+    CompositeMarketDataProvider,
+    { provide: MARKET_DATA_PROVIDER, useExisting: CompositeMarketDataProvider },
     DailyCandlesService,
   ],
   exports: [MARKET_DATA_PROVIDER, DailyCandlesService],
