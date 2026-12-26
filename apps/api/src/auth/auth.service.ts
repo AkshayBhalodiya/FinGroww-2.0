@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -24,6 +25,7 @@ import {
 import { User, UserDocument } from '../database/schemas/user.schema';
 import { AuthSession, AuthSessionDocument } from '../database/schemas/auth-session.schema';
 import { OtpChallenge, OtpChallengeDocument } from '../database/schemas/otp-challenge.schema';
+import { LoginEvent, LoginEventDocument } from '../database/schemas/login-event.schema';
 import { AuditService } from '../audit/audit.service';
 import { MfaService } from '../mfa/mfa.service';
 import { LoginDto, RefreshTokenDto, RegisterDto, VerifyOtpDto } from './dto/auth.dto';
@@ -42,6 +44,7 @@ export class AuthService {
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(AuthSession.name) private readonly sessionModel: Model<AuthSessionDocument>,
     @InjectModel(OtpChallenge.name) private readonly otpModel: Model<OtpChallengeDocument>,
+    @InjectModel(LoginEvent.name) private readonly loginEventModel: Model<LoginEventDocument>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly auditService: AuditService,
@@ -249,6 +252,7 @@ export class AuthService {
     const user = await this.userModel.findOne({ email: normalizedEmail });
 
     if (!user || !(await this.verifyPassword(dto.password, user.passwordHash))) {
+      if (user) await this.recordLoginEvent(user._id, 'FAILURE', ctx);
       await this.auditService.record({
         action: 'AUTH_LOGIN_FAILED',
         targetType: 'User',
@@ -308,6 +312,7 @@ export class AuthService {
     }
 
     const tokens = await this.issueTokensForUser(user, dto.deviceName ?? 'Web/Mobile Client', ctx);
+    await this.recordLoginEvent(user._id, 'SUCCESS', ctx);
 
     await this.auditService.record({
       actorId: user._id.toString(),
@@ -451,6 +456,45 @@ export class AuthService {
       expiresAt: s.expiresAt.toISOString(),
       createdAt: (s as unknown as { createdAt: Date }).createdAt?.toISOString() ?? s.lastUsedAt.toISOString(),
     }));
+  }
+
+  private async recordLoginEvent(userId: Types.ObjectId, outcome: 'SUCCESS' | 'FAILURE', ctx: RequestContext): Promise<void> {
+    await this.loginEventModel.create({ userId, outcome, ipAddress: ctx.ipAddress, userAgent: ctx.userAgent });
+  }
+
+  /** The caller's last 50 sign-in attempts, newest first (Phase 5 Task 3). */
+  async listLoginHistory(userId: string): Promise<{ id: string; outcome: string; ipAddress?: string; userAgent?: string; createdAt: string }[]> {
+    const docs = await this.loginEventModel
+      .find({ userId: new Types.ObjectId(userId) })
+      .sort({ createdAt: -1 })
+      .limit(50);
+    return docs.map((doc) => ({
+      id: doc._id.toString(),
+      outcome: doc.outcome,
+      ipAddress: doc.ipAddress,
+      userAgent: doc.userAgent,
+      createdAt: doc.createdAt.toISOString(),
+    }));
+  }
+
+  /** Revokes one of the caller's own live sessions. Anything else (someone else's, revoked, unknown) is 404. */
+  async revokeSession(userId: string, sessionId: string, ctx: RequestContext): Promise<{ revoked: boolean }> {
+    const notFound = new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Session not found' });
+    if (!Types.ObjectId.isValid(sessionId)) throw notFound;
+    const session = await this.sessionModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(sessionId), userId: new Types.ObjectId(userId), revoked: false },
+      { $set: { revoked: true, revokedAt: new Date(), revokedReason: 'USER_REVOKED' } },
+    );
+    if (!session) throw notFound;
+    await this.auditService.record({
+      actorId: userId,
+      action: 'AUTH_SESSION_REVOKED',
+      targetType: 'AuthSession',
+      targetId: sessionId,
+      traceId: ctx.traceId,
+      ipAddress: ctx.ipAddress,
+    });
+    return { revoked: true };
   }
 
   async logoutAll(userId: string, ctx: RequestContext): Promise<{ revokedSessions: number }> {

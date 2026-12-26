@@ -571,4 +571,89 @@ describe('PaperTradingService', () => {
       expect(mockOrderModel.create).not.toHaveBeenCalled();
     });
   });
+
+  describe('exportTradesCsv', () => {
+    const header = 'symbol,side,quantity,price,fees,filledAt,label';
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+
+    it('returns the header and one row per filled order of the owned account', async () => {
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 0, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.find.mockReturnValue({
+        sort: jest.fn().mockResolvedValue([
+          { symbol: 'RELIANCE', side: 'BUY', quantity: 10, fillPrice: 1000, requestedPrice: 1000, charges: 20, createdAt: new Date('2026-12-26T04:00:00Z') },
+        ]),
+      });
+
+      const csv = await service.exportTradesCsv(userId.toString(), accountId.toString());
+
+      expect(csv.trimEnd().split('\r\n')).toEqual([header, 'RELIANCE,BUY,10,1000,20,2026-12-26T04:00:00.000Z,SIMULATED']);
+    });
+
+    it('rejects an account owned by another user', async () => {
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId: new Types.ObjectId(), version: 1 });
+
+      await expect(service.exportTradesCsv(userId.toString(), accountId.toString())).rejects.toMatchObject({ response: { code: 'FORBIDDEN_PAPER_ACCOUNT' } });
+    });
+  });
+
+  describe('closePosition', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const longTen = { symbol: 'RELIANCE', side: SetupDirection.BUY, status: 'FILLED', quantity: 10, fillPrice: 100, requestedPrice: 100, createdAt: new Date() };
+    const arrange = (orders: unknown[]) => {
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.find.mockImplementation((filter: { status?: string }) => ({
+        sort: jest.fn().mockResolvedValue(filter.status === 'FILLED' ? orders : []),
+      }));
+    };
+    const close = (symbol = 'reliance', key = 'close-key-0001') =>
+      service.closePosition(userId.toString(), accountId.toString(), symbol, key);
+
+    it('closes the whole long with one opposite-side MARKET order at the fresh quote', async () => {
+      arrange([longTen]);
+
+      await close();
+
+      const created = mockOrderModel.create.mock.calls[0][0][0];
+      expect(created).toMatchObject({ symbol: 'RELIANCE', side: SetupDirection.SELL, orderType: 'MARKET', quantity: 10 });
+    });
+
+    it('rejects with STALE_FEED and creates no order when the quote is stale (Review Focus 1)', async () => {
+      arrange([longTen]);
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(600));
+
+      await expect(close()).rejects.toMatchObject({ response: { code: 'STALE_FEED' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('404s with POSITION_NOT_FOUND when there is no open position', async () => {
+      arrange([]);
+
+      await expect(close()).rejects.toMatchObject({ response: { code: 'POSITION_NOT_FOUND' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('scopes the idempotency key to the symbol, so the same key on another symbol is a new request', async () => {
+      arrange([longTen]);
+
+      await close('RELIANCE', 'same-key-0001');
+
+      expect(mockOrderModel.findOne).toHaveBeenCalledWith(expect.objectContaining({ clientOrderId: 'close-RELIANCE-same-key-0001' }));
+    });
+
+    it('a repeated call with the same key returns the first order and creates nothing new', async () => {
+      arrange([longTen]);
+      mockOrderModel.findOne.mockResolvedValue({
+        _id: new Types.ObjectId(), accountId, symbol: 'RELIANCE', side: SetupDirection.SELL, orderType: 'MARKET',
+        quantity: 10, requestedPrice: 1000, fillPrice: 1000, slippage: 0, charges: 0, status: 'FILLED', createdAt: new Date(),
+      });
+
+      const result = await close();
+
+      expect(result).toMatchObject({ symbol: 'RELIANCE', side: SetupDirection.SELL, quantity: 10 });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+  });
 });

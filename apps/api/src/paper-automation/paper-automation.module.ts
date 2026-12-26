@@ -7,6 +7,8 @@ import { PaperSignal, PaperSignalSchema } from '../database/schemas/paper-signal
 import { RiskStateRecord, RiskStateSchema } from '../risk/risk-state.schema';
 import { MARKET_DATA_PROVIDER } from '../market-data/market-data.provider';
 import { MarketDataModule } from '../market-data/market-data.module';
+import { AuthModule } from '../auth/auth.module';
+import { PaperSessionGateway } from './paper-session.gateway';
 import { PaperTradingModule } from '../paper-trading/paper-trading.module';
 import { PaperTradingService } from '../paper-trading/paper-trading.service';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -20,6 +22,7 @@ import { PAPER_AUTOMATION_STORE } from './paper-automation.tokens';
   imports: [
     PaperTradingModule,
     MarketDataModule,
+    AuthModule,
     MongooseModule.forFeature([
       { name: PaperSignal.name, schema: PaperSignalSchema },
       { name: PaperAutomationSettings.name, schema: PaperAutomationSettingsSchema },
@@ -44,6 +47,7 @@ import { PAPER_AUTOMATION_STORE } from './paper-automation.tokens';
       inject: [PAPER_AUTOMATION_STORE, PaperTradingService, MARKET_DATA_PROVIDER, INTRADAY_BAR_SOURCE, RealtimeService],
     },
     PaperAutomationScheduler,
+    PaperSessionGateway,
   ],
   exports: [PaperAutomationService],
 })

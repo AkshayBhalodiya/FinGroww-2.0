@@ -21,6 +21,7 @@ import { realisedLossToday } from './daily-risk';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
+import { toTradesCsv, TradeCsvRow } from './paper-csv';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -463,6 +464,48 @@ export class PaperTradingService {
       actualCash,
       balanced: expectedCash === actualCash,
     };
+  }
+
+  /**
+   * Manual close of one open long (P8). A MARKET sell of the full held quantity at the fresh quote,
+   * through submitOrder, so the stale-quote, daily-risk and holdings rules all apply again.
+   * The idempotency key is scoped to the symbol, so the same key on another symbol is a new request.
+   */
+  async closePosition(userId: string, accountId: string, symbol: string, idempotencyKey: string): Promise<PaperOrderDto> {
+    const normalizedSymbol = symbol.toUpperCase().trim();
+    const positions = await this.listPositions(userId, accountId);
+    const held = positions.find((p) => p.symbol === normalizedSymbol)?.quantity ?? 0;
+    if (held <= 0) {
+      throw new NotFoundException({ code: 'POSITION_NOT_FOUND', message: 'No open position for this symbol' });
+    }
+    // assertFreshQuote inside submitOrder throws STALE_FEED for a missing quote, so the ?? 0 is never used.
+    const quote = await this.marketData.getQuote(normalizedSymbol);
+    return this.submitOrder(userId, {
+      accountId,
+      symbol: normalizedSymbol,
+      side: SetupDirection.SELL,
+      orderType: 'MARKET',
+      quantity: held,
+      requestedPrice: quote?.price ?? 0,
+      clientOrderId: `close-${normalizedSymbol}-${idempotencyKey}`,
+    });
+  }
+
+  /** Filled orders of one owned account as CSV (P11). Paper-only; every row is labelled SIMULATED. */
+  async exportTradesCsv(userId: string, accountId: string): Promise<string> {
+    await this.getOwnedAccount(userId, accountId);
+    const orders = await this.orderModel
+      .find({ accountId: new Types.ObjectId(accountId), status: 'FILLED' })
+      .sort({ createdAt: 1 });
+    const rows: TradeCsvRow[] = orders.map((order) => ({
+      symbol: order.symbol,
+      side: order.side,
+      quantity: order.quantity,
+      price: order.fillPrice ?? order.requestedPrice,
+      fees: order.charges,
+      filledAt: ((order as unknown as { updatedAt?: Date }).updatedAt ?? order.createdAt).toISOString(),
+    }));
+    return toTradesCsv(rows);
   }
 
   async listFills(userId: string, accountId: string) {

@@ -22,7 +22,18 @@ export interface TickResult {
   reason?: string;
 }
 
+/** Snapshot of one paper session for its owner (P7). accountId is null when the caller has no such account. */
+export interface SessionSnapshot {
+  accountId: string | null;
+  label: 'SIMULATED';
+  snapshotAt: string;
+  enabled: boolean;
+  symbols: string[];
+  openPositions: Array<{ symbol: string; quantity: number; entry: number; stop: number; target: number; lastPrice: number | null; status: string }>;
+}
+
 export interface OrderPort {
+  getAccount(userId: string, id: string): Promise<unknown>;
   submitOrder(
     userId: string,
     payload: {
@@ -67,6 +78,37 @@ export class PaperAutomationService {
     private readonly realtime: RealtimePort | undefined,
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
+
+  /**
+   * The caller's own paper session, sent to one socket on subscribe (P7). Any account the caller does not own,
+   * or that does not exist, gives the empty snapshot, so nothing about another account is revealed.
+   */
+  async sessionSnapshot(userId: string, accountId: string): Promise<SessionSnapshot> {
+    const empty: SessionSnapshot = { accountId: null, label: 'SIMULATED', snapshotAt: new Date().toISOString(), enabled: false, symbols: [], openPositions: [] };
+    try {
+      await this.orders.getAccount(userId, accountId);
+    } catch {
+      return empty;
+    }
+    const settings = await this.store.getSettings(accountId);
+    const open = await this.store.openEntries(accountId);
+    return {
+      accountId,
+      label: 'SIMULATED',
+      snapshotAt: new Date().toISOString(),
+      enabled: settings?.enabled ?? false,
+      symbols: settings?.symbols ?? [],
+      openPositions: open.map((s) => ({
+        symbol: s.symbol,
+        quantity: s.quantity,
+        entry: s.entry,
+        stop: s.stop,
+        target: s.target,
+        lastPrice: s.lastPrice,
+        status: s.status,
+      })),
+    };
+  }
 
   automationEnabled(): boolean {
     return this.env.PAPER_AUTOMATION_ENABLED === 'true' && this.env.NODE_ENV !== 'production';
