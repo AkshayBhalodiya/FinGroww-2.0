@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { SetupCategory, SetupDirection, SetupItem, TradeMode } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
@@ -34,6 +34,7 @@ export default function TradeDeskPage() {
   const [mode, setMode] = useState<TradeMode>(TradeMode.PAPER);
   const [acknowledged, setAcknowledged] = useState(false);
   const [applyStatus, setApplyStatus] = useState<string | null>(null);
+  const autoScannedRef = useRef(false);
 
   const livePriceMap = useMemo(() => {
     const map = new Map<string, { price: number; changePercent: number }>();
@@ -59,9 +60,16 @@ export default function TradeDeskPage() {
     setLoading(true);
     setError(null);
     (showSaved ? apiClient.listSavedSetups() : apiClient.listSetups({ category }))
-      .then((res) => setSetups(res.data))
+      .then((res) => {
+        setSetups(res.data);
+        if (!showSaved && !category && !autoScannedRef.current && !res.data.some((s) => s.source === 'LIVE_STRATEGY_SCANNER')) {
+          autoScannedRef.current = true;
+          void onScanLive();
+        }
+      })
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, showSaved]);
 
   async function onScanLive() {
@@ -303,11 +311,28 @@ export default function TradeDeskPage() {
 
               <div style={{ fontSize: '0.875rem', color: colors.textSecondary }}>{s.strategyType}</div>
 
-              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: '0.875rem' }}>
-                <span>Entry: {s.entryZone.min} – {s.entryZone.max}</span>
-                <span style={{ color: colors.bearish }}>Stop: {s.stopLoss}</span>
-                <span style={{ color: colors.bullish }}>Targets: {s.targets.join(' / ')}</span>
-                <span>R:R {s.riskReward}:1</span>
+              <div
+                className="tabular-nums"
+                style={{
+                  display: 'flex',
+                  gap: 16,
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  backgroundColor: s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.08)' : 'rgba(255, 92, 122, 0.08)',
+                  border: `1px solid ${s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.28)' : 'rgba(255, 92, 122, 0.28)'}`,
+                  fontSize: '0.875rem',
+                }}
+              >
+                <strong style={{ color: s.direction === SetupDirection.BUY ? colors.bullish : colors.bearish }}>
+                  {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN')} – ₹{s.entryZone.max.toLocaleString('en-IN')}
+                </strong>
+                <span style={{ color: colors.bearish, fontWeight: 600 }}>SL: ₹{s.stopLoss.toLocaleString('en-IN')}</span>
+                <span style={{ color: colors.bullish, fontWeight: 600 }}>
+                  Targets: {s.targets.map((t) => `₹${t.toLocaleString('en-IN')}`).join(' / ')}
+                </span>
+                <span style={{ color: colors.textSecondary }}>R:R {s.riskReward}:1</span>
               </div>
 
               <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />

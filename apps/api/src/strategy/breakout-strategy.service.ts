@@ -266,7 +266,7 @@ export class BreakoutStrategyService {
 
     const isBuy = buyScore >= sellScore;
     const score = isBuy ? buyScore : sellScore;
-    if (score < 62) return null;
+    if (score < 55) return null;
 
     const stLabel = supertrend?.direction === 1 ? 'BULLISH' : supertrend?.direction === -1 ? 'BEARISH' : 'NEUTRAL';
     const riskDist = Math.max(1.5 * atr, price * 0.005);

@@ -38,8 +38,7 @@ export class SetupsController {
   }
 
   @Post('setups/scan-live')
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Scan all F&O stocks using EMA/Supertrend/RSI/ATR strategy and publish top BUY & SELL setups' })
   scanLive() {
     return this.setupsService.scanLiveSetups();

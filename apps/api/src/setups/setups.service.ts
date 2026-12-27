@@ -433,7 +433,7 @@ export class SetupsService implements OnModuleInit {
       });
     }
 
-    const top = candidates.sort((a, b) => b.score - a.score).slice(0, 30);
+    const top = candidates.sort((a, b) => b.score - a.score).slice(0, 60);
     if (top.length > 0) {
       await this.setupModel.updateMany(
         { source: 'LIVE_STRATEGY_SCANNER', status: SetupStatus.ACTIVE },
