@@ -10,6 +10,8 @@ import { TradesModule } from '../trades/trades.module';
 import { AuthModule } from '../auth/auth.module';
 import { MarketDataModule } from '../market-data/market-data.module';
 import { StrategyModule } from '../strategy/strategy.module';
+import { OptionsModule } from '../options/options.module';
+import { RiskModule } from '../risk/risk.module';
 
 @Module({
   imports: [
@@ -17,6 +19,8 @@ import { StrategyModule } from '../strategy/strategy.module';
     TradesModule,
     MarketDataModule,
     StrategyModule,
+    OptionsModule,
+    RiskModule,
     MongooseModule.forFeature([
       { name: Setup.name, schema: SetupSchema },
       { name: SetupEvent.name, schema: SetupEventSchema },

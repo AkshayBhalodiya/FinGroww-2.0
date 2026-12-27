@@ -69,16 +69,101 @@ export class AssistantService {
       };
     }
 
-    if (q.includes('setup') || q.includes('trade desk')) {
+    if (q.includes('accuracy') || q.includes('win rate') || q.includes('result') || q.includes('intraday')) {
+      const perf = await this.setupsService.getPerformanceReport();
       citations.push({
-        source: `AITradeDesk (${setups.length} active setups)`,
+        source: `SetupPerformance (${perf.intradayBacktest.timeframe}, ${perf.intradayBacktest.symbolsTested} stocks)`,
+        timestamp: perf.evaluatedAt,
+      });
+      return {
+        content:
+          `Portal Intraday (${perf.intradayBacktest.timeframe}, ${perf.intradayBacktest.lookbackDays}d) verified accuracy: ` +
+          `${perf.intradayBacktest.winRatePercent}% win rate across ${perf.intradayBacktest.totalSignals} signals ` +
+          `(${perf.intradayBacktest.wins} wins, ${perf.intradayBacktest.losses} losses, ${perf.intradayBacktest.open} open; avg return ${perf.intradayBacktest.avgReturnPercent}%). ` +
+          `Published setups tracked: ${perf.overall.totalSignals} (${perf.overall.wins} target hit, ${perf.overall.losses} stop hit, ${perf.overall.pending} in progress).`,
+        citations,
+      };
+    }
+
+    if (q.includes('gainer') || q.includes('top buy') || q.includes('bullish stock')) {
+      citations.push({
+        source: `MarketOverview:TopGainers (${overview.freshness})`,
+        timestamp: overview.timestamp,
+      });
+      const list = overview.gainers.map((g) => `${g.symbol} ₹${g.lastPrice} (+${g.changePercent}%)`).join(', ');
+      return {
+        content: `Top gainers right now (${overview.freshness}): ${list}.`,
+        citations,
+      };
+    }
+
+    if (q.includes('loser') || q.includes('top loss') || q.includes('bearish stock')) {
+      citations.push({
+        source: `MarketOverview:TopLosers (${overview.freshness})`,
+        timestamp: overview.timestamp,
+      });
+      const list = overview.losers.map((l) => `${l.symbol} ₹${l.lastPrice} (${l.changePercent}%)`).join(', ');
+      return {
+        content: `Top losers right now (${overview.freshness}): ${list}.`,
+        citations,
+      };
+    }
+
+    if (q.includes('sector') || q.includes('volume') || q.includes('active')) {
+      citations.push({
+        source: `MarketOverview:SectorsAndVolume (${overview.freshness})`,
+        timestamp: overview.timestamp,
+      });
+      const secs = (overview.topSectors ?? []).slice(0, 5).map((s) => `${s.sector} (${s.avgChangePercent >= 0 ? '+' : ''}${s.avgChangePercent}%)`).join(', ');
+      const vols = (overview.topVolume ?? []).slice(0, 5).map((v) => `${v.symbol} (${(v.volume / 1_000_000).toFixed(2)}M)`).join(', ');
+      return {
+        content: `Sector performance: ${secs || 'N/A'}. Most active by volume: ${vols || 'N/A'}.`,
+        citations,
+      };
+    }
+
+    if (q.includes('swing') || q.includes('positional') || q.includes('option') || q.includes('best') || q.includes('buy') || q.includes('sell') || q.includes('setup') || q.includes('trade desk')) {
+      const filtered = setups
+        .filter((s) => {
+          if (q.includes('swing')) return s.category === 'SWING';
+          if (q.includes('positional')) return s.category === 'POSITIONAL';
+          if (q.includes('option')) return s.category === 'INDEX_OPTIONS' || s.category === 'STOCK_OPTIONS';
+          if (q.includes('buy')) return s.direction === 'BUY';
+          if (q.includes('sell')) return s.direction === 'SELL';
+          return true;
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 6);
+
+      citations.push({
+        source: `AITradeDesk (${filtered.length} matched of ${setups.length} setups)`,
         timestamp: new Date().toISOString(),
       });
-      const list = setups.map((s) => `${s.symbol} (${s.direction}, score ${s.score})`).join(', ');
+      const list = filtered
+        .map(
+          (s) =>
+            `${s.symbol} (${s.direction} · Score ${s.score}/100 · Entry ₹${s.entryZone.min}-${s.entryZone.max} · SL ₹${s.stopLoss} · T1 ₹${s.targets[0] ?? 'N/A'})`,
+        )
+        .join(' | ');
       return {
-        content: setups.length > 0
-          ? `Active validated setups on AI Trade Desk: ${list}. Ask about any symbol for full rationale and invalidation.`
-          : 'No active setups are currently available in the feed.',
+        content: filtered.length > 0
+          ? `Top validated setups: ${list}. Ask about any symbol for full rationale and rule invalidation.`
+          : 'No matching setups are currently active for that filter. Try scanning live F&O stocks on AI Trade Desk.',
+        citations,
+      };
+    }
+
+    const matchedStock = (overview.stocks ?? []).find((st) => q.includes(st.symbol.toLowerCase()));
+    if (matchedStock) {
+      citations.push({
+        source: `LiveStockQuote:${matchedStock.symbol} (${overview.freshness})`,
+        timestamp: overview.timestamp,
+      });
+      return {
+        content:
+          `${matchedStock.symbol} (${matchedStock.sector ?? 'Equity'}) is trading at ₹${matchedStock.lastPrice} ` +
+          `(${matchedStock.changePercent >= 0 ? '+' : ''}${matchedStock.changePercent}%, volume ${(matchedStock.volume ?? 0).toLocaleString('en-IN')}). ` +
+          `No active AI Trade Desk setup is currently published for ${matchedStock.symbol}.`,
         citations,
       };
     }
@@ -89,8 +174,8 @@ export class AssistantService {
     });
     return {
       content:
-        'I can only answer using validated internal market overview, setup rationale, and portfolio records. ' +
-        'I cannot verify live external prices or unverified news beyond the connected feeds. Try asking about NIFTY, RELIANCE, ICICIBANK, or active setups.',
+        'I answer strictly from validated market data, AI Trade Desk setups, and intraday accuracy metrics. ' +
+        'Try asking about any F&O stock (e.g. RELIANCE, COLPAL, HDFCBANK), "top gainers", "best swing setups", "intraday accuracy", or "NIFTY".',
       citations,
     };
   }

@@ -117,7 +117,11 @@ export default function TradeDeskPage() {
       const refreshed = await (showSaved ? apiClient.listSavedSetups() : apiClient.listSetups({ category }));
       setSetups(refreshed.data);
       setApplyStatus(
-        `Scanned ${res.data.scanned} F&O stocks: published ${res.data.found} live setups (${res.data.buyCount} Buy, ${res.data.sellCount} Sell${typeof res.data.swingCount === 'number' ? `, ${res.data.swingCount} Swing` : ''}).`,
+        `AI tested ${res.data.scanned} F&O stocks` +
+          (typeof res.data.candidatesFound === 'number'
+            ? ` (${res.data.candidatesFound} candidates, filtered ${res.data.rejectedLowProb ?? 0} unconfirmed/low-prob)`
+            : '') +
+          `: published ${res.data.found} confirmed setups (${res.data.buyCount} Buy, ${res.data.sellCount} Sell${typeof res.data.swingCount === 'number' ? `, ${res.data.swingCount} Swing` : ''}).`,
       );
     } catch (err) {
       setError((err as Error).message);

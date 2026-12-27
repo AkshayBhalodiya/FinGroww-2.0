@@ -337,7 +337,7 @@ export class AtpApiClient {
   }
   listSavedSetups(): Promise<ApiSuccessResponse<SetupItemDto[]>> { return this.request('/api/v1/setups/saved'); }
   getSetupPerformance(): Promise<ApiSuccessResponse<SetupPerformanceReportDto>> { return this.request('/api/v1/setups/performance'); }
-  scanLiveSetups(): Promise<ApiSuccessResponse<{ scanned: number; found: number; buyCount: number; sellCount: number; swingCount?: number }>> {
+  scanLiveSetups(): Promise<ApiSuccessResponse<{ scanned: number; candidatesFound?: number; rejectedLowProb?: number; found: number; buyCount: number; sellCount: number; swingCount?: number }>> {
     return this.request('/api/v1/setups/scan-live', { method: 'POST' });
   }
   getOptionContracts(underlying: string, expiry?: string): Promise<ApiSuccessResponse<OptionContractsResponse>> {
