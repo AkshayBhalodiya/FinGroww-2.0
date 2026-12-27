@@ -51,6 +51,8 @@ function round2(n: number): number {
 /** Signals use closed daily bars, so a rescan more often than this cannot change much. */
 const AUTO_SCAN_MIN_INTERVAL_MS = 15 * 60_000;
 const MAX_AUTO_ENTRIES_PER_CYCLE = 5;
+/** Only the live scanner's setups are auto-traded; seeded sample setups carry made-up levels. */
+const AUTO_TRADE_SETUP_SOURCE = 'LIVE_STRATEGY_SCANNER';
 
 export interface ExitEvaluation {
   checked: number;
@@ -871,6 +873,8 @@ export class PaperTradingService {
       this.orderModel.find({ accountId: new Types.ObjectId(accountId), status: 'FILLED' }).sort({ createdAt: 1 }),
     ]);
 
+    const liveSetups = stockSetups.filter((s) => s.source === AUTO_TRADE_SETUP_SOURCE);
+    if (liveSetups.length === 0) skipped.push({ symbol: 'STOCKS', reason: 'No live scanner setup right now' });
     const openPositions = positions.filter((p) => p.quantity > 0);
     const openSymbols = new Set(openPositions.map((p) => p.symbol.toUpperCase()));
     const invested = openPositions.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
@@ -880,7 +884,7 @@ export class PaperTradingService {
       fills.filter((o) => o.side === SetupDirection.SELL && o.createdAt.getTime() >= dayStart).map((o) => o.symbol),
     );
     let availableSlots = Math.max(0, riskSettings.maxOpenPositions - openSymbols.size);
-    const sorted = [...stockSetups].sort((a, b) => b.score - a.score);
+    const sorted = [...liveSetups].sort((a, b) => b.score - a.score);
 
     for (const setup of sorted) {
       if (entered.length >= maxEntries || availableSlots <= 0) break;
@@ -970,9 +974,10 @@ export class PaperTradingService {
       this.setupsService!.list({ category: SetupCategory.INDEX_OPTIONS }, userId),
     ]);
     const now = new Date();
-    if (setups.length === 0) skipped.push({ symbol: 'INDEX', reason: 'No NIFTY/BANKNIFTY setup right now' });
+    const liveSetups = setups.filter((s) => s.source === AUTO_TRADE_SETUP_SOURCE);
+    if (liveSetups.length === 0) skipped.push({ symbol: 'INDEX', reason: 'No live NIFTY/BANKNIFTY setup right now' });
 
-    for (const setup of [...setups].sort((a, b) => b.score - a.score)) {
+    for (const setup of [...liveSetups].sort((a, b) => b.score - a.score)) {
       const name = setup.symbol.split(' ')[0].toUpperCase() as Underlying;
       if (!INDEX_CONTRACTS[name]) continue;
       const bullish = setup.direction === SetupDirection.BUY;

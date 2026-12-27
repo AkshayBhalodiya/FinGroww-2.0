@@ -647,7 +647,7 @@ describe('PaperTradingService', () => {
       beforeEach(() => mockMarketData.getCandles.mockResolvedValue(niftyBars((i) => 100 + i)));
 
       const setup = (id: string, symbol: string) => ({
-        id, symbol, score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1045],
+        id, symbol, score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1045], source: 'LIVE_STRATEGY_SCANNER',
       });
       const run = (setups: unknown[], maxEntriesPerCycle?: number) => {
         mockRisk.getSettings.mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5, riskPerTradePercent: 1 });
@@ -679,6 +679,16 @@ describe('PaperTradingService', () => {
 
         expect(res.entered).toEqual([]);
         expect(res.skipped).toEqual([{ symbol: 'NIFTY', reason: expect.stringContaining('200-day average') }]);
+        expect(mockOrderModel.create).not.toHaveBeenCalled();
+      });
+
+      it('never trades a sample setup, even inside its entry zone', async () => {
+        orders = [];
+
+        const res = await run([{ ...setup('s5', 'RELIANCE'), source: 'CURATED_MVP_FEED' }]);
+
+        expect(res.entered).toEqual([]);
+        expect(res.skipped).toEqual([{ symbol: 'STOCKS', reason: 'No live scanner setup right now' }]);
         expect(mockOrderModel.create).not.toHaveBeenCalled();
       });
 
@@ -761,7 +771,7 @@ describe('PaperTradingService', () => {
         Array.from({ length: 210 }, (_, i) => ({ time: new Date(Date.now() - (210 - i) * 86_400_000), close: 100 + i })),
       );
       const setup = {
-        id: 'i1', symbol: 'NIFTY', score: 80, direction, entryZone: { min: 23950, max: 24050 },
+        id: 'i1', symbol: 'NIFTY', score: 80, direction, source: 'LIVE_STRATEGY_SCANNER', entryZone: { min: 23950, max: 24050 },
         stopLoss: direction === 'BUY' ? 23600 : 24400, targets: [direction === 'BUY' ? 24400 : 23600],
       };
       const list = jest.fn().mockResolvedValue([setup]);

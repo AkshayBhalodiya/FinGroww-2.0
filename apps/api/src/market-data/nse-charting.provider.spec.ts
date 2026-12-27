@@ -40,6 +40,32 @@ describe('NseChartingProvider & CompositeMarketDataProvider', () => {
     expect(await nse.getQuote('TCS')).toBeNull();
   });
 
+  it.each([
+    ['a network failure', () => jest.fn().mockRejectedValue(new Error('timeout'))],
+    ['a refusal', () => jest.fn().mockResolvedValue({ ok: false, status: 403, headers: new Headers() } as unknown as Response)],
+  ])('stops calling NSE for a while after %s, then tries again', async (_label, makeFetch) => {
+    const fetchMock = makeFetch();
+    global.fetch = fetchMock;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const nse = new NseChartingProvider();
+    await nse.getQuote('TCS');
+    const calls = fetchMock.mock.calls.length;
+
+    expect(await nse.getQuote('INFY')).toBeNull();
+    expect(fetchMock.mock.calls.length).toBe(calls);
+
+    clock.mockReturnValue(1_000_000 + 5 * 60_000 + 1);
+    await nse.getQuote('INFY');
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it('does not ask the equity endpoint for an index', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock;
+    expect(await new NseChartingProvider().getQuote('NIFTY')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('CompositeMarketDataProvider falls back to Yahoo when NSE returns null', async () => {
     const nse = new NseChartingProvider();
     const yahoo = new YahooDevProvider();

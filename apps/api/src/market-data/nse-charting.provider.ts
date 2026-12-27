@@ -3,6 +3,10 @@ import { MarketDataProvider, ProviderCandle, Quote, SourceLabel } from './market
 
 const FETCH_TIMEOUT_MS = 3500;
 const COOKIE_TTL_MS = 5 * 60 * 1000;
+/** After a timeout or refusal, leave NSE alone for a while so every quote does not pay the full timeout. */
+const BACKOFF_MS = 5 * 60 * 1000;
+/** The equity endpoint has no quote for these. */
+const INDEX_SYMBOLS = new Set(['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'INDIAVIX']);
 
 const NSE_HEADERS: Record<string, string> = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -22,6 +26,7 @@ export class NseChartingProvider implements MarketDataProvider {
 
   private cachedCookie: string | null = null;
   private cookieFetchedAt = 0;
+  private skipUntil = 0;
 
   private isSourceAllowed(): boolean {
     return process.env.NODE_ENV !== 'production' || process.env.MARKET_DATA_ALLOW_UNLICENSED === 'true';
@@ -50,6 +55,7 @@ export class NseChartingProvider implements MarketDataProvider {
     if (!this.isSourceAllowed()) return null;
 
     const clean = symbol.toUpperCase().trim();
+    if (INDEX_SYMBOLS.has(clean) || Date.now() < this.skipUntil) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
@@ -58,6 +64,8 @@ export class NseChartingProvider implements MarketDataProvider {
       const url = `https://www.nseindia.com/api/quote-equity?symbol=${encodeURIComponent(clean)}`;
       const res = await fetch(url, { headers, signal: controller.signal });
       if (!res.ok) {
+        // A refusal applies to every symbol; other statuses (unknown symbol) do not.
+        if (res.status === 401 || res.status === 403 || res.status === 429) this.skipUntil = Date.now() + BACKOFF_MS;
         this.cachedCookie = null;
         return null;
       }
@@ -78,6 +86,7 @@ export class NseChartingProvider implements MarketDataProvider {
         label: this.label,
       };
     } catch {
+      this.skipUntil = Date.now() + BACKOFF_MS;
       return null;
     } finally {
       clearTimeout(timer);
