@@ -309,38 +309,57 @@ export default function TradeDeskPage() {
                 </div>
               </div>
 
-              {s.legs && s.legs.length > 0 && (
+              {s.legs && s.legs.length > 0 && (() => {
+                const leg = s.legs[0];
+                const optEntry = leg.indicativePremium ?? 0;
+                const spotMid = (s.entryZone.min + s.entryZone.max) / 2;
+                const spotRisk = Math.max(0.5, Math.abs(spotMid - s.stopLoss));
+                const optSl = optEntry > 0 ? Math.max(1, Math.round((optEntry - 0.55 * spotRisk) * 100) / 100) : 0;
+                const optT1 = optEntry > 0 ? Math.round((optEntry + 0.55 * 1.5 * spotRisk) * 100) / 100 : 0;
+                const optT2 = optEntry > 0 ? Math.round((optEntry + 0.65 * 2.2 * spotRisk) * 100) / 100 : 0;
+                const optT3 = optEntry > 0 ? Math.round((optEntry + 0.75 * 3.0 * spotRisk) * 100) / 100 : 0;
+                return (
                 <div
                   className="tabular-nums"
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 10,
-                    padding: '10px 14px',
+                    display: 'grid',
+                    gap: 8,
+                    padding: '11px 14px',
                     borderRadius: 8,
                     backgroundColor: 'rgba(59, 130, 246, 0.14)',
                     border: '1px solid rgba(59, 130, 246, 0.35)',
                     fontSize: '0.88rem',
                   }}
                 >
-                  <div>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: '#60a5fa', marginRight: 8 }}>
-                      Best Option Strike (Max Profit)
-                    </span>
-                    <strong style={{ color: '#fff', fontSize: '0.96rem' }}>
-                      BUY {s.legs[0].symbol}
-                    </strong>
-                    <span style={{ color: colors.textSecondary, marginLeft: 8, fontSize: '0.8rem' }}>
-                      ({s.legs[0].optionType === 'CE' ? 'Call Option for Bullish Move' : 'Put Option for Bearish Move'} • Exp {s.legs[0].expiry})
-                    </span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <div>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: '#60a5fa', marginRight: 8 }}>
+                        Best Option Strike (Max Profit)
+                      </span>
+                      <strong style={{ color: '#fff', fontSize: '0.96rem' }}>
+                        BUY {leg.symbol}
+                      </strong>
+                      <span style={{ color: colors.textSecondary, marginLeft: 8, fontSize: '0.8rem' }}>
+                        ({leg.optionType === 'CE' ? 'Call Option for Bullish Move' : 'Put Option for Bearish Move'} • Exp {leg.expiry})
+                      </span>
+                    </div>
                   </div>
-                  <div style={{ fontWeight: 700, color: '#60a5fa' }}>
-                    Est. Option Premium: ~₹{s.legs[0].indicativePremium?.toLocaleString('en-IN') ?? '—'}
-                  </div>
+                  {optEntry > 0 && (
+                    <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.84rem' }}>
+                      <span style={{ color: '#60a5fa', fontWeight: 700 }}>
+                        Option Price (Est.): ~₹{optEntry.toLocaleString('en-IN')}
+                      </span>
+                      <span style={{ color: colors.bearish, fontWeight: 700 }}>
+                        Option SL: ~₹{optSl.toLocaleString('en-IN')}
+                      </span>
+                      <span style={{ color: colors.bullish, fontWeight: 700 }}>
+                        Option Targets: ~₹{optT1.toLocaleString('en-IN')} / ₹{optT2.toLocaleString('en-IN')} / ₹{optT3.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  )}
                 </div>
-              )}
+                );
+              })()}
 
               <div
                 className="tabular-nums"
