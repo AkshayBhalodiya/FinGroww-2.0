@@ -470,6 +470,9 @@ export class AtpApiClient {
   cancelPaperOrder(id: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
   }
+  getPaperMarketStatus(): Promise<ApiSuccessResponse<{ open: boolean; sessionLabel: string; reason: string; istDate: string; istTime: string }>> {
+    return this.request('/api/v1/paper/market-status');
+  }
   listPaperPositions(accountId: string): Promise<ApiSuccessResponse<PaperPositionDto[]>> {
     return this.request(`/api/v1/paper/positions?accountId=${encodeURIComponent(accountId)}`);
   }

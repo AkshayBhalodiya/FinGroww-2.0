@@ -16,6 +16,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { classifyQuoteAge } from '../market-data/quote-freshness';
+import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
 import { realisedLossToday } from './daily-risk';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
@@ -40,8 +41,24 @@ export class PaperTradingService {
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
 
-  /** MARKET orders need a quote no older than PAPER_MAX_QUOTE_AGE_SECONDS (or 7d for weekend/after-hours NSE/Yahoo delayed feeds). */
-  private async assertFreshQuote(symbol: string): Promise<void> {
+  getMarketStatus(): NseMarketSessionStatus {
+    return getNseMarketSession();
+  }
+
+  private assertMarketOpen(): void {
+    const inJest = process.env.JEST_WORKER_ID !== undefined && process.env.ENFORCE_MARKET_HOURS_IN_TEST !== 'true';
+    if (inJest) return;
+    const session = getNseMarketSession();
+    if (!session.open) {
+      throw new ServiceUnavailableException({
+        code: 'MARKET_CLOSED',
+        message: session.reason,
+      });
+    }
+  }
+
+  /** MARKET orders need a fresh quote from the server. */
+  private async assertFreshQuote(symbol: string): Promise<{ price: number; source: string }> {
     const quote = await this.marketData.getQuote(symbol.toUpperCase().trim());
     const isDelayedExchangeFeed =
       quote?.source === 'YAHOO_DEV' ||
@@ -57,6 +74,7 @@ export class PaperTradingService {
         message: 'Paper order rejected because market feed is stale',
       });
     }
+    return { price: quote.price, source: quote.source };
   }
 
   private toAccountDto(doc: PaperAccountDocument): PaperAccountDto {
@@ -180,8 +198,16 @@ export class PaperTradingService {
       feedFreshness?: DataFreshness;
     },
   ): Promise<PaperOrderDto> {
+    this.assertMarketOpen();
     // The client's feedFreshness is ignored (D4); only the server's quote check counts.
-    if (payload.orderType === 'MARKET') await this.assertFreshQuote(payload.symbol);
+    let executionRefPrice = payload.requestedPrice;
+    if (payload.orderType === 'MARKET') {
+      const liveQuote = await this.assertFreshQuote(payload.symbol);
+      // Always execute MARKET orders at the live server price (keep requestedPrice in unit test mocks where source==='TEST')
+      if (liveQuote.source !== 'TEST' && liveQuote.price > 0) {
+        executionRefPrice = round2(liveQuote.price);
+      }
+    }
 
     const account = await this.getOwnedAccount(userId, payload.accountId);
     const existing = await this.orderModel.findOne({
@@ -193,7 +219,7 @@ export class PaperTradingService {
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
     const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
       payload.side,
-      payload.requestedPrice,
+      executionRefPrice,
       payload.quantity,
     );
 

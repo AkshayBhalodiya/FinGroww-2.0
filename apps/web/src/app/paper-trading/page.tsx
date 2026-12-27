@@ -49,6 +49,7 @@ export default function PaperTradingPage() {
   const [showNewAccount, setShowNewAccount] = useState(false);
   const [newAccName, setNewAccName] = useState('Intraday Desk');
   const [newAccCapital, setNewAccCapital] = useState('100000');
+  const [marketStatus, setMarketStatus] = useState<{ open: boolean; sessionLabel: string; reason: string; istDate: string; istTime: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export default function PaperTradingPage() {
     loadAccountData()
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
+    apiClient.getPaperMarketStatus().then((r) => setMarketStatus(r.data)).catch(() => {});
   }, [loadAccountData]);
 
   useEffect(() => {
@@ -384,6 +386,39 @@ export default function PaperTradingPage() {
 
       {error && <ErrorState message={error} />}
 
+      {marketStatus && (
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: 12,
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            fontSize: '0.8125rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                backgroundColor: marketStatus.open ? 'var(--bullish)' : 'var(--warning)',
+                display: 'inline-block',
+              }}
+            />
+            <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+              {marketStatus.open ? 'NSE Market Open · Live Price Execution' : `Market Closed (${marketStatus.sessionLabel})`}
+            </span>
+          </div>
+          <span style={{ color: 'var(--text-secondary)' }}>{marketStatus.reason}</span>
+        </div>
+      )}
+
       {showNewAccount && (
         <Card title="Create virtual account" subtitle="Add a separate simulated desk with custom starting capital">
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -642,7 +677,8 @@ export default function PaperTradingPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={working}
+                  disabled={working || (marketStatus !== null && !marketStatus.open)}
+                  title={marketStatus && !marketStatus.open ? marketStatus.reason : 'Execute simulated buy at live server price'}
                   style={{
                     height: 36,
                     padding: '0 16px',
@@ -658,7 +694,8 @@ export default function PaperTradingPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={working}
+                  disabled={working || (marketStatus !== null && !marketStatus.open)}
+                  title={marketStatus && !marketStatus.open ? marketStatus.reason : 'Execute simulated sell at live server price'}
                   onClick={() => void onSubmitOrder(SetupDirection.SELL)}
                   style={{
                     height: 36,
@@ -770,7 +807,8 @@ export default function PaperTradingPage() {
                       {position.quantity > 0 && (
                         <button
                           type="button"
-                          disabled={working}
+                          disabled={working || (marketStatus !== null && !marketStatus.open)}
+                          title={marketStatus && !marketStatus.open ? marketStatus.reason : 'Close at live server price'}
                           onClick={() => void onClosePosition(position.symbol)}
                           style={{
                             height: 32,

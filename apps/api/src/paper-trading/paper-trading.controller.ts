@@ -33,6 +33,12 @@ class ClosePaperPositionDto {
 export class PaperTradingController {
   constructor(private readonly paperService: PaperTradingService) {}
 
+  @Get('market-status')
+  @ApiOperation({ summary: 'Check whether NSE market hours are open for paper trading (Mon-Fri 09:15-15:30 IST, excluding holidays)' })
+  getMarketStatus() {
+    return this.paperService.getMarketStatus();
+  }
+
   @Post('accounts')
   @ApiOperation({ summary: 'Create virtual paper trading account (SIMULATED)' })
   createAccount(@Req() req: { user: AuthenticatedUser }, @Body() dto: CreatePaperAccountDto) {
