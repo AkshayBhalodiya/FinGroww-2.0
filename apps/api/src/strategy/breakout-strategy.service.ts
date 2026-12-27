@@ -11,7 +11,7 @@ import {
   OhlcvBar,
   round2,
 } from './indicators';
-import { computeRsi, computeSupertrend } from './indicators-extended';
+import { computeMacd, computeRsi, computeSupertrend } from './indicators-extended';
 
 export interface BreakoutEvaluationResult {
   band: 'CANDIDATE' | 'WATCH' | 'REJECTED';
@@ -226,49 +226,54 @@ export class BreakoutStrategyService {
     const rsi = typeof rsiRaw === 'number' && Number.isFinite(rsiRaw) ? rsiRaw : null;
     const stSeries = computeSupertrend(closed, 10, 3);
     const supertrend = stSeries[stSeries.length - 1] ?? null;
+    const macd = computeMacd(closes);
+    const macdHist = macd.hist[macd.hist.length - 1] ?? 0;
+    const macdHistPrev = macd.hist[macd.hist.length - 2] ?? 0;
     if (ema20 === null || ema20Prev === null || ema50 === null || atr === null || atr <= 0) return null;
 
     const price = last.close;
     const prior10High = Math.max(...closed.slice(-11, -1).map((b) => b.high));
     const prior10Low = Math.min(...closed.slice(-11, -1).map((b) => b.low));
 
-    let buyTrend = 0;
-    if (ema20 > ema50) buyTrend += 15;
-    if (ema20 > ema20Prev) buyTrend += 8;
-    if (supertrend?.direction === 1) buyTrend += 7;
+    // Strict Trend + Momentum + Volume Gates to filter out low-probability setups
+    const buyEligible =
+      ema20 > ema50 &&
+      ema20 > ema20Prev &&
+      price > ema20 &&
+      supertrend?.direction === 1 &&
+      macdHist > 0 &&
+      rsi !== null &&
+      rsi >= 52 &&
+      rsi <= 68 &&
+      relVol !== null &&
+      relVol >= 1.1;
 
-    let buyMomentum = 0;
-    if (rsi !== null && rsi >= 50 && rsi <= 74) buyMomentum += 18;
-    else if (rsi !== null && rsi > 45 && rsi < 50) buyMomentum += 10;
-    if (price > ema20) buyMomentum += 7;
+    const sellEligible =
+      ema20 < ema50 &&
+      ema20 < ema20Prev &&
+      price < ema20 &&
+      supertrend?.direction === -1 &&
+      macdHist < 0 &&
+      rsi !== null &&
+      rsi <= 48 &&
+      rsi >= 32 &&
+      relVol !== null &&
+      relVol >= 1.1;
 
-    const buyVol = relVol !== null ? (relVol >= 1.5 ? 25 : relVol >= 1.15 ? 18 : relVol >= 0.9 ? 10 : 5) : 10;
-    let buyStruct = 0;
-    if (price >= prior10High * 0.992) buyStruct += 12;
-    if (last.close > last.open) buyStruct += 8;
-    const buyScore = buyTrend + buyMomentum + buyVol + buyStruct;
+    if (!buyEligible && !sellEligible) return null;
 
-    let sellTrend = 0;
-    if (ema20 < ema50) sellTrend += 15;
-    if (ema20 < ema20Prev) sellTrend += 8;
-    if (supertrend?.direction === -1) sellTrend += 7;
+    const isBuy = buyEligible;
+    const trendScore = 30;
+    const momentumScore = (isBuy ? macdHist > macdHistPrev : macdHist < macdHistPrev) ? 25 : 20;
+    const volScore = relVol! >= 1.6 ? 25 : relVol! >= 1.3 ? 21 : 17;
+    const structScore = isBuy
+      ? (price >= prior10High * 0.995 ? 12 : 7) + (last.close > last.open ? 8 : 3)
+      : (price <= prior10Low * 1.005 ? 12 : 7) + (last.close < last.open ? 8 : 3);
 
-    let sellMomentum = 0;
-    if (rsi !== null && rsi <= 50 && rsi >= 26) sellMomentum += 18;
-    else if (rsi !== null && rsi > 50 && rsi < 55) sellMomentum += 10;
-    if (price < ema20) sellMomentum += 7;
+    const score = trendScore + momentumScore + volScore + structScore;
+    if (score < 75) return null;
 
-    const sellVol = relVol !== null ? (relVol >= 1.5 ? 25 : relVol >= 1.15 ? 18 : relVol >= 0.9 ? 10 : 5) : 10;
-    let sellStruct = 0;
-    if (price <= prior10Low * 1.008) sellStruct += 12;
-    if (last.close < last.open) sellStruct += 8;
-    const sellScore = sellTrend + sellMomentum + sellVol + sellStruct;
-
-    const isBuy = buyScore >= sellScore;
-    const score = isBuy ? buyScore : sellScore;
-    if (score < 55) return null;
-
-    const stLabel = supertrend?.direction === 1 ? 'BULLISH' : supertrend?.direction === -1 ? 'BEARISH' : 'NEUTRAL';
+    const stLabel = supertrend?.direction === 1 ? 'BULLISH' : 'BEARISH';
     const riskDist = Math.max(1.5 * atr, price * 0.005);
     if (isBuy) {
       const stopLoss = round2(price - riskDist);
@@ -277,17 +282,17 @@ export class BreakoutStrategyService {
       return {
         symbol,
         direction: SetupDirection.BUY,
-        strategyType: 'EMA20/50 + Supertrend + RSI Momentum (Bullish)',
+        strategyType: 'High-Conviction Confluence (EMA20/50 + Supertrend + MACD + RSI)',
         score,
-        scoreComponents: { trend: buyTrend, momentum: buyMomentum, volume: buyVol, structure: buyStruct },
+        scoreComponents: { trend: trendScore, momentum: momentumScore, volume: volScore, structure: structScore },
         entryZone: { min: round2(price - 0.25 * atr), max: round2(price + 0.15 * atr) },
         stopLoss,
         targets,
         riskReward: 2.2,
         rationale: [
-          `EMA20 (${round2(ema20)}) ${ema20 > ema50 ? 'above' : 'near'} EMA50 (${round2(ema50)}) with ${stLabel} Supertrend`,
-          `RSI(14) at ${rsi !== null ? round2(rsi) : 'N/A'}; ATR(14) = ₹${round2(atr)}`,
-          `Relative volume ${relVol !== null ? `${round2(relVol)}x` : 'N/A'} vs 20-day average`,
+          `Trend aligned: EMA20 (₹${round2(ema20)}) > EMA50 (₹${round2(ema50)}) with ${stLabel} Supertrend`,
+          `Momentum: MACD Hist +${round2(macdHist)} & RSI(14) at ${round2(rsi!)} (sweet spot 52–68)`,
+          `Volume: ${round2(relVol!)}x vs 20-day avg • ATR(14) = ₹${round2(atr)}`,
         ],
         invalidationCondition: `Daily close below ₹${stopLoss} invalidates bullish setup`,
       };
@@ -299,17 +304,17 @@ export class BreakoutStrategyService {
     return {
       symbol,
       direction: SetupDirection.SELL,
-      strategyType: 'EMA20/50 + Supertrend + RSI Breakdown (Bearish)',
+      strategyType: 'High-Conviction Confluence (EMA20/50 + Supertrend + MACD + RSI)',
       score,
-      scoreComponents: { trend: sellTrend, momentum: sellMomentum, volume: sellVol, structure: sellStruct },
+      scoreComponents: { trend: trendScore, momentum: momentumScore, volume: volScore, structure: structScore },
       entryZone: { min: round2(price - 0.15 * atr), max: round2(price + 0.25 * atr) },
       stopLoss,
       targets,
       riskReward: 2.2,
       rationale: [
-        `EMA20 (${round2(ema20)}) ${ema20 < ema50 ? 'below' : 'near'} EMA50 (${round2(ema50)}) with ${stLabel} Supertrend`,
-        `RSI(14) at ${rsi !== null ? round2(rsi) : 'N/A'}; ATR(14) = ₹${round2(atr)}`,
-        `Relative volume ${relVol !== null ? `${round2(relVol)}x` : 'N/A'} vs 20-day average`,
+        `Trend aligned: EMA20 (₹${round2(ema20)}) < EMA50 (₹${round2(ema50)}) with ${stLabel} Supertrend`,
+        `Momentum: MACD Hist ${round2(macdHist)} & RSI(14) at ${round2(rsi!)} (sweet spot 32–48)`,
+        `Volume: ${round2(relVol!)}x vs 20-day avg • ATR(14) = ₹${round2(atr)}`,
       ],
       invalidationCondition: `Daily close above ₹${stopLoss} invalidates bearish setup`,
     };
