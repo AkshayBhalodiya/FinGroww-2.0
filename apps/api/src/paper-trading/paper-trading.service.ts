@@ -11,8 +11,9 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupDirection } from '@atp/types';
+import { DataFreshness, PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupCategory, SetupDirection } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
+import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { classifyQuoteAge } from '../market-data/quote-freshness';
@@ -37,6 +38,7 @@ export class PaperTradingService {
     @Inject(MARKET_DATA_PROVIDER) private readonly marketData: MarketDataProvider,
     private readonly risk: RiskService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly setupsService?: SetupsService,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -609,6 +611,119 @@ export class PaperTradingService {
     }
 
     return { checked: open.length, updatedStops, closed };
+  }
+
+  /**
+   * Autonomous AI Paper Trading Cycle:
+   * 1) Enforces NSE market hours (Mon-Fri 09:15-15:30 IST, non-holiday)
+   * 2) Evaluates trailing SL & target booking on open positions
+   * 3) Optionally scans F&O stocks and auto-enters top confirmed BUY setups inside their entry zone
+   *    using idempotent clientOrderId (`auto-<setupId>`), risk-budget sizing, and trailing SL enabled.
+   */
+  async runAiAutoTradeCycle(
+    userId: string,
+    accountId: string,
+    options: { refreshScan?: boolean; maxEntriesPerCycle?: number } = {},
+  ): Promise<{
+    scanned: number;
+    exits: { checked: number; updatedStops: number; closed: number };
+    entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
+    skipped: Array<{ symbol: string; reason: string }>;
+  }> {
+    this.assertMarketOpen();
+    const account = await this.getOwnedAccount(userId, accountId);
+    const exitsRes = await this.evaluateTrailingExits(userId, accountId);
+
+    let scanned = 0;
+    if (options.refreshScan && this.setupsService) {
+      const scanRes = await this.setupsService.scanLiveSetups().catch(() => null);
+      scanned = scanRes?.scanned ?? 0;
+    }
+
+    const entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }> = [];
+    const skipped: Array<{ symbol: string; reason: string }> = [];
+    if (!this.setupsService) {
+      return {
+        scanned,
+        exits: { checked: exitsRes.checked, updatedStops: exitsRes.updatedStops.length, closed: exitsRes.closed.length },
+        entered,
+        skipped,
+      };
+    }
+
+    const [riskSettings, positions, stockSetups] = await Promise.all([
+      this.risk.getSettings(userId),
+      this.listPositions(userId, accountId),
+      this.setupsService.list({ category: SetupCategory.STOCKS, direction: SetupDirection.BUY }, userId),
+    ]);
+
+    const openSymbols = new Set(positions.filter((p) => p.quantity > 0).map((p) => p.symbol.toUpperCase()));
+    let availableSlots = Math.max(0, riskSettings.maxOpenPositions - openSymbols.size);
+    const maxEntries = options.maxEntriesPerCycle ?? 2;
+    const sorted = [...stockSetups].sort((a, b) => b.score - a.score);
+
+    for (const setup of sorted) {
+      if (entered.length >= maxEntries || availableSlots <= 0) break;
+      const sym = setup.symbol.split(' ')[0].toUpperCase();
+      if (openSymbols.has(sym)) {
+        skipped.push({ symbol: sym, reason: 'Already holding open position' });
+        continue;
+      }
+
+      const quote = await this.marketData.getQuote(sym).catch(() => null);
+      if (!quote || quote.price <= 0) {
+        skipped.push({ symbol: sym, reason: 'Live quote unavailable' });
+        continue;
+      }
+      const ltp = round2(quote.price);
+      const inEntry = ltp >= setup.entryZone.min * 0.995 && ltp <= setup.entryZone.max * 1.005;
+      if (!inEntry) {
+        skipped.push({ symbol: sym, reason: `LTP ₹${ltp} outside entry zone ₹${setup.entryZone.min}-${setup.entryZone.max}` });
+        continue;
+      }
+
+      const riskPerUnit = Math.max(0.5, ltp - setup.stopLoss);
+      const riskBudget = Math.max(100, (account.cashBalance * (riskSettings.riskPerTradePercent || 1)) / 100);
+      const maxPosValue = account.cashBalance * 0.25;
+      const qtyByRisk = Math.floor(riskBudget / riskPerUnit);
+      const qtyByCap = Math.floor(maxPosValue / ltp);
+      const qty = Math.max(1, Math.min(qtyByRisk > 0 ? qtyByRisk : 1, Math.max(1, qtyByCap)));
+      const target1 = setup.targets[0] ?? round2(ltp + riskPerUnit * 1.5);
+
+      try {
+        const order = await this.submitOrder(userId, {
+          accountId,
+          symbol: sym,
+          side: SetupDirection.BUY,
+          orderType: 'MARKET',
+          quantity: qty,
+          requestedPrice: ltp,
+          clientOrderId: `auto-${setup.id}`,
+          stopLoss: setup.stopLoss,
+          targetPrice: target1,
+          trailingSl: true,
+        });
+        openSymbols.add(sym);
+        availableSlots -= 1;
+        entered.push({
+          symbol: sym,
+          quantity: qty,
+          fillPrice: order.fillPrice ?? ltp,
+          stopLoss: setup.stopLoss,
+          targetPrice: target1,
+          score: setup.score,
+        });
+      } catch (err) {
+        skipped.push({ symbol: sym, reason: (err as Error).message });
+      }
+    }
+
+    return {
+      scanned,
+      exits: { checked: exitsRes.checked, updatedStops: exitsRes.updatedStops.length, closed: exitsRes.closed.length },
+      entered,
+      skipped: skipped.slice(0, 10),
+    };
   }
 
   /** Filled orders of one owned account as CSV (P11). Paper-only; every row is labelled SIMULATED. */

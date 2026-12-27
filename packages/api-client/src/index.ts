@@ -479,6 +479,17 @@ export class AtpApiClient {
   evaluatePaperExits(accountId: string): Promise<ApiSuccessResponse<{ checked: number; updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }>; closed: Array<{ symbol: string; reason: string; exitPrice: number }> }>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/evaluate-exits`, { method: 'POST' });
   }
+  runPaperAiAutoTrade(accountId: string, options?: { refreshScan?: boolean; maxEntriesPerCycle?: number }): Promise<ApiSuccessResponse<{
+    scanned: number;
+    exits: { checked: number; updatedStops: number; closed: number };
+    entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
+    skipped: Array<{ symbol: string; reason: string }>;
+  }>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/auto-trade`, {
+      method: 'POST',
+      body: JSON.stringify(options ?? {}),
+    });
+  }
   listPaperPositions(accountId: string): Promise<ApiSuccessResponse<PaperPositionDto[]>> {
     return this.request(`/api/v1/paper/positions?accountId=${encodeURIComponent(accountId)}`);
   }

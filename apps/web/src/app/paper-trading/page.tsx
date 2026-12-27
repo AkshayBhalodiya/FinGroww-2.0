@@ -50,6 +50,8 @@ export default function PaperTradingPage() {
   const [trailingSl, setTrailingSl] = useState(true);
   const [aiSetups, setAiSetups] = useState<SetupItem[]>([]);
   const [aiExitStatus, setAiExitStatus] = useState<string | null>(null);
+  const [autoTradeEnabled, setAutoTradeEnabled] = useState(false);
+  const [autoTradeLog, setAutoTradeLog] = useState<string | null>(null);
   const [priceTouched, setPriceTouched] = useState(false);
   const [showNewAccount, setShowNewAccount] = useState(false);
   const [newAccName, setNewAccName] = useState('Intraday Desk');
@@ -230,6 +232,36 @@ export default function PaperTradingPage() {
       setWorking(false);
     }
   }
+
+  const runAiAutoTradeNow = useCallback(async () => {
+    if (!account) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const res = await apiClient.runPaperAiAutoTrade(account.id, { refreshScan: true, maxEntriesPerCycle: 2 });
+      const d = res.data;
+      if (d.entered.length > 0 || d.exits.closed > 0 || d.exits.updatedStops > 0) {
+        await loadAccountData(account.id);
+      }
+      setAutoTradeLog(
+        `Scanned ${d.scanned} F&O stocks · Entered ${d.entered.length} (${d.entered.map((e) => `${e.symbol} x${e.quantity}`).join(', ') || 'none'}) · Exits: ${d.exits.updatedStops} trail SL, ${d.exits.closed} closed · Skipped ${d.skipped.length}`,
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }, [account, loadAccountData]);
+
+  // Periodic 3-minute AI Auto-Trade Loop during live NSE market hours
+  useEffect(() => {
+    if (!autoTradeEnabled || !account?.id || !marketStatus?.open) return;
+    void runAiAutoTradeNow();
+    const timer = setInterval(() => {
+      void runAiAutoTradeNow();
+    }, 180_000);
+    return () => clearInterval(timer);
+  }, [autoTradeEnabled, account?.id, marketStatus?.open, runAiAutoTradeNow]);
 
   async function onCancelOrder(orderId: string) {
     if (!account) return;
@@ -435,29 +467,61 @@ export default function PaperTradingPage() {
             borderRadius: 12,
             backgroundColor: 'var(--bg-surface)',
             border: '1px solid var(--border-subtle)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 12,
+            display: 'grid',
+            gap: 8,
             fontSize: '0.8125rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: '50%',
-                backgroundColor: marketStatus.open ? 'var(--bullish)' : 'var(--warning)',
-                display: 'inline-block',
-              }}
-            />
-            <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
-              {marketStatus.open ? 'NSE Market Open · Live Price Execution' : `Market Closed (${marketStatus.sessionLabel})`}
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  backgroundColor: marketStatus.open ? 'var(--bullish)' : 'var(--warning)',
+                  display: 'inline-block',
+                }}
+              />
+              <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                {marketStatus.open ? 'NSE Market Open · Live Price Execution' : `Market Closed (${marketStatus.sessionLabel})`}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-primary)', fontWeight: 500, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={autoTradeEnabled}
+                  onChange={(e) => setAutoTradeEnabled(e.target.checked)}
+                />
+                <span>AI Auto-Trade Loop (3m scan)</span>
+              </label>
+              <button
+                type="button"
+                disabled={working || !marketStatus.open}
+                title={!marketStatus.open ? marketStatus.reason : 'Scan F&O stocks and auto-enter confirmed setups'}
+                onClick={() => void runAiAutoTradeNow()}
+                style={{
+                  height: 30,
+                  padding: '0 10px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.75rem',
+                  fontWeight: 500,
+                }}
+              >
+                Run AI Auto-Trade
+              </button>
+            </div>
           </div>
           <span style={{ color: 'var(--text-secondary)' }}>{marketStatus.reason}</span>
+          {autoTradeLog && (
+            <div style={{ color: 'var(--bullish)', fontSize: '0.75rem' }} className="tabular-nums">
+              {autoTradeLog}
+            </div>
+          )}
         </div>
       )}
 

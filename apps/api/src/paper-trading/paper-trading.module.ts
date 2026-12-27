@@ -8,12 +8,14 @@ import { PaperTradingService } from './paper-trading.service';
 import { AuthModule } from '../auth/auth.module';
 import { MarketDataModule } from '../market-data/market-data.module';
 import { RiskModule } from '../risk/risk.module';
+import { SetupsModule } from '../setups/setups.module';
 
 @Module({
   imports: [
     AuthModule,
     MarketDataModule,
     RiskModule,
+    SetupsModule,
     MongooseModule.forFeature([
       { name: PaperAccount.name, schema: PaperAccountSchema },
       { name: PaperOrder.name, schema: PaperOrderSchema },

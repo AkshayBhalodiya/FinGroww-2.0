@@ -112,6 +112,16 @@ export class PaperTradingController {
     return this.paperService.evaluateTrailingExits(req.user.sub, id);
   }
 
+  @Post('accounts/:id/auto-trade')
+  @ApiOperation({ summary: 'Run AI auto-trade cycle: check trailing exits, scan setups, and auto-enter confirmed trades' })
+  runAutoTrade(
+    @Req() req: { user: AuthenticatedUser },
+    @Param('id') id: string,
+    @Body() body?: { refreshScan?: boolean; maxEntriesPerCycle?: number },
+  ) {
+    return this.paperService.runAiAutoTradeCycle(req.user.sub, id, body);
+  }
+
   @Get('fills')
   @ApiOperation({ summary: 'Read immutable paper fill & ledger entries for account' })
   listFills(@Req() req: { user: AuthenticatedUser }, @Query('accountId') accountId: string) {
