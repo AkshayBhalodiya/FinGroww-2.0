@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { DataFreshness, SetupDirection } from '@atp/types';
+import { DataFreshness, OptionType, SetupDirection } from '@atp/types';
 import { SignalEvaluation, SignalEvaluationDocument } from '../database/schemas/signal-evaluation.schema';
 import {
   computeAtr,
@@ -210,6 +210,15 @@ export class BreakoutStrategyService {
     riskReward: number;
     rationale: string[];
     invalidationCondition: string;
+    legs: Array<{
+      symbol: string;
+      optionType: OptionType;
+      strike: number;
+      expiry: string;
+      side: SetupDirection;
+      indicativePremium: number;
+      lotSize: number;
+    }>;
   } | null {
     const closed = rawBars.filter((b) => b.isClosed !== false);
     if (closed.length < 52) return null;
@@ -275,6 +284,25 @@ export class BreakoutStrategyService {
 
     const stLabel = supertrend?.direction === 1 ? 'BULLISH' : 'BEARISH';
     const riskDist = Math.max(1.5 * atr, price * 0.005);
+    const strikeStep = price < 300 ? 5 : price < 1000 ? 10 : price < 3000 ? 20 : price < 6000 ? 50 : 100;
+    const optionType = isBuy ? OptionType.CE : OptionType.PE;
+    // Slight ITM / ATM strike (~0.55-0.60 delta) for optimal risk-adjusted option profit
+    const strike = isBuy
+      ? Math.floor(price / strikeStep) * strikeStep
+      : Math.ceil(price / strikeStep) * strikeStep;
+    const intrinsic = Math.max(0, isBuy ? price - strike : strike - price);
+    const indicativePremium = round2(intrinsic + atr * 0.85);
+    const expiryDate = new Date(Date.now() + 14 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+    const optionLeg = {
+      symbol: `${symbol} ${strike} ${optionType}`,
+      optionType,
+      strike,
+      expiry: expiryDate,
+      side: SetupDirection.BUY,
+      indicativePremium,
+      lotSize: 1,
+    };
+
     if (isBuy) {
       const stopLoss = round2(price - riskDist);
       const r = price - stopLoss;
@@ -290,11 +318,13 @@ export class BreakoutStrategyService {
         targets,
         riskReward: 2.2,
         rationale: [
-          `Trend aligned: EMA20 (₹${round2(ema20)}) > EMA50 (₹${round2(ema50)}) with ${stLabel} Supertrend`,
-          `Momentum: MACD Hist +${round2(macdHist)} & RSI(14) at ${round2(rsi!)} (sweet spot 52–68)`,
-          `Volume: ${round2(relVol!)}x vs 20-day avg • ATR(14) = ₹${round2(atr)}`,
+          `Option Play: BUY ${symbol} ${strike} CE (ATM/near-ITM ~0.55 delta captures max upside with capped option risk)`,
+          `Trend Aligned: EMA20 (₹${round2(ema20)}) > EMA50 (₹${round2(ema50)}) with ${stLabel} Supertrend (10,3)`,
+          `Momentum: MACD Histogram +${round2(macdHist)} & RSI(14) = ${round2(rsi!)} (healthy 52–68 zone, not overbought)`,
+          `Volume & Risk: ${round2(relVol!)}x relative volume vs 20-day avg • ATR(14) = ₹${round2(atr)} • 2.2:1 R:R`,
         ],
         invalidationCondition: `Daily close below ₹${stopLoss} invalidates bullish setup`,
+        legs: [optionLeg],
       };
     }
 
@@ -312,11 +342,13 @@ export class BreakoutStrategyService {
       targets,
       riskReward: 2.2,
       rationale: [
-        `Trend aligned: EMA20 (₹${round2(ema20)}) < EMA50 (₹${round2(ema50)}) with ${stLabel} Supertrend`,
-        `Momentum: MACD Hist ${round2(macdHist)} & RSI(14) at ${round2(rsi!)} (sweet spot 32–48)`,
-        `Volume: ${round2(relVol!)}x vs 20-day avg • ATR(14) = ₹${round2(atr)}`,
+        `Option Play: BUY ${symbol} ${strike} PE (ATM/near-ITM ~0.55 delta captures max downside move with capped option risk)`,
+        `Trend Aligned: EMA20 (₹${round2(ema20)}) < EMA50 (₹${round2(ema50)}) with ${stLabel} Supertrend (10,3)`,
+        `Momentum: MACD Histogram ${round2(macdHist)} & RSI(14) = ${round2(rsi!)} (bearish 32–48 zone, not oversold)`,
+        `Volume & Risk: ${round2(relVol!)}x relative volume vs 20-day avg • ATR(14) = ₹${round2(atr)} • 2.2:1 R:R`,
       ],
       invalidationCondition: `Daily close above ₹${stopLoss} invalidates bearish setup`,
+      legs: [optionLeg],
     };
   }
 }

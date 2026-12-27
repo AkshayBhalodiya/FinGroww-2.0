@@ -457,6 +457,7 @@ export class SetupsService implements OnModuleInit {
           scoreComponents: c.scoreComponents,
           rationale: c.rationale,
           invalidationCondition: c.invalidationCondition,
+          legs: c.legs,
           status: SetupStatus.ACTIVE,
           freshness: DataFreshness.DELAYED,
           source: 'LIVE_STRATEGY_SCANNER',

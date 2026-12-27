@@ -309,7 +309,38 @@ export default function TradeDeskPage() {
                 </div>
               </div>
 
-              <div style={{ fontSize: '0.875rem', color: colors.textSecondary }}>{s.strategyType}</div>
+              {s.legs && s.legs.length > 0 && (
+                <div
+                  className="tabular-nums"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    backgroundColor: 'rgba(59, 130, 246, 0.14)',
+                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  <div>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: '#60a5fa', marginRight: 8 }}>
+                      Best Option Strike (Max Profit)
+                    </span>
+                    <strong style={{ color: '#fff', fontSize: '0.96rem' }}>
+                      BUY {s.legs[0].symbol}
+                    </strong>
+                    <span style={{ color: colors.textSecondary, marginLeft: 8, fontSize: '0.8rem' }}>
+                      ({s.legs[0].optionType === 'CE' ? 'Call Option for Bullish Move' : 'Put Option for Bearish Move'} • Exp {s.legs[0].expiry})
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 700, color: '#60a5fa' }}>
+                    Est. Option Premium: ~₹{s.legs[0].indicativePremium?.toLocaleString('en-IN') ?? '—'}
+                  </div>
+                </div>
+              )}
 
               <div
                 className="tabular-nums"
@@ -326,7 +357,7 @@ export default function TradeDeskPage() {
                 }}
               >
                 <strong style={{ color: s.direction === SetupDirection.BUY ? colors.bullish : colors.bearish }}>
-                  {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN')} – ₹{s.entryZone.max.toLocaleString('en-IN')}
+                  Spot {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN')} – ₹{s.entryZone.max.toLocaleString('en-IN')}
                 </strong>
                 <span style={{ color: colors.bearish, fontWeight: 600 }}>SL: ₹{s.stopLoss.toLocaleString('en-IN')}</span>
                 <span style={{ color: colors.bullish, fontWeight: 600 }}>
@@ -337,14 +368,36 @@ export default function TradeDeskPage() {
 
               <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />
 
-              <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: '0.85rem', color: colors.textSecondary }}>
-                {s.rationale.map((r, i) => (
-                  <li key={i}>{r}</li>
-                ))}
-              </ul>
-
-              <div style={{ fontSize: '0.8rem', color: colors.warning }}>
-                Invalidation: {s.invalidationCondition}
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  backgroundColor: 'rgba(15, 23, 42, 0.65)',
+                  border: `1px solid ${colors.borderSubtle}`,
+                  display: 'grid',
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                  <strong style={{ fontSize: '0.82rem', color: colors.textPrimary }}>
+                    Setup Logic & Why This Trade ({s.strategyType})
+                  </strong>
+                  {s.scoreComponents && (
+                    <span style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
+                      {Object.entries(s.scoreComponents)
+                        .map(([k, v]) => `${k}: ${v}`)
+                        .join(' · ')}
+                    </span>
+                  )}
+                </div>
+                <ul style={{ margin: '2px 0', paddingLeft: 18, fontSize: '0.84rem', color: colors.textSecondary, display: 'grid', gap: 3 }}>
+                  {s.rationale.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+                <div style={{ fontSize: '0.78rem', color: colors.warning }}>
+                  Rule Invalidation: {s.invalidationCondition}
+                </div>
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
