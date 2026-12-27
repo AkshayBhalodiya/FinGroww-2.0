@@ -351,4 +351,145 @@ export class BreakoutStrategyService {
       legs: [optionLeg],
     };
   }
+
+  /**
+   * Multi-day Swing Trade evaluator (3–15 days hold):
+   * Looks for healthy pullbacks to EMA20 inside an established EMA20/50 + Supertrend trend with reversal candle.
+   */
+  evaluateSwingSetup(rawBars: OhlcvBar[], symbol: string): {
+    symbol: string;
+    direction: SetupDirection;
+    strategyType: string;
+    score: number;
+    scoreComponents: { trend: number; pullback: number; momentum: number; volume: number };
+    entryZone: { min: number; max: number };
+    stopLoss: number;
+    targets: number[];
+    riskReward: number;
+    rationale: string[];
+    invalidationCondition: string;
+    legs: Array<{
+      symbol: string;
+      optionType: OptionType;
+      strike: number;
+      expiry: string;
+      side: SetupDirection;
+      indicativePremium: number;
+      lotSize: number;
+    }>;
+  } | null {
+    const closed = rawBars.filter((b) => b.isClosed !== false);
+    if (closed.length < 52) return null;
+
+    const closes = closed.map((b) => b.close);
+    const last = closed[closed.length - 1];
+    const ema20 = computeEma(closes, 20);
+    const ema50 = computeEma(closes, 50);
+    const atr = computeAtr(closed, 14);
+    const relVol = computeRelativeVolume(closed.map((b) => b.volume), 20);
+    const rsiSeries = computeRsi(closes, 14);
+    const rsiRaw = rsiSeries[rsiSeries.length - 1];
+    const rsi = typeof rsiRaw === 'number' && Number.isFinite(rsiRaw) ? rsiRaw : null;
+    const stSeries = computeSupertrend(closed, 10, 3);
+    const supertrend = stSeries[stSeries.length - 1] ?? null;
+    const macd = computeMacd(closes);
+    const macdHist = macd.hist[macd.hist.length - 1] ?? 0;
+    const macdHistPrev = macd.hist[macd.hist.length - 2] ?? 0;
+    if (ema20 === null || ema50 === null || atr === null || atr <= 0 || rsi === null) return null;
+
+    const price = last.close;
+    const buySwing =
+      ema20 > ema50 &&
+      supertrend?.direction === 1 &&
+      price >= ema20 * 0.98 &&
+      price <= ema20 * 1.04 &&
+      last.close > last.open &&
+      rsi >= 45 &&
+      rsi <= 65 &&
+      macdHist >= macdHistPrev;
+
+    const sellSwing =
+      ema20 < ema50 &&
+      supertrend?.direction === -1 &&
+      price <= ema20 * 1.02 &&
+      price >= ema20 * 0.96 &&
+      last.close < last.open &&
+      rsi >= 35 &&
+      rsi <= 55 &&
+      macdHist <= macdHistPrev;
+
+    if (!buySwing && !sellSwing) return null;
+
+    const isBuy = buySwing;
+    const trendScore = 30;
+    const distPct = Math.abs(price - ema20) / ema20;
+    const pullbackScore = distPct <= 0.015 ? 28 : 22;
+    const momentumScore = (isBuy ? macdHist > 0 : macdHist < 0) ? 24 : 18;
+    const volScore = relVol !== null && relVol >= 1.2 ? 18 : 12;
+    const score = trendScore + pullbackScore + momentumScore + volScore;
+    if (score < 72) return null;
+
+    const riskDist = Math.max(2.0 * atr, price * 0.012);
+    const strikeStep = price < 300 ? 5 : price < 1000 ? 10 : price < 3000 ? 20 : price < 6000 ? 50 : 100;
+    const optionType = isBuy ? OptionType.CE : OptionType.PE;
+    const strike = isBuy ? Math.floor(price / strikeStep) * strikeStep : Math.ceil(price / strikeStep) * strikeStep;
+    const intrinsic = Math.max(0, isBuy ? price - strike : strike - price);
+    const indicativePremium = round2(intrinsic + atr * 1.25);
+    const expiryDate = new Date(Date.now() + 30 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+    const optionLeg = {
+      symbol: `${symbol} ${strike} ${optionType}`,
+      optionType,
+      strike,
+      expiry: expiryDate,
+      side: SetupDirection.BUY,
+      indicativePremium,
+      lotSize: 1,
+    };
+
+    if (isBuy) {
+      const stopLoss = round2(price - riskDist);
+      const r = price - stopLoss;
+      return {
+        symbol,
+        direction: SetupDirection.BUY,
+        strategyType: 'Swing EMA20 Pullback & Reversal (3–15 Days)',
+        score,
+        scoreComponents: { trend: trendScore, pullback: pullbackScore, momentum: momentumScore, volume: volScore },
+        entryZone: { min: round2(price - 0.35 * atr), max: round2(price + 0.2 * atr) },
+        stopLoss,
+        targets: [round2(price + 1.5 * r), round2(price + 2.5 * r), round2(price + 3.5 * r)],
+        riskReward: 2.5,
+        rationale: [
+          `Swing Option Play: BUY ${symbol} ${strike} CE (Monthly expiry ${expiryDate} gives 30d time cushion)`,
+          `EMA20 Pullback: Price (₹${round2(price)}) bouncing near EMA20 (₹${round2(ema20)}) above EMA50 (₹${round2(ema50)})`,
+          `Confirmation: Bullish candle + Supertrend UP + RSI(14) ${round2(rsi)} + rising MACD Hist`,
+          `Swing Risk: 2.0×ATR(14) stop at ₹${stopLoss} with 2.5:1 R:R`,
+        ],
+        invalidationCondition: `Daily close below ₹${stopLoss} invalidates swing setup`,
+        legs: [optionLeg],
+      };
+    }
+
+    const stopLoss = round2(price + riskDist);
+    const r = stopLoss - price;
+    return {
+      symbol,
+      direction: SetupDirection.SELL,
+      strategyType: 'Swing EMA20 Rejection & Continuation (3–15 Days)',
+      score,
+      scoreComponents: { trend: trendScore, pullback: pullbackScore, momentum: momentumScore, volume: volScore },
+      entryZone: { min: round2(price - 0.2 * atr), max: round2(price + 0.35 * atr) },
+      stopLoss,
+      targets: [round2(price - 1.5 * r), round2(price - 2.5 * r), round2(price - 3.5 * r)],
+      riskReward: 2.5,
+      rationale: [
+        `Swing Option Play: BUY ${symbol} ${strike} PE (Monthly expiry ${expiryDate} gives 30d time cushion)`,
+        `EMA20 Rejection: Price (₹${round2(price)}) rejecting near EMA20 (₹${round2(ema20)}) below EMA50 (₹${round2(ema50)})`,
+        `Confirmation: Bearish candle + Supertrend DOWN + RSI(14) ${round2(rsi)} + falling MACD Hist`,
+        `Swing Risk: 2.0×ATR(14) stop at ₹${stopLoss} with 2.5:1 R:R`,
+      ],
+      invalidationCondition: `Daily close above ₹${stopLoss} invalidates swing setup`,
+      legs: [optionLeg],
+    };
+  }
 }

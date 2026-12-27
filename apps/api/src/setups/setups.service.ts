@@ -406,13 +406,14 @@ export class SetupsService implements OnModuleInit {
     return this.tradesService.list(userId);
   }
 
-  async scanLiveSetups(): Promise<{ scanned: number; found: number; buyCount: number; sellCount: number }> {
+  async scanLiveSetups(): Promise<{ scanned: number; found: number; buyCount: number; sellCount: number; swingCount: number }> {
     if (!this.marketData || !this.strategy) {
-      return { scanned: 0, found: 0, buyCount: 0, sellCount: 0 };
+      return { scanned: 0, found: 0, buyCount: 0, sellCount: 0, swingCount: 0 };
     }
     const to = new Date();
     const from = new Date(to.getTime() - 120 * 24 * 60 * 60_000);
-    const candidates: Array<NonNullable<ReturnType<BreakoutStrategyService['evaluateDirectionalSetup']>>> = [];
+    const stockCandidates: Array<NonNullable<ReturnType<BreakoutStrategyService['evaluateDirectionalSetup']>>> = [];
+    const swingCandidates: Array<NonNullable<ReturnType<BreakoutStrategyService['evaluateSwingSetup']>>> = [];
     let scanned = 0;
 
     for (let i = 0; i < FNO_UNIVERSE.length; i += 20) {
@@ -424,24 +425,30 @@ export class SetupsService implements OnModuleInit {
         const bars = barsList[idx];
         if (!bars || bars.length < 52) return;
         scanned += 1;
-        const evalResult = this.strategy!.evaluateDirectionalSetup(
-          bars.map((b) => ({
-            openTime: b.time.toISOString(),
-            open: b.open,
-            high: b.high,
-            low: b.low,
-            close: b.close,
-            volume: b.volume,
-            isClosed: true,
-          })),
-          stock.symbol,
-        );
-        if (evalResult) candidates.push(evalResult);
+        const mappedBars = bars.map((b) => ({
+          openTime: b.time.toISOString(),
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume,
+          isClosed: true,
+        }));
+        const evalResult = this.strategy!.evaluateDirectionalSetup(mappedBars, stock.symbol);
+        if (evalResult) stockCandidates.push(evalResult);
+        const swingResult = this.strategy!.evaluateSwingSetup(mappedBars, stock.symbol);
+        if (swingResult) swingCandidates.push(swingResult);
       });
     }
 
-    const top = candidates.sort((a, b) => b.score - a.score).slice(0, 60);
-    if (top.length > 0) {
+    const topStocks = stockCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
+    const topSwings = swingCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
+    const combined = [
+      ...topStocks.map((c) => ({ ...c, category: SetupCategory.STOCKS, timeframe: '1d' })),
+      ...topSwings.map((c) => ({ ...c, category: SetupCategory.SWING, timeframe: 'Swing 3-15d' })),
+    ];
+
+    if (combined.length > 0) {
       await this.setupModel.updateMany(
         { source: 'LIVE_STRATEGY_SCANNER', status: SetupStatus.ACTIVE },
         { $set: { status: SetupStatus.EXPIRED } },
@@ -449,13 +456,13 @@ export class SetupsService implements OnModuleInit {
       const now = new Date();
       const validUntil = new Date(now.getTime() + 24 * 60 * 60_000);
       await this.setupModel.insertMany(
-        top.map((c) => ({
+        combined.map((c) => ({
           symbol: c.symbol,
           instrumentType: InstrumentType.EQUITY,
-          category: SetupCategory.STOCKS,
+          category: c.category,
           direction: c.direction,
           strategyType: c.strategyType,
-          timeframe: '1d',
+          timeframe: c.timeframe,
           entryZone: c.entryZone,
           stopLoss: c.stopLoss,
           targets: c.targets,
@@ -475,8 +482,8 @@ export class SetupsService implements OnModuleInit {
       );
     }
 
-    const buyCount = top.filter((c) => c.direction === SetupDirection.BUY).length;
-    const sellCount = top.filter((c) => c.direction === SetupDirection.SELL).length;
-    return { scanned, found: top.length, buyCount, sellCount };
+    const buyCount = combined.filter((c) => c.direction === SetupDirection.BUY).length;
+    const sellCount = combined.filter((c) => c.direction === SetupDirection.SELL).length;
+    return { scanned, found: combined.length, buyCount, sellCount, swingCount: topSwings.length };
   }
 }
