@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { PaperTradingService } from './paper-trading.service';
@@ -19,11 +19,15 @@ class SubmitPaperOrderDto {
   @IsInt() @Min(1) quantity!: number;
   @IsNumber() @Min(0.05) requestedPrice!: number;
   @IsString() @MinLength(6) clientOrderId!: string;
+  @IsOptional() @IsNumber() @Min(0.05) stopLoss?: number;
+  @IsOptional() @IsNumber() @Min(0.05) targetPrice?: number;
+  @IsOptional() @IsBoolean() trailingSl?: boolean;
 }
 
 class ClosePaperPositionDto {
   @IsString() accountId!: string;
   @IsString() @MinLength(6) idempotencyKey!: string;
+  @IsOptional() @IsString() exitReason?: string;
 }
 
 @ApiTags('Paper Trading')
@@ -99,7 +103,13 @@ export class PaperTradingController {
   @Post('positions/:symbol/close')
   @ApiOperation({ summary: 'Close an open simulated long at market (paper only)' })
   closePosition(@Req() req: { user: AuthenticatedUser }, @Param('symbol') symbol: string, @Body() dto: ClosePaperPositionDto) {
-    return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey);
+    return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey, dto.exitReason);
+  }
+
+  @Post('accounts/:id/evaluate-exits')
+  @ApiOperation({ summary: 'Evaluate AI trailing stop-loss and targets against live market prices for open positions' })
+  evaluateExits(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.evaluateTrailingExits(req.user.sub, id);
   }
 
   @Get('fills')

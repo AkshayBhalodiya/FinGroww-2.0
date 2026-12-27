@@ -39,6 +39,18 @@ export class PaperOrder {
   @Prop({ default: 0 })
   charges!: number;
 
+  @Prop()
+  stopLoss?: number;
+
+  @Prop()
+  targetPrice?: number;
+
+  @Prop({ default: false })
+  trailingSl?: boolean;
+
+  @Prop()
+  exitReason?: string;
+
   /** Cash reserved (BUY LIMIT) or units reserved (SELL LIMIT); undefined on orders created before Task 5. */
   @Prop()
   reservedAmount?: number;

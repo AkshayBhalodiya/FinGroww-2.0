@@ -464,6 +464,9 @@ export class AtpApiClient {
     quantity: number;
     requestedPrice: number;
     clientOrderId: string;
+    stopLoss?: number;
+    targetPrice?: number;
+    trailingSl?: boolean;
   }): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request('/api/v1/paper/orders', { method: 'POST', body: JSON.stringify(payload) });
   }
@@ -473,13 +476,16 @@ export class AtpApiClient {
   getPaperMarketStatus(): Promise<ApiSuccessResponse<{ open: boolean; sessionLabel: string; reason: string; istDate: string; istTime: string }>> {
     return this.request('/api/v1/paper/market-status');
   }
+  evaluatePaperExits(accountId: string): Promise<ApiSuccessResponse<{ checked: number; updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }>; closed: Array<{ symbol: string; reason: string; exitPrice: number }> }>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/evaluate-exits`, { method: 'POST' });
+  }
   listPaperPositions(accountId: string): Promise<ApiSuccessResponse<PaperPositionDto[]>> {
     return this.request(`/api/v1/paper/positions?accountId=${encodeURIComponent(accountId)}`);
   }
-  closePaperPosition(accountId: string, symbol: string, idempotencyKey: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
+  closePaperPosition(accountId: string, symbol: string, idempotencyKey: string, exitReason?: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/close`, {
       method: 'POST',
-      body: JSON.stringify({ accountId, idempotencyKey }),
+      body: JSON.stringify({ accountId, idempotencyKey, exitReason }),
     });
   }
   reconcilePaperAccount(id: string): Promise<ApiSuccessResponse<{ accountId: string; expectedCash: number; actualCash: number; balanced: boolean }>> {

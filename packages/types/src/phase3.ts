@@ -22,6 +22,10 @@ export interface PaperOrderDto {
   fillPrice?: number;
   slippage: number;
   charges: number;
+  stopLoss?: number;
+  targetPrice?: number;
+  trailingSl?: boolean;
+  exitReason?: string;
   status: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
   label: 'SIMULATED';
   createdAt: string;

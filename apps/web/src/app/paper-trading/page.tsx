@@ -12,7 +12,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupDirection } from '@atp/types';
+import { PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
@@ -45,6 +45,11 @@ export default function PaperTradingPage() {
   const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
   const [quantity, setQuantity] = useState('10');
   const [price, setPrice] = useState('');
+  const [stopLoss, setStopLoss] = useState('');
+  const [targetPrice, setTargetPrice] = useState('');
+  const [trailingSl, setTrailingSl] = useState(true);
+  const [aiSetups, setAiSetups] = useState<SetupItem[]>([]);
+  const [aiExitStatus, setAiExitStatus] = useState<string | null>(null);
   const [priceTouched, setPriceTouched] = useState(false);
   const [showNewAccount, setShowNewAccount] = useState(false);
   const [newAccName, setNewAccName] = useState('Intraday Desk');
@@ -117,6 +122,7 @@ export default function PaperTradingPage() {
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
     apiClient.getPaperMarketStatus().then((r) => setMarketStatus(r.data)).catch(() => {});
+    apiClient.listSetups().then((r) => setAiSetups(r.data.filter((s) => s.direction === SetupDirection.BUY).slice(0, 15))).catch(() => {});
   }, [loadAccountData]);
 
   useEffect(() => {
@@ -181,6 +187,8 @@ export default function PaperTradingPage() {
         pendingOrderRequest.current = { fingerprint, clientOrderId: createClientOrderId() };
       }
       const requestId = pendingOrderRequest.current.clientOrderId;
+      const parsedSl = stopLoss.trim() ? Number(stopLoss) : undefined;
+      const parsedTarget = targetPrice.trim() ? Number(targetPrice) : undefined;
       await apiClient.submitPaperOrder({
         accountId: account.id,
         symbol: symbol.trim().toUpperCase(),
@@ -189,9 +197,33 @@ export default function PaperTradingPage() {
         quantity: parsedQuantity,
         requestedPrice: parsedPrice,
         clientOrderId: requestId,
+        stopLoss: parsedSl && parsedSl > 0 ? parsedSl : undefined,
+        targetPrice: parsedTarget && parsedTarget > 0 ? parsedTarget : undefined,
+        trailingSl,
       });
       pendingOrderRequest.current = null;
       await loadAccountData(account.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function onEvaluateAiExits() {
+    if (!account) return;
+    setWorking(true);
+    setError(null);
+    setAiExitStatus(null);
+    try {
+      const res = await apiClient.evaluatePaperExits(account.id);
+      const { checked, updatedStops, closed } = res.data;
+      if (closed.length > 0 || updatedStops.length > 0) {
+        await loadAccountData(account.id);
+      }
+      setAiExitStatus(
+        `AI checked ${checked} open position(s): ${updatedStops.length} trailing SL updated, ${closed.length} target/SL booked.`,
+      );
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -276,7 +308,7 @@ export default function PaperTradingPage() {
     }
   }
 
-  // Live unrealized MTM calculations
+  // Live unrealized MTM calculations + active SL/Target from latest FILLED BUY order
   const positionSnapshots = useMemo(() => {
     return positions.map((p) => {
       const live = livePriceMap.get(p.symbol.toUpperCase());
@@ -284,9 +316,19 @@ export default function PaperTradingPage() {
       const unrealizedPnl = Math.round((ltp - p.averagePrice) * p.quantity * 100) / 100;
       const marketValue = Math.round(ltp * p.quantity * 100) / 100;
       const returnPct = p.averagePrice > 0 ? Math.round(((ltp - p.averagePrice) / p.averagePrice) * 10000) / 100 : 0;
-      return { ...p, ltp, unrealizedPnl, marketValue, returnPct };
+      const latestBuy = orders.find((o) => o.symbol === p.symbol && o.side === SetupDirection.BUY && o.status === 'FILLED');
+      return {
+        ...p,
+        ltp,
+        unrealizedPnl,
+        marketValue,
+        returnPct,
+        stopLoss: latestBuy?.stopLoss,
+        targetPrice: latestBuy?.targetPrice,
+        trailingSl: latestBuy?.trailingSl,
+      };
     });
-  }, [positions, livePriceMap]);
+  }, [positions, livePriceMap, orders]);
 
   const totalUnrealizedPnl = useMemo(
     () => Math.round(positionSnapshots.reduce((a, p) => a + p.unrealizedPnl, 0) * 100) / 100,
@@ -652,8 +694,32 @@ export default function PaperTradingPage() {
                     setPriceTouched(true);
                   }}
                   placeholder={orderType === 'LIMIT' ? 'Limit price (₹)' : 'Market price (₹)'}
-                  style={{ ...fieldStyle, width: 160 }}
+                  style={{ ...fieldStyle, width: 140 }}
                 />
+                <input
+                  aria-label="Stop loss"
+                  type="number"
+                  min={0.05}
+                  step="0.05"
+                  value={stopLoss}
+                  onChange={(event) => setStopLoss(event.target.value)}
+                  placeholder="SL (₹)"
+                  style={{ ...fieldStyle, width: 100 }}
+                />
+                <input
+                  aria-label="Target price"
+                  type="number"
+                  min={0.05}
+                  step="0.05"
+                  value={targetPrice}
+                  onChange={(event) => setTargetPrice(event.target.value)}
+                  placeholder="Target (₹)"
+                  style={{ ...fieldStyle, width: 110 }}
+                />
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                  <input type="checkbox" checked={trailingSl} onChange={(e) => setTrailingSl(e.target.checked)} />
+                  <span>AI Trailing SL</span>
+                </label>
                 <button
                   type="button"
                   disabled={working}
@@ -712,12 +778,43 @@ export default function PaperTradingPage() {
                 </button>
               </div>
 
-              <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }} className="tabular-nums">
-                {quoteMeta ? `Quote: ${quoteMeta}` : 'Live price auto-fills for tracked stocks, or click Fetch quote'}
-                {Number(quantity) > 0 && Number(price) > 0
-                  ? ` · Est. order value ₹${Math.round(Number(quantity) * Number(price)).toLocaleString('en-IN')}`
-                  : ''}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }} className="tabular-nums">
+                  {quoteMeta ? `Quote: ${quoteMeta}` : 'Live price auto-fills for tracked stocks, or click Fetch quote'}
+                  {Number(quantity) > 0 && Number(price) > 0
+                    ? ` · Est. order value ₹${Math.round(Number(quantity) * Number(price)).toLocaleString('en-IN')}`
+                    : ''}
+                </div>
+                {aiSetups.length > 0 && (
+                  <select
+                    aria-label="Load from AI Setup"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const found = aiSetups.find((s) => s.id === e.target.value);
+                      if (!found) return;
+                      const sym = found.symbol.split(' ')[0].toUpperCase();
+                      setSymbol(sym);
+                      setPriceTouched(false);
+                      setStopLoss(String(found.stopLoss));
+                      setTargetPrice(String(found.targets[0] ?? ''));
+                      setTrailingSl(true);
+                    }}
+                    style={{ ...fieldStyle, height: 32, fontSize: '0.75rem' }}
+                  >
+                    <option value="">Load from AI Trade Desk setup...</option>
+                    {aiSetups.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.symbol} · Score {s.score}/100 · SL ₹{s.stopLoss} · T1 ₹{s.targets[0]}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
+              {aiExitStatus && (
+                <div style={{ padding: '8px 12px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem', color: 'var(--bullish)' }}>
+                  {aiExitStatus}
+                </div>
+              )}
 
               {reconcileInfo && (
                 <div
@@ -750,11 +847,30 @@ export default function PaperTradingPage() {
             </form>
           </Card>
 
-          <Card title="Open simulated positions" subtitle="Live MTM unrealized P&L, average entry, and realized P&L">
+          <Card title="Open simulated positions" subtitle="Live MTM unrealized P&L, AI Trailing SL, and targets">
             {positionSnapshots.length === 0 ? (
               <EmptyState title="No positions yet" description="Simulate a buy order above to start your paper portfolio." />
             ) : (
               <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    disabled={working || (marketStatus !== null && !marketStatus.open)}
+                    onClick={() => void onEvaluateAiExits()}
+                    style={{
+                      height: 32,
+                      padding: '0 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-subtle)',
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                    }}
+                  >
+                    Check AI Trailing SL / Targets
+                  </button>
+                </div>
                 {positionSnapshots.map((position) => (
                   <div
                     key={position.symbol}
@@ -781,6 +897,14 @@ export default function PaperTradingPage() {
                       <span style={{ color: position.unrealizedPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
                         MTM {position.unrealizedPnl >= 0 ? '+' : '−'}₹{Math.abs(position.unrealizedPnl).toLocaleString('en-IN')} ({position.returnPct >= 0 ? '+' : ''}{position.returnPct}%)
                       </span>
+                      {(position.stopLoss || position.targetPrice) && (
+                        <span style={{ color: 'var(--text-secondary)' }}>
+                          {position.stopLoss ? `SL ₹${position.stopLoss}` : ''}
+                          {position.stopLoss && position.targetPrice ? ' · ' : ''}
+                          {position.targetPrice ? `Target ₹${position.targetPrice}` : ''}
+                          {position.trailingSl ? ' (AI Trail)' : ''}
+                        </span>
+                      )}
                       <span style={{ color: 'var(--text-muted)' }}>
                         Realized ₹{position.realizedPnl.toLocaleString('en-IN')}
                       </span>
@@ -831,59 +955,76 @@ export default function PaperTradingPage() {
             )}
           </Card>
 
-          <Card title="Recent simulated orders" subtitle="Filled and open limit orders in this virtual account">
+          <Card title="Trade & order history" subtitle="Full timestamped history with entry, SL/Target, charges, and exit reason">
             {orders.length === 0 ? (
               <EmptyState title="No orders yet" description="Your simulated orders will appear here." />
             ) : (
-              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
-                {orders.map((order) => (
-                  <div
-                    key={order.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 12,
-                      flexWrap: 'wrap',
-                      padding: '10px 16px',
-                      borderRadius: 8,
-                      backgroundColor: 'var(--bg-elevated)',
-                      border: '1px solid var(--border-subtle)',
-                      fontSize: '0.8125rem',
-                    }}
-                  >
-                    <span style={{ color: order.side === SetupDirection.BUY ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
-                      {order.side} {order.quantity} {order.symbol} ({order.orderType})
-                    </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>
-                        Req ₹{order.requestedPrice.toLocaleString('en-IN')} · Fill ₹{order.fillPrice?.toLocaleString('en-IN') ?? '—'} · Charges ₹{order.charges.toLocaleString('en-IN')} · {order.status}
-                      </span>
-                      {(order.status === 'PENDING' || order.status === 'PARTIALLY_FILLED') && (
-                        <button
-                          type="button"
-                          disabled={working}
-                          onClick={() => void onCancelOrder(order.id)}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            height: 28,
-                            padding: '0 8px',
-                            borderRadius: 6,
-                            border: '1px solid var(--border-subtle)',
-                            backgroundColor: 'transparent',
-                            color: 'var(--bearish)',
-                            fontSize: '0.75rem',
-                          }}
-                        >
-                          <X size={12} strokeWidth={1.5} />
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>Time</th>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>Symbol</th>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>Side</th>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>Qty</th>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>Fill</th>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>SL / Target</th>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>Charges</th>
+                      <th style={{ padding: '8px 12px', fontWeight: 500 }}>Status / Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {orders.map((order) => (
+                      <tr key={order.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: '8px 12px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                          {new Date(order.createdAt).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '8px 12px', fontWeight: 500, color: 'var(--text-primary)' }}>{order.symbol}</td>
+                        <td style={{ padding: '8px 12px', color: order.side === SetupDirection.BUY ? 'var(--bullish)' : 'var(--bearish)' }}>
+                          {order.side} ({order.orderType})
+                        </td>
+                        <td style={{ padding: '8px 12px' }}>{order.quantity}</td>
+                        <td style={{ padding: '8px 12px' }}>
+                          ₹{(order.fillPrice ?? order.requestedPrice).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '8px 12px', color: 'var(--text-secondary)' }}>
+                          {order.stopLoss || order.targetPrice
+                            ? `${order.stopLoss ? `SL ₹${order.stopLoss}` : '—'} / ${order.targetPrice ? `T ₹${order.targetPrice}` : '—'}`
+                            : '—'}
+                        </td>
+                        <td style={{ padding: '8px 12px' }}>₹{order.charges.toLocaleString('en-IN')}</td>
+                        <td style={{ padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {order.status}
+                            {order.exitReason ? ` · ${order.exitReason}` : ''}
+                          </span>
+                          {(order.status === 'PENDING' || order.status === 'PARTIALLY_FILLED') && (
+                            <button
+                              type="button"
+                              disabled={working}
+                              onClick={() => void onCancelOrder(order.id)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                height: 26,
+                                padding: '0 8px',
+                                borderRadius: 6,
+                                border: '1px solid var(--border-subtle)',
+                                backgroundColor: 'transparent',
+                                color: 'var(--bearish)',
+                                fontSize: '0.75rem',
+                              }}
+                            >
+                              <X size={12} strokeWidth={1.5} />
+                              Cancel
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </Card>

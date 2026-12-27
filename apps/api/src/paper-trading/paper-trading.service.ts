@@ -102,6 +102,10 @@ export class PaperTradingService {
       fillPrice: doc.fillPrice,
       slippage: doc.slippage,
       charges: doc.charges,
+      stopLoss: doc.stopLoss,
+      targetPrice: doc.targetPrice,
+      trailingSl: doc.trailingSl,
+      exitReason: doc.exitReason,
       status: doc.status,
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
@@ -196,6 +200,10 @@ export class PaperTradingService {
       requestedPrice: number;
       clientOrderId: string;
       feedFreshness?: DataFreshness;
+      stopLoss?: number;
+      targetPrice?: number;
+      trailingSl?: boolean;
+      exitReason?: string;
     },
   ): Promise<PaperOrderDto> {
     this.assertMarketOpen();
@@ -306,6 +314,10 @@ export class PaperTradingService {
               ...(isMarket ? { fillPrice: fill.fillPrice } : {}),
               slippage: fill.slippage,
               charges: fill.charges,
+              stopLoss: payload.stopLoss,
+              targetPrice: payload.targetPrice,
+              trailingSl: Boolean(payload.trailingSl),
+              exitReason: payload.exitReason,
               status: isMarket ? 'FILLED' : 'PENDING',
               reservedAmount: isMarket ? 0 : reservedCash || reservedUnits,
             },
@@ -504,7 +516,13 @@ export class PaperTradingService {
    * through submitOrder, so the stale-quote, daily-risk and holdings rules all apply again.
    * The idempotency key is scoped to the symbol, so the same key on another symbol is a new request.
    */
-  async closePosition(userId: string, accountId: string, symbol: string, idempotencyKey: string): Promise<PaperOrderDto> {
+  async closePosition(
+    userId: string,
+    accountId: string,
+    symbol: string,
+    idempotencyKey: string,
+    exitReason = 'MANUAL_CLOSE',
+  ): Promise<PaperOrderDto> {
     const normalizedSymbol = symbol.toUpperCase().trim();
     const positions = await this.listPositions(userId, accountId);
     const held = positions.find((p) => p.symbol === normalizedSymbol)?.quantity ?? 0;
@@ -521,7 +539,76 @@ export class PaperTradingService {
       quantity: held,
       requestedPrice: quote?.price ?? 0,
       clientOrderId: `close-${normalizedSymbol}-${idempotencyKey}`,
+      exitReason,
     });
+  }
+
+  /**
+   * AI-managed trailing SL & target booking across open positions on live quotes.
+   * Ratchets SL to breakeven at +45% progress to target and locks 70% of profit at +75% progress.
+   */
+  async evaluateTrailingExits(
+    userId: string,
+    accountId: string,
+  ): Promise<{
+    checked: number;
+    updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }>;
+    closed: Array<{ symbol: string; reason: string; exitPrice: number }>;
+  }> {
+    this.assertMarketOpen();
+    const positions = await this.listPositions(userId, accountId);
+    const open = positions.filter((p) => p.quantity > 0);
+    const updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }> = [];
+    const closed: Array<{ symbol: string; reason: string; exitPrice: number }> = [];
+
+    for (const pos of open) {
+      const latestOrder = await this.orderModel
+        .findOne({ accountId: new Types.ObjectId(accountId), symbol: pos.symbol, side: SetupDirection.BUY, status: 'FILLED' })
+        .sort({ createdAt: -1 });
+      if (!latestOrder || (!latestOrder.stopLoss && !latestOrder.targetPrice)) continue;
+
+      const quote = await this.marketData.getQuote(pos.symbol);
+      if (!quote || quote.price <= 0) continue;
+      const ltp = round2(quote.price);
+      const sl = latestOrder.stopLoss;
+      const target = latestOrder.targetPrice;
+
+      if (target && ltp >= target) {
+        await this.closePosition(userId, accountId, pos.symbol, `ai-t-${Date.now()}`, 'AI_TARGET_BOOKED');
+        closed.push({ symbol: pos.symbol, reason: 'AI_TARGET_BOOKED', exitPrice: ltp });
+        continue;
+      }
+      if (sl && ltp <= sl) {
+        await this.closePosition(userId, accountId, pos.symbol, `ai-sl-${Date.now()}`, 'AI_TRAILING_SL_HIT');
+        closed.push({ symbol: pos.symbol, reason: 'AI_TRAILING_SL_HIT', exitPrice: ltp });
+        continue;
+      }
+
+      if (latestOrder.trailingSl && target && target > pos.averagePrice) {
+        const progress = (ltp - pos.averagePrice) / (target - pos.averagePrice);
+        let nextSl = sl ?? 0;
+        let stage = '';
+        if (progress >= 0.75) {
+          const lock70 = round2(pos.averagePrice + 0.7 * (ltp - pos.averagePrice));
+          if (lock70 > nextSl) {
+            nextSl = lock70;
+            stage = 'LOCK_70_PCT_PROFIT';
+          }
+        } else if (progress >= 0.45) {
+          const be = round2(pos.averagePrice);
+          if (be > nextSl) {
+            nextSl = be;
+            stage = 'BREAKEVEN_LOCKED';
+          }
+        }
+        if (stage && nextSl > (sl ?? 0)) {
+          await this.orderModel.updateOne({ _id: latestOrder._id }, { $set: { stopLoss: nextSl } });
+          updatedStops.push({ symbol: pos.symbol, oldSl: sl ?? 0, newSl: nextSl, stage });
+        }
+      }
+    }
+
+    return { checked: open.length, updatedStops, closed };
   }
 
   /** Filled orders of one owned account as CSV (P11). Paper-only; every row is labelled SIMULATED. */
