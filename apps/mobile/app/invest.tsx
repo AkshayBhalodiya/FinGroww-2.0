@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, Vie
 import { IpoDto, MfPortfolioDto, MutualFundDto, PresetScreenerDto, PresetScreenerRunDto } from '@atp/types';
 import { colors, radii, spacing, tints } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
+import { useSession } from '../src/components/ui';
 import { MobileEmptyState, MobileErrorBanner, MobileLoader, SourceBadge, StatusBadge, UnavailableCard, unavailableReason } from '../src/components/MobilePrimitives';
 import { Allocation, BarList } from '../src/components/MobileCharts';
 
@@ -14,6 +15,8 @@ export default function InvestScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // Remount the sections after signing in or out; tab screens otherwise keep the old result.
+  const signedIn = useSession();
 
   async function onRefresh() {
     setRefreshing(true);
@@ -35,9 +38,9 @@ export default function InvestScreen() {
         ))}
       </View>
       {error && <MobileErrorBanner message={error} />}
-      {segment === 'screeners' && <Screeners key={`s${reloadKey}`} onError={setError} />}
-      {segment === 'funds' && <Funds key={`f${reloadKey}`} onError={setError} />}
-      {segment === 'ipo' && <Ipos key={`i${reloadKey}`} onError={setError} />}
+      {segment === 'screeners' && <Screeners key={`s${reloadKey}${signedIn}`} onError={setError} />}
+      {segment === 'funds' && <Funds key={`f${reloadKey}${signedIn}`} onError={setError} />}
+      {segment === 'ipo' && <Ipos key={`i${reloadKey}${signedIn}`} onError={setError} />}
     </ScrollView>
   );
 }

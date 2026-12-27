@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Pressable,
   RefreshControl,
@@ -64,6 +64,10 @@ const scannerOperators: Array<{ value: ScannerCondition['op']; label: string }> 
 export default function WorkspaceScreen() {
   const router = useRouter();
   const [section, setSection] = useState<Section>('watchlists');
+  const params = useLocalSearchParams<{ section?: string }>();
+  useEffect(() => {
+    if (sections.some((s) => s.id === params.section)) setSection(params.section as Section);
+  }, [params.section]);
   const [signedIn, setSignedIn] = useState(false);
   const activePortfolioIdRef = useRef('');
   const [loading, setLoading] = useState(true);
@@ -95,6 +99,10 @@ export default function WorkspaceScreen() {
   const [journalExitPrice, setJournalExitPrice] = useState('');
   const [journalQuantity, setJournalQuantity] = useState('1');
   const [journalNotes, setJournalNotes] = useState('');
+  const [journalCharges, setJournalCharges] = useState('');
+  const [journalStrategy, setJournalStrategy] = useState('');
+  const [journalEmotion, setJournalEmotion] = useState('');
+  const [journalMistake, setJournalMistake] = useState('');
 
   const [news, setNews] = useState<NewsArticleDto[]>([]);
   const [events, setEvents] = useState<MarketEventDto[]>([]);
@@ -361,7 +369,15 @@ export default function WorkspaceScreen() {
         exitPrice,
         quantity,
         notes: journalNotes.trim() || undefined,
+        charges: Number(journalCharges) > 0 ? Number(journalCharges) : undefined,
+        strategyTag: journalStrategy.trim() || undefined,
+        emotionTag: journalEmotion.trim() || undefined,
+        mistakeTag: journalMistake.trim() || undefined,
       });
+      setJournalCharges('');
+      setJournalStrategy('');
+      setJournalEmotion('');
+      setJournalMistake('');
       setJournalSymbol('');
       setJournalEntryPrice('');
       setJournalExitPrice('');
@@ -521,7 +537,9 @@ export default function WorkspaceScreen() {
                       <Text style={styles.secondary}>No symbols in this list yet.</Text>
                     ) : list.items.map((item) => (
                       <View key={item.id} style={styles.listRow}>
-                        <Text style={styles.primaryText}>{item.symbol}</Text>
+                        <Pressable accessibilityRole="link" onPress={() => router.push(`/chart?symbol=${encodeURIComponent(item.symbol)}` as never)}>
+                          <Text style={styles.primaryText}>{item.symbol} ›</Text>
+                        </Pressable>
                         <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${item.symbol}`} onPress={() => void onRemoveWatchlistSymbol(list.id, item.id)}>
                           <Text style={styles.dangerText}>Remove</Text>
                         </Pressable>
@@ -645,6 +663,14 @@ export default function WorkspaceScreen() {
                     <TextInput value={journalExitPrice} onChangeText={setJournalExitPrice} keyboardType="decimal-pad" placeholder="Exit ₹ (optional)" placeholderTextColor={colors.textMuted} style={[styles.input, styles.halfInput]} />
                   </View>
                   <TextInput value={journalQuantity} onChangeText={setJournalQuantity} keyboardType="number-pad" placeholder="Quantity" placeholderTextColor={colors.textMuted} style={styles.input} />
+                  <View style={styles.inputRow}>
+                    <TextInput value={journalCharges} onChangeText={setJournalCharges} keyboardType="decimal-pad" placeholder="Charges ₹" placeholderTextColor={colors.textMuted} style={[styles.input, styles.halfInput]} />
+                    <TextInput value={journalStrategy} onChangeText={setJournalStrategy} placeholder="Strategy tag" placeholderTextColor={colors.textMuted} style={[styles.input, styles.halfInput]} />
+                  </View>
+                  <View style={styles.inputRow}>
+                    <TextInput value={journalEmotion} onChangeText={setJournalEmotion} placeholder="Emotion tag" placeholderTextColor={colors.textMuted} style={[styles.input, styles.halfInput]} />
+                    <TextInput value={journalMistake} onChangeText={setJournalMistake} placeholder="Mistake tag" placeholderTextColor={colors.textMuted} style={[styles.input, styles.halfInput]} />
+                  </View>
                   <TextInput value={journalNotes} onChangeText={setJournalNotes} placeholder="Notes (optional)" placeholderTextColor={colors.textMuted} multiline style={[styles.input, styles.notesInput]} />
                   <Pressable disabled={working} onPress={onCreateJournalEntry} style={[styles.primaryButton, working && styles.disabled]}>
                     <Text style={styles.primaryButtonText}>Save journal entry</Text>
@@ -659,6 +685,17 @@ export default function WorkspaceScreen() {
                       diverging
                       format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')}
                       rows={journalEntries.filter((e) => e.netPnl !== undefined).slice(0, 10).map((e) => ({ label: e.symbol, value: e.netPnl as number, sub: e.direction }))}
+                    />
+                    <Text style={styles.sectionTitle}>Net P&L by strategy tag</Text>
+                    <BarList
+                      diverging
+                      format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')}
+                      rows={Object.entries(
+                        journalEntries.reduce<Record<string, number>>((acc, e) => {
+                          if (e.netPnl !== undefined) acc[e.strategyTag || 'Untagged'] = (acc[e.strategyTag || 'Untagged'] ?? 0) + e.netPnl;
+                          return acc;
+                        }, {}),
+                      ).map(([label, value]) => ({ label, value }))}
                     />
                   </View>
                 )}

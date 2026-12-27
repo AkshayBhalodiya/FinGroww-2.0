@@ -1,62 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Divider, Surface, Text } from 'react-native-paper';
 import { Ionicons } from '@expo/vector-icons';
-import { io } from 'socket.io-client';
-import { MarketOverviewData } from '@atp/types';
 import { colors, radii, spacing, tints } from '@atp/ui-tokens';
-import { mobileApiClient } from '../src/lib/secure-api';
+import { useLiveMarket } from '../src/lib/live';
 import { TelegramBanner } from '../src/components/TelegramBanner';
 import { BarList } from '../src/components/MobileCharts';
 import { HomeSummary } from '../src/components/HomeSummary';
 import { MobileErrorBanner, MobileLoader, SectionHeader, StatusBadge, SurfaceCard, SymbolAvatar } from '../src/components/MobilePrimitives';
 
-declare const process: { env: Record<string, string | undefined> };
-
 export default function HomeScreen() {
   const router = useRouter();
-  const [overview, setOverview] = useState<MarketOverviewData | null>(null);
-  const [connected, setConnected] = useState(false);
+  const { overview, connected, error, reload: fetchOnce } = useLiveMarket();
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchOnce = useCallback(async () => {
-    try {
-      const res = await mobileApiClient.getMarketOverview();
-      setOverview(res.data);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchOnce();
-    const baseUrl = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
-    const socket = io(`${baseUrl}/ws`, {
-      transports: ['websocket', 'polling'],
-      reconnectionDelay: 1000,
-    });
-
-    socket.on('connect', () => setConnected(true));
-    socket.on('disconnect', () => setConnected(false));
-    socket.on('market.overview.updated', (data: MarketOverviewData) => {
-      setOverview(data);
-      setError(null);
-    });
-
-    const poll = setInterval(() => {
-      if (!socket.connected) {
-        void fetchOnce();
-      }
-    }, 1000);
-
-    return () => {
-      clearInterval(poll);
-      socket.disconnect();
-    };
-  }, [fetchOnce]);
+  const openChart = (symbol: string) => router.push(`/chart?symbol=${encodeURIComponent(symbol)}` as never);
 
   async function onRefresh() {
     setRefreshing(true);
@@ -79,6 +37,10 @@ export default function HomeScreen() {
     : 'Waiting for market data';
 
   const shortcuts: { label: string; icon: React.ComponentProps<typeof Ionicons>['name']; route: string }[] = [
+    { label: 'Paper trade', icon: 'wallet-outline', route: '/paper-trading' },
+    { label: 'AI assistant', icon: 'chatbubbles-outline', route: '/assistant' },
+    { label: 'Alerts', icon: 'notifications-outline', route: '/alerts' },
+    { label: 'All tools', icon: 'grid-outline', route: '/more' },
     { label: 'Trade ideas', icon: 'flash-outline', route: '/trade-desk' },
     { label: 'Screeners', icon: 'search-outline', route: '/invest' },
     { label: 'Mutual funds', icon: 'pie-chart-outline', route: '/invest' },
@@ -90,7 +52,7 @@ export default function HomeScreen() {
   ];
 
   const mover = (m: { symbol: string; lastPrice: number; changePercent: number }, up: boolean) => (
-    <View key={m.symbol} style={styles.moverRow}>
+    <Pressable key={m.symbol} accessibilityRole="button" onPress={() => openChart(m.symbol)} style={styles.moverRow}>
       <SymbolAvatar symbol={m.symbol} tone={up ? 'up' : 'down'} />
       <View style={{ flex: 1 }}>
         <Text style={styles.symbol}>{m.symbol}</Text>
@@ -102,7 +64,7 @@ export default function HomeScreen() {
           {m.changePercent}%
         </Text>
       </View>
-    </View>
+    </Pressable>
   );
 
   const heroUp = (mainIndex?.change ?? 0) >= 0;
@@ -141,8 +103,9 @@ export default function HomeScreen() {
         overview && (
           <>
             {mainIndex && (
+              <Pressable onPress={() => openChart('NIFTY')}>
               <SurfaceCard glow style={styles.heroCard}>
-                <Text style={styles.kpiLabel}>NIFTY 50</Text>
+                <Text style={styles.kpiLabel}>NIFTY 50 · tap for chart</Text>
                 <Text style={styles.heroPrice}>{mainIndex.lastPrice.toLocaleString('en-IN')}</Text>
                 <View style={styles.heroRow}>
                   <View style={[styles.pctPill, { backgroundColor: heroUp ? tints.bullish : tints.bearish }]}>
@@ -163,6 +126,7 @@ export default function HomeScreen() {
                   <Text style={[styles.breadthSmall, { color: colors.bearish }]}>{overview.breadth.declines} declining</Text>
                 </View>
               </SurfaceCard>
+              </Pressable>
             )}
 
             <HomeSummary />
@@ -191,13 +155,15 @@ export default function HomeScreen() {
                   {otherIndices.map((idx) => {
                     const up = idx.change >= 0;
                     return (
-                      <Surface key={idx.symbol} style={styles.kpiCard} elevation={1}>
+                      <Pressable key={idx.symbol} onPress={() => openChart(idx.symbol)}>
+                      <Surface style={styles.kpiCard} elevation={1}>
                         <Text style={styles.kpiLabel}>{idx.name}</Text>
                         <Text style={styles.kpiPrice}>{idx.lastPrice.toLocaleString('en-IN')}</Text>
                         <Text style={[styles.kpiChange, { color: up ? colors.bullish : colors.bearish }]}>
                           {up ? '▲ +' : '▼ '}{idx.changePercent}%
                         </Text>
                       </Surface>
+                      </Pressable>
                     );
                   })}
                 </ScrollView>
@@ -232,6 +198,49 @@ export default function HomeScreen() {
                 </View>
               ))}
             </SurfaceCard>
+
+            {overview.topVolume && overview.topVolume.length > 0 && (
+              <>
+                <SectionHeader title="Top volume" />
+                <SurfaceCard style={{ paddingVertical: spacing.sm }}>
+                  {overview.topVolume.map((v) => mover(v, v.changePercent >= 0))}
+                </SurfaceCard>
+              </>
+            )}
+
+            {overview.topSectors && overview.topSectors.length > 0 && (
+              <>
+                <SectionHeader title="Sectors" />
+                <SurfaceCard>
+                  <BarList
+                    diverging
+                    format={(v) => (v >= 0 ? '+' : '') + v.toFixed(2) + '%'}
+                    rows={overview.topSectors.map((x) => ({ label: x.sector, value: x.avgChangePercent, sub: `${x.stockCount} stocks` }))}
+                  />
+                </SurfaceCard>
+              </>
+            )}
+
+            {overview.stocks && overview.stocks.length > 0 && (
+              <>
+                <SectionHeader title={`Heatmap (${overview.stocks.length})`} />
+                <View style={styles.heatmap}>
+                  {[...overview.stocks].sort((a, b) => b.changePercent - a.changePercent).map((st) => (
+                    <Pressable
+                      key={st.symbol}
+                      accessibilityLabel={`${st.symbol} ${st.changePercent} percent`}
+                      onPress={() => openChart(st.symbol)}
+                      style={[styles.heat, { backgroundColor: st.changePercent >= 0 ? tints.bullish : tints.bearish }]}
+                    >
+                      <Text style={styles.heatSymbol} numberOfLines={1}>{st.symbol}</Text>
+                      <Text style={[styles.pctText, { color: st.changePercent >= 0 ? colors.bullish : colors.bearish }]}>
+                        {st.changePercent >= 0 ? '+' : ''}{st.changePercent}%
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
           </>
         )
       )}
@@ -240,6 +249,9 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  heatmap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  heat: { width: '23.5%', flexGrow: 1, paddingVertical: 8, borderRadius: radii.sm, alignItems: 'center' },
+  heatSymbol: { color: colors.textPrimary, fontSize: 11, fontWeight: '800', paddingHorizontal: 2 },
   container: { flex: 1, backgroundColor: colors.bgPrimary },
   content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: 40 },
   statusRow: {

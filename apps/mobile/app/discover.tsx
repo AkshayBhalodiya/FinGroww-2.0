@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { AcademyCourseDto, NewsArticleDto, QuarterlyResultDto } from '@atp/types';
 import { colors, radii, spacing, tints } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
+import { useSession } from '../src/components/ui';
 import { MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
 import { BarList, Meter, SplitBar } from '../src/components/MobileCharts';
 
@@ -15,6 +16,8 @@ export default function DiscoverScreen() {
   const [segment, setSegment] = useState<Segment>('news');
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // Remount the sections after signing in or out; tab screens otherwise keep the old result.
+  const signedIn = useSession();
   const [refreshing, setRefreshing] = useState(false);
 
   function onRefresh() {
@@ -37,9 +40,9 @@ export default function DiscoverScreen() {
         ))}
       </View>
       {error && <MobileErrorBanner message={error} />}
-      {segment === 'news' && <News key={`n${reloadKey}`} onError={setError} />}
-      {segment === 'results' && <Results key={`r${reloadKey}`} onError={setError} />}
-      {segment === 'academy' && <Academy key={`a${reloadKey}`} onError={setError} />}
+      {segment === 'news' && <News key={`n${reloadKey}${signedIn}`} onError={setError} />}
+      {segment === 'results' && <Results key={`r${reloadKey}${signedIn}`} onError={setError} />}
+      {segment === 'academy' && <Academy key={`a${reloadKey}${signedIn}`} onError={setError} />}
     </ScrollView>
   );
 }

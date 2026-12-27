@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { colors, radii, spacing } from '@atp/ui-tokens';
+import { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { AuthSessionSummary } from '@atp/types';
+import { colors } from '@atp/ui-tokens';
 import { clearTokens, mobileApiClient } from '../src/lib/secure-api';
+import { shareTextFile } from '../src/lib/share';
+import { MobileErrorBanner } from '../src/components/MobilePrimitives';
+import { Button, Card, Field, ListRow, Muted, Notice, Row2, Screen, SignInGate, Strong, Toggle, dateTime, useAction, useSession } from '../src/components/ui';
 
 type Consents = Record<string, { granted: boolean; version: string; at: string }>;
+type LoginEvent = { id: string; outcome: string; ipAddress?: string; createdAt: string };
 
 const ITEMS: Array<{ key: string; label: string; hint: string }> = [
   { key: 'terms', label: 'Terms of use', hint: 'Required to use the app.' },
@@ -16,112 +20,159 @@ const ITEMS: Array<{ key: string; label: string; hint: string }> = [
 
 export default function AccountScreen() {
   const router = useRouter();
+  const signedIn = useSession();
+  const { busy, error, message, run, setError } = useAction();
   const [consents, setConsents] = useState<Consents | null>(null);
+  const [sessions, setSessions] = useState<AuthSessionSummary[]>([]);
+  const [history, setHistory] = useState<LoginEvent[]>([]);
+  const [enrol, setEnrol] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [recovery, setRecovery] = useState<string[] | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaPassword, setMfaPassword] = useState('');
   const [password, setPassword] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    mobileApiClient
-      .getConsents()
-      .then((res) => setConsents(res.data))
-      .catch((err) => setError((err as Error).message));
-  }, []);
+  const load = useCallback(async () => {
+    await Promise.all([
+      mobileApiClient.getConsents().then((r) => setConsents(r.data)).catch((err) => setError((err as Error).message)),
+      mobileApiClient.sessions().then((r) => setSessions(r.data)).catch(() => undefined),
+      mobileApiClient.loginHistory().then((r) => setHistory(r.data)).catch(() => undefined),
+    ]);
+  }, [setError]);
 
-  useEffect(load, [load]);
-
-  async function run(action: () => Promise<string | void>) {
-    setError(null);
-    setMessage(null);
-    try {
-      const msg = await action();
-      if (msg) setMessage(msg);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
+  useFocusEffect(
+    useCallback(() => {
+      if (signedIn) void load();
+    }, [signedIn, load]),
+  );
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ gap: spacing.md, paddingBottom: 24 }}>
-      {error && <Text style={styles.error}>{error}</Text>}
-      {message && <Text style={styles.ok}>{message}</Text>}
+    <Screen onRefresh={signedIn ? load : undefined}>
+      <SignInGate signedIn={signedIn} what="account settings">
+        {error && <MobileErrorBanner message={error} />}
+        {message && <Notice tone="success">{message}</Notice>}
 
-      <View style={styles.card}>
-        <Text style={styles.title}>Consents</Text>
-        <Text style={styles.hint}>Every change is recorded with a version and timestamp. You can withdraw any time.</Text>
-        {ITEMS.map((c) => (
-          <View key={c.key} style={styles.row}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>{c.label}</Text>
-              <Text style={styles.hint}>
-                {c.hint} {consents?.[c.key] ? `Updated ${new Date(consents[c.key].at).toLocaleDateString()}` : 'Not recorded yet.'}
-              </Text>
-            </View>
-            <Switch
+        <Card title="Two-factor authentication" subtitle="Protect sign-in with an authenticator app (TOTP).">
+          <Button
+            small variant="secondary" icon="shield-checkmark-outline" label="Set up 2FA" disabled={busy}
+            onPress={() => void run(async () => {
+              setEnrol((await mobileApiClient.enrolMfa()).data);
+              setRecovery(null);
+              return 'Add the key to your authenticator app, then confirm with a 6-digit code.';
+            })}
+          />
+          {enrol && (
+            <>
+              <Muted>Manual key (long-press to copy)</Muted>
+              <Field value={enrol.secret} multiline selectTextOnFocus />
+              <Field label="6-digit code" value={mfaCode} onChangeText={setMfaCode} keyboardType="number-pad" />
+              <Button label="Confirm & enable" disabled={busy || !mfaCode.trim()} onPress={() => void run(async () => {
+                setRecovery((await mobileApiClient.confirmMfa(mfaCode.trim())).data.recoveryCodes);
+                setEnrol(null);
+                setMfaCode('');
+                return '2FA enabled. Save your recovery codes now.';
+              })} />
+            </>
+          )}
+          {recovery && (
+            <>
+              <Strong>Recovery codes (shown once)</Strong>
+              <Field value={recovery.join('\n')} multiline selectTextOnFocus />
+              <Button small variant="secondary" label="Share / save codes" onPress={() => void run(async () => {
+                await shareTextFile('recovery-codes.txt', recovery.join('\n'), 'text/plain');
+              })} />
+            </>
+          )}
+          <Muted>To turn 2FA off or get new recovery codes, enter a current code.</Muted>
+          <Field label="Password (to disable)" value={mfaPassword} onChangeText={setMfaPassword} secureTextEntry />
+          {!enrol && <Field label="Authenticator code" value={mfaCode} onChangeText={setMfaCode} keyboardType="number-pad" />}
+          <Row2>
+            <Button flex small variant="sell" label="Disable 2FA" disabled={busy || !mfaPassword || !mfaCode.trim()} onPress={() => void run(async () => {
+              await mobileApiClient.disableMfa(mfaPassword, mfaCode.trim());
+              setMfaPassword('');
+              setMfaCode('');
+              return '2FA disabled.';
+            })} />
+            <Button flex small variant="secondary" label="New recovery codes" disabled={busy || !mfaCode.trim()} onPress={() => void run(async () => {
+              setRecovery((await mobileApiClient.regenerateMfaRecovery(mfaCode.trim())).data.recoveryCodes);
+              setMfaCode('');
+              return 'New recovery codes created; the old ones no longer work.';
+            })} />
+          </Row2>
+        </Card>
+
+        <Card title="Consents" subtitle="Each change is recorded with a version and timestamp. You can withdraw any time.">
+          {ITEMS.map((c) => (
+            <Toggle
+              key={c.key}
+              label={c.label}
+              hint={`${c.hint} ${consents?.[c.key] ? `Updated ${new Date(consents[c.key].at).toLocaleDateString()}` : 'Not recorded yet.'}`}
               value={Boolean(consents?.[c.key]?.granted)}
-              onValueChange={(v) => run(async () => { setConsents((await mobileApiClient.setConsent(c.key, v)).data); })}
+              onChange={(v) => void run(async () => {
+                setConsents((await mobileApiClient.setConsent(c.key, v)).data);
+              })}
             />
-          </View>
-        ))}
-      </View>
+          ))}
+        </Card>
 
-      <View style={styles.card}>
-        <Text style={styles.title}>Security</Text>
-        <Pressable
-          style={styles.button}
-          onPress={() =>
-            run(async () => {
-              const res = await mobileApiClient.logoutAll();
-              await clearTokens();
-              router.replace('/login');
-              return `Signed out of ${res.data.revokedSessions} session(s).`;
-            })
-          }
-        >
-          <Text style={styles.buttonText}>Sign out of all devices</Text>
-        </Pressable>
-      </View>
+        <Card title="Your data">
+          <Button small variant="secondary" icon="download-outline" label="Export my data (JSON)" disabled={busy} onPress={() => void run(async () => {
+            const res = await mobileApiClient.exportMyData();
+            await shareTextFile(`my-data-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(res.data, null, 2), 'application/json');
+          })} />
+          <Button small variant="secondary" icon="download-outline" label="Export journal (CSV)" disabled={busy} onPress={() => void run(async () => {
+            const res = await mobileApiClient.exportJournalCsv();
+            await shareTextFile(res.data.filename, res.data.content, res.data.contentType);
+          })} />
+        </Card>
 
-      <View style={styles.card}>
-        <Text style={styles.title}>Delete account</Text>
-        <Text style={styles.hint}>Confirm with your password. Staff process the request after retention checks; you can cancel until then.</Text>
-        <TextInput placeholder="Password" placeholderTextColor={colors.textMuted} secureTextEntry value={password} onChangeText={setPassword} style={styles.input} />
-        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <Pressable
-            disabled={!password}
-            style={[styles.button, { backgroundColor: colors.bearish, opacity: password ? 1 : 0.5 }]}
-            onPress={() =>
-              run(async () => {
-                const res = await mobileApiClient.requestAccountDeletion(password);
-                setPassword('');
-                return `Deletion requested ${new Date(res.data.deletionRequestedAt).toLocaleString()}.`;
-              })
-            }
-          >
-            <Text style={styles.buttonText}>Request deletion</Text>
-          </Pressable>
-          <Pressable
-            style={styles.button}
-            onPress={() => run(async () => { await mobileApiClient.cancelAccountDeletion(); return 'Deletion request cancelled.'; })}
-          >
-            <Text style={styles.buttonText}>Cancel request</Text>
-          </Pressable>
-        </View>
-      </View>
-    </ScrollView>
+        <Card title="Active sessions">
+          {sessions.length === 0 && <Muted>No active sessions found.</Muted>}
+          {sessions.map((s) => (
+            <ListRow
+              key={s.id}
+              title={s.deviceName || s.userAgent || 'Unknown device'}
+              subtitle={`${s.ipAddress ?? 'Unknown IP'} · ${dateTime(s.createdAt)}`}
+              right={<Button small variant="secondary" label="Revoke" disabled={busy} onPress={() => void run(async () => {
+                await mobileApiClient.revokeSession(s.id);
+                setSessions((all) => all.filter((x) => x.id !== s.id));
+                return 'Session revoked.';
+              })} />}
+            />
+          ))}
+          <Button variant="secondary" label="Sign out of all devices" disabled={busy} onPress={() => void run(async () => {
+            await mobileApiClient.logoutAll();
+            await clearTokens();
+            router.replace('/login');
+          })} />
+        </Card>
+
+        <Card title="Login history">
+          {history.length === 0 && <Muted>No sign-in attempts recorded yet.</Muted>}
+          {history.slice(0, 15).map((e) => (
+            <ListRow
+              key={e.id}
+              title={e.outcome}
+              subtitle={`${e.ipAddress ?? 'Unknown IP'} · ${dateTime(e.createdAt)}`}
+              right={<Strong color={e.outcome === 'SUCCESS' ? colors.bullish : colors.bearish}>{e.outcome === 'SUCCESS' ? '✓' : '✕'}</Strong>}
+            />
+          ))}
+        </Card>
+
+        <Card title="Delete account" subtitle="Staff process the request after retention checks; you can cancel until then.">
+          <Field label="Confirm with password" value={password} onChangeText={setPassword} secureTextEntry />
+          <Row2>
+            <Button flex variant="sell" label="Request deletion" disabled={busy || !password} onPress={() => void run(async () => {
+              const res = await mobileApiClient.requestAccountDeletion(password);
+              setPassword('');
+              return `Deletion requested ${dateTime(res.data.deletionRequestedAt)}.`;
+            })} />
+            <Button flex variant="secondary" label="Cancel request" disabled={busy} onPress={() => void run(async () => {
+              await mobileApiClient.cancelAccountDeletion();
+              return 'Deletion request cancelled.';
+            })} />
+          </Row2>
+        </Card>
+      </SignInGate>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.lg, backgroundColor: colors.bgPrimary },
-  card: { backgroundColor: colors.bgSurface, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.borderSubtle, padding: spacing.lg, gap: 8 },
-  title: { color: colors.textPrimary, fontSize: 16, fontWeight: '800' },
-  label: { color: colors.textPrimary, fontWeight: '700' },
-  hint: { color: colors.textSecondary, fontSize: 12 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 6 },
-  input: { backgroundColor: colors.bgElevated, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: radii.md, color: colors.textPrimary, padding: spacing.md },
-  button: { backgroundColor: colors.brandPrimary, padding: spacing.md, borderRadius: radii.full, alignItems: 'center', alignSelf: 'flex-start' },
-  buttonText: { color: '#FFFFFF', fontWeight: '600' },
-  error: { color: '#FFB4C0' },
-  ok: { color: colors.bullish },
-});

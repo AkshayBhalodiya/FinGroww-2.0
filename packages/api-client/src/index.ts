@@ -110,18 +110,22 @@ export function createClientOrderId(): string {
 export interface ApiClientConfig {
   baseUrl: string;
   getAccessToken?: () => Promise<string | null> | string | null;
+  /** Called on a 401. Resolve true after saving a new access token to have the request sent once more. */
+  onUnauthorized?: () => Promise<boolean>;
 }
 
 export class AtpApiClient {
   private readonly baseUrl: string;
   private readonly getAccessToken?: ApiClientConfig['getAccessToken'];
+  private readonly onUnauthorized?: ApiClientConfig['onUnauthorized'];
 
   constructor(config: ApiClientConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
     this.getAccessToken = config.getAccessToken;
+    this.onUnauthorized = config.onUnauthorized;
   }
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<ApiSuccessResponse<T>> {
+  private async request<T>(path: string, init: RequestInit = {}, retried = false): Promise<ApiSuccessResponse<T>> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(init.headers as Record<string, string> | undefined),
@@ -135,6 +139,10 @@ export class AtpApiClient {
     }
 
     const response = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    const credentialRoute = /\/auth\/(login|register|refresh|verify-otp|forgot-password|reset-password)$/.test(path);
+    if (response.status === 401 && !retried && !credentialRoute && this.onUnauthorized && (await this.onUnauthorized())) {
+      return this.request<T>(path, init, true);
+    }
     const json = (await response.json()) as ApiSuccessResponse<T> | ApiErrorResponse;
     if (!response.ok) {
       const errBody = json as ApiErrorResponse;

@@ -1,348 +1,238 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
-import {
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { Button, Surface, TextInput } from 'react-native-paper';
-import { Ionicons } from '@expo/vector-icons';
-import { SetupCategory, SetupDirection, SetupItem, TradeMode } from '@atp/types';
-import { colors, radii, spacing, tints } from '@atp/ui-tokens';
+import { View } from 'react-native';
+import { SetupCategory, SetupDirection, SetupItem, SetupPerformanceReportDto, TradeMode } from '@atp/types';
+import { colors, spacing } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
-import {
-  Chip,
-  MobileEmptyState,
-  MobileErrorBanner,
-  MobileLoader,
-  StatusBadge,
-} from '../src/components/MobilePrimitives';
 import { TradePlan } from '../src/components/MobileCharts';
+import { MobileEmptyState, MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
+import {
+  Button, Card, Choices, Field, ListRow, Metrics, Muted, Notice, Row2, Screen, Sheet, Strong, Toggle,
+  inr, pnlColor, useAction, useSession,
+} from '../src/components/ui';
 
-const categories: Array<{ label: string; value?: SetupCategory }> = [
-  { label: 'All', value: undefined },
-  { label: 'Stocks', value: SetupCategory.STOCKS },
-  { label: 'Index Opt', value: SetupCategory.INDEX_OPTIONS },
-  { label: 'Swing', value: SetupCategory.SWING },
+type Tab = 'ALL' | SetupCategory | 'SAVED' | 'RESULTS';
+
+const tabs: Array<{ value: Tab; label: string }> = [
+  { value: 'ALL', label: 'All setups' },
+  { value: SetupCategory.STOCKS, label: 'Stocks' },
+  { value: SetupCategory.INDEX_OPTIONS, label: 'Index options' },
+  { value: SetupCategory.STOCK_OPTIONS, label: 'Stock options' },
+  { value: SetupCategory.SWING, label: 'Swing' },
+  { value: SetupCategory.POSITIONAL, label: 'Positional' },
+  { value: 'SAVED', label: 'Saved' },
+  { value: 'RESULTS', label: 'Results & accuracy' },
 ];
 
 export default function TradeDeskScreen() {
   const router = useRouter();
+  const signedIn = useSession();
+  const { busy, error, message, run, setError, setMessage } = useAction();
+  const [tab, setTab] = useState<Tab>('ALL');
   const [setups, setSetups] = useState<SetupItem[]>([]);
-  const [category, setCategory] = useState<SetupCategory | undefined>(undefined);
+  const [report, setReport] = useState<SetupPerformanceReportDto | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [direction, setDirection] = useState<'ALL' | SetupDirection>('ALL');
+  const [sortBy, setSortBy] = useState<'SCORE' | 'RR'>('SCORE');
+  const [search, setSearch] = useState('');
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [selected, setSelected] = useState<SetupItem | null>(null);
+  const [mode, setMode] = useState<TradeMode>(TradeMode.PAPER);
   const [quantity, setQuantity] = useState('10');
-  const [applying, setApplying] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [ack, setAck] = useState(false);
+  const autoScanned = useRef(false);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
-  const loadSetups = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
-      const res = await mobileApiClient.listSetups({ category });
-      setSetups(res.data);
-      setError(null);
+      if (tab === 'RESULTS') {
+        const res = await mobileApiClient.getSetupPerformance();
+        if (tabRef.current === tab) setReport(res.data);
+      } else {
+        const res = await (tab === 'SAVED'
+          ? mobileApiClient.listSavedSetups()
+          : mobileApiClient.listSetups({ category: tab === 'ALL' ? undefined : tab }));
+        if (tabRef.current === tab) setSetups(res.data);
+        return res.data;
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [category]);
+  }, [tab, setError]);
+
+  const scan = useCallback(async () => {
+    setScanning(true);
+    await run(async () => {
+      const r = (await mobileApiClient.scanLiveSetups()).data;
+      await load();
+      return `Tested ${r.scanned} F&O stocks: ${r.found} confirmed setups (${r.buyCount} buy, ${r.sellCount} sell${r.swingCount !== undefined ? `, ${r.swingCount} swing` : ''}).`;
+    });
+    setScanning(false);
+  }, [load, run]);
 
   useEffect(() => {
     setLoading(true);
-    void loadSetups();
-  }, [loadSetups]);
+    setSetups([]);
+    setError(null);
+    setMessage(null);
+    void load().then((data) => {
+      // Same as web: with no live scanner output yet, run one scan automatically.
+      if (tab === 'ALL' && signedIn && !autoScanned.current && data && !data.some((s) => s.source === 'LIVE_STRATEGY_SCANNER')) {
+        autoScanned.current = true;
+        void scan();
+      }
+    });
+  }, [tab, signedIn, load, scan, setError, setMessage]);
 
-  async function onRefresh() {
-    setRefreshing(true);
-    await loadSetups();
-    setRefreshing(false);
+  const q = search.trim().toUpperCase();
+  const shown = setups
+    .filter((s) => (direction === 'ALL' || s.direction === direction) && (!q || s.symbol.toUpperCase().includes(q)))
+    .sort((a, b) => (sortBy === 'RR' ? b.riskReward - a.riskReward : b.score - a.score));
+
+  function open(setup: SetupItem) {
+    if (!signedIn) {
+      router.push('/login');
+      return;
+    }
+    setAck(false);
+    setSelected(setup);
   }
 
-  async function onConfirmApply() {
-    if (!selected) return;
-    setApplying(true);
-    setError(null);
-    try {
-      const res = await mobileApiClient.applySetup(selected.id, {
-        mode: TradeMode.PAPER,
-        quantity: Math.max(1, Number(quantity) || 1),
-        userAcknowledgedRisk: true,
-        idempotencyKey: `${selected.id}-mob-${Date.now()}`,
-      });
-      setStatusMessage(`Applied ${selected.symbol} (${res.data.mode}, no broker order placed)`);
-      setSelected(null);
-    } catch (err) {
-      setError((err as Error).message);
-      setSelected(null);
-    } finally {
-      setApplying(false);
-    }
+  function apply() {
+    const setup = selected;
+    const qty = Number(quantity);
+    if (!setup || !Number.isInteger(qty) || qty < 1) return;
+    setSelected(null);
+    void run(async () => {
+      const r = (await mobileApiClient.applySetup(setup.id, {
+        mode,
+        quantity: qty,
+        userAcknowledgedRisk: ack,
+        idempotencyKey: `${setup.id}-mob-${Date.now()}`,
+      })).data;
+      return `Added ${setup.symbol} to My Trades (${r.mode}, no broker order placed).`;
+    });
   }
 
   return (
-    <View style={styles.root}>
-      <Pressable onPress={() => router.push('/paper-trading')}>
-        <Surface style={styles.paperTerminalLink} elevation={1}>
-          <View>
-            <Text style={styles.paperTerminalTitle}>Paper trading terminal</Text>
-            <Text style={styles.paperTerminalSubtitle}>Practice with virtual funds · no live orders</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.brandPrimaryHover} />
-        </Surface>
-      </Pressable>
+    <Screen onRefresh={load}>
+      <Row2>
+        <Button flex small variant="secondary" icon="wallet-outline" label="Paper" onPress={() => router.push('/paper-trading')} />
+        <Button flex small variant="secondary" icon="briefcase-outline" label="My trades" onPress={() => router.push('/my-trades' as never)} />
+        <Button flex small icon="radio-outline" label={scanning ? 'Scanning...' : 'Scan live'} disabled={scanning || !signedIn} onPress={() => void scan()} />
+      </Row2>
+      <Choices<Tab> scroll value={tab} onChange={setTab} options={tabs} />
+      {error && <MobileErrorBanner message={error} onRetry={load} />}
+      {message && <Notice tone="success">{message}</Notice>}
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.chipsScroll}
-        contentContainerStyle={styles.chipsRow}
-      >
-        {categories.map((c) => (
-          <Chip
-            key={c.label}
-            label={c.label}
-            active={category === c.value}
-            onPress={() => setCategory(c.value)}
-          />
-        ))}
-      </ScrollView>
-
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.brandPrimary} />
-        }
-      >
-        {statusMessage && (
-          <View style={styles.successBanner}>
-            <Text style={styles.successText}>{statusMessage}</Text>
-          </View>
-        )}
-        {error && <MobileErrorBanner message={error} onRetry={loadSetups} />}
-
-        {loading ? (
-          <MobileLoader label="Loading AI Trade Desk setups..." />
-        ) : setups.length === 0 ? (
-          <MobileEmptyState
-            title="No active setups"
-            description="Try another category or pull down to refresh."
-          />
+      {tab === 'RESULTS' ? (
+        loading || !report ? (
+          loading ? <MobileLoader label="Evaluating setup accuracy..." /> : null
         ) : (
-          setups.map((s) => {
-            const isBuy = s.direction === SetupDirection.BUY;
-            return (
-              <Surface key={s.id} style={styles.card} elevation={1}>
-                <View style={styles.header}>
-                  <View style={styles.titleGroup}>
-                    <Text style={styles.title}>{s.symbol}</Text>
-                    <StatusBadge
-                      label={`${s.direction} • ${s.timeframe}`}
-                      tone={isBuy ? 'bullish' : 'bearish'}
-                    />
-                  </View>
-                  <Text style={styles.score}>{s.score}/100</Text>
-                </View>
-
-                <Text style={styles.strategy}>{s.strategyType}</Text>
-
-                <View style={styles.levelsGrid}>
-                  <View style={styles.levelBox}>
-                    <Text style={styles.levelLabel}>ENTRY</Text>
-                    <Text style={styles.levelValue}>
-                      {s.entryZone.min}-{s.entryZone.max}
-                    </Text>
-                  </View>
-                  <View style={styles.levelBox}>
-                    <Text style={styles.levelLabel}>STOP</Text>
-                    <Text style={[styles.levelValue, { color: colors.bearish }]}>{s.stopLoss}</Text>
-                  </View>
-                  <View style={styles.levelBox}>
-                    <Text style={styles.levelLabel}>R:R</Text>
-                    <Text style={[styles.levelValue, { color: colors.bullish }]}>
-                      {s.riskReward}:1
-                    </Text>
-                  </View>
-                </View>
-
-                <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />
-
-                {s.rationale[0] && <Text style={styles.rationale}>• {s.rationale[0]}</Text>}
-                <Text style={styles.invalidation}>Invalidation: {s.invalidationCondition}</Text>
-
-                <View style={styles.footer}>
-                  <Text style={styles.freshness}>
-                    {s.freshness} • {s.source}
-                  </Text>
-                  <Button
-                    mode="contained"
-                    compact
-                    buttonColor={colors.brandPrimary}
-                    textColor="#ffffff"
-                    onPress={() => setSelected(s)}
-                    style={styles.applyBtn}
-                    labelStyle={styles.applyText}
-                  >
-                    Apply Setup
-                  </Button>
-                </View>
-              </Surface>
-            );
-          })
-        )}
-      </ScrollView>
-
-      <Modal visible={Boolean(selected)} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <Surface style={styles.modalCard} elevation={4}>
-            <Text style={styles.modalTitle}>Apply {selected?.symbol}</Text>
-            <Text style={styles.modalSub}>
-              Paper / Tracking mode only — never places a live broker order.
-            </Text>
-            <TextInput
-              mode="outlined"
-              label="Quantity"
-              value={quantity}
-              onChangeText={setQuantity}
-              keyboardType="number-pad"
-              outlineColor={colors.borderSubtle}
-              activeOutlineColor={colors.brandPrimary}
-              textColor={colors.textPrimary}
-              style={{ backgroundColor: colors.bgPrimary }}
+          <>
+            <Metrics
+              items={[
+                { label: `${report.intradayBacktest.timeframe} win rate`, value: `${report.intradayBacktest.winRatePercent}%` },
+                { label: 'Wins / losses', value: `${report.intradayBacktest.wins}W / ${report.intradayBacktest.losses}L` },
+                { label: 'Open', value: String(report.intradayBacktest.open) },
+                { label: 'Published win rate', value: report.overall.resolvedSignals > 0 ? `${report.overall.winRatePercent}%` : `${report.overall.totalSignals} active` },
+                { label: 'Avg return', value: `${report.intradayBacktest.avgReturnPercent}%`, color: pnlColor(report.intradayBacktest.avgReturnPercent) },
+              ]}
             />
-            <View style={styles.modalActions}>
-              <Button
-                mode="outlined"
-                onPress={() => setSelected(null)}
-                textColor={colors.textSecondary}
-                style={[styles.modalBtn, { borderColor: colors.borderSubtle }]}
-              >
-                Cancel
-              </Button>
-              <Button
-                mode="contained"
-                onPress={onConfirmApply}
-                loading={applying}
-                disabled={applying}
-                buttonColor={colors.brandPrimary}
-                textColor="#ffffff"
-                style={styles.modalBtn}
-              >
-                Confirm Paper Trade
-              </Button>
-            </View>
-          </Surface>
-        </View>
-      </Modal>
-    </View>
+            <Card title="Accuracy breakdown" subtitle={`${report.intradayBacktest.symbolsTested} F&O stocks · ${report.intradayBacktest.lookbackDays} days`}>
+              {[report.intraday, report.swing, ...report.byCategory].map((b) => (
+                <ListRow
+                  key={b.label}
+                  title={b.label}
+                  subtitle={`${b.wins}W · ${b.losses}L · ${b.pending} pending · avg ${b.avgReturnPercent}%`}
+                  right={<Strong>{b.winRatePercent}%</Strong>}
+                />
+              ))}
+            </Card>
+            <Card title="Recent backtest trades">
+              {report.intradayBacktest.recentTrades.map((t, i) => (
+                <ListRow
+                  key={`${t.symbol}-${i}`}
+                  title={`${t.symbol} · ${t.direction}`}
+                  subtitle={`Entry ${inr(t.entryPrice)}${t.exitPrice !== undefined ? ` → ${inr(t.exitPrice)}` : ''} · ${t.outcome}`}
+                  right={<Strong color={pnlColor(t.returnPercent)}>{t.returnPercent}%</Strong>}
+                />
+              ))}
+            </Card>
+          </>
+        )
+      ) : (
+        <>
+          <Field placeholder="Filter by symbol" value={search} onChangeText={setSearch} autoCapitalize="characters" autoCorrect={false} />
+          <Choices<'ALL' | SetupDirection>
+            value={direction}
+            onChange={setDirection}
+            options={[{ value: 'ALL', label: 'All' }, { value: SetupDirection.BUY, label: 'Buy' }, { value: SetupDirection.SELL, label: 'Sell' }]}
+          />
+          <Choices<'SCORE' | 'RR'> value={sortBy} onChange={setSortBy} options={[{ value: 'SCORE', label: 'Highest score' }, { value: 'RR', label: 'Best R:R' }]} />
+
+          {loading ? (
+            <MobileLoader label="Loading setups..." />
+          ) : shown.length === 0 ? (
+            <MobileEmptyState
+              title={tab === 'SAVED' ? 'Nothing saved yet' : 'No active setups'}
+              description={tab === 'SAVED' ? 'Tap Save on a setup to keep it here.' : 'Try another filter or run a live scan.'}
+            />
+          ) : (
+            shown.map((s) => (
+              <Card key={s.id}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
+                  <Strong>{s.symbol}</Strong>
+                  <StatusBadge label={`${s.direction} · ${s.timeframe}`} tone={s.direction === SetupDirection.BUY ? 'bullish' : 'bearish'} />
+                  <Strong color={colors.info}>{s.score}/100</Strong>
+                </View>
+                <Muted>{s.strategyType} · Entry {s.entryZone.min}–{s.entryZone.max} · SL {s.stopLoss} · R:R {s.riskReward}:1</Muted>
+                <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />
+                {expanded === s.id && (
+                  <>
+                    {s.rationale.map((line, i) => <Muted key={i}>• {line}</Muted>)}
+                    <Muted color={colors.warning}>Invalidation: {s.invalidationCondition}</Muted>
+                    {s.legs?.map((leg, i) => (
+                      <Muted key={i}>
+                        Leg: {leg.side} {leg.symbol}{leg.indicativePremium !== undefined ? ` @ ~${leg.indicativePremium}` : ''} · lot {leg.lotSize}
+                      </Muted>
+                    ))}
+                  </>
+                )}
+                <Muted>{s.freshness} · {s.source}</Muted>
+                <Row2>
+                  <Button flex small label="Apply" disabled={busy} onPress={() => open(s)} />
+                  <Button flex small variant="secondary" label={expanded === s.id ? 'Less' : 'Details'} onPress={() => setExpanded(expanded === s.id ? null : s.id)} />
+                  <Button flex small variant="secondary" label="Chart" onPress={() => router.push(`/chart?symbol=${encodeURIComponent(s.symbol.split(' ')[0])}` as never)} />
+                </Row2>
+                <Row2>
+                  <Button flex small variant="secondary" icon="bookmark-outline" label="Save" disabled={busy || !signedIn || tab === 'SAVED'} onPress={() => void run(async () => {
+                    await mobileApiClient.saveSetup(s.id);
+                    return `Saved ${s.symbol}.`;
+                  })} />
+                  <Button flex small variant="secondary" icon="close" label="Dismiss" disabled={busy || !signedIn} onPress={() => void run(async () => {
+                    await mobileApiClient.dismissSetup(s.id);
+                    setSetups((all) => all.filter((x) => x.id !== s.id));
+                  })} />
+                </Row2>
+              </Card>
+            ))
+          )}
+        </>
+      )}
+
+      <Sheet visible={selected !== null} title={`Apply ${selected?.symbol ?? ''}`} onClose={() => setSelected(null)}>
+        <Muted>Paper or tracking only. No live broker order is ever placed.</Muted>
+        <Choices<TradeMode> label="Mode" value={mode} onChange={setMode} options={[{ value: TradeMode.PAPER, label: 'Paper' }, { value: TradeMode.TRACKING, label: 'Tracking' }]} />
+        <Field label="Quantity" value={quantity} onChangeText={setQuantity} keyboardType="number-pad" />
+        <Toggle label="I understand the risk" hint="Setups can fail; the stop loss is not guaranteed." value={ack} onChange={setAck} />
+        <Button label="Confirm" disabled={!ack || busy || !(Number(quantity) >= 1)} onPress={apply} />
+        <Button variant="secondary" label="Cancel" onPress={() => setSelected(null)} />
+      </Sheet>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bgPrimary },
-  paperTerminalLink: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.md,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  paperTerminalTitle: { color: colors.textPrimary, fontSize: 13, fontWeight: '800' },
-  paperTerminalSubtitle: { color: colors.textSecondary, fontSize: 12, marginTop: 3 },
-  paperTerminalArrow: { color: colors.brandPrimary, fontSize: 24, fontWeight: '700' },
-  chipsScroll: { maxHeight: 54, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
-  chipsRow: { paddingHorizontal: spacing.lg, paddingVertical: 10, gap: 8, alignItems: 'center' },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
-  chipActive: { backgroundColor: tints.brand, borderColor: colors.brandPrimary },
-  chipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: '#FFFFFF' },
-  container: { flex: 1 },
-  content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: 32 },
-  card: {
-    backgroundColor: colors.bgSurface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-    gap: 10,
-  },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  titleGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { color: colors.textPrimary, fontSize: 17, fontWeight: '800' },
-  score: { color: colors.info, fontSize: 13, fontWeight: '700' },
-  strategy: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
-  levelsGrid: { flexDirection: 'row', gap: 8 },
-  levelBox: {
-    flex: 1,
-    backgroundColor: colors.bgElevated,
-    borderRadius: radii.md,
-    padding: 8,
-    gap: 2,
-  },
-  levelLabel: { color: colors.textMuted, fontSize: 11, fontWeight: '700' },
-  levelValue: { color: colors.textPrimary, fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  rationale: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
-  invalidation: { color: colors.warning, fontSize: 12 },
-  footer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
-  freshness: { color: colors.textMuted, fontSize: 12 },
-  applyBtn: {
-    backgroundColor: colors.brandPrimary,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: radii.full,
-  },
-  applyText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  successBanner: {
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: 'rgba(45, 212, 160, 0.14)',
-    borderWidth: 1,
-    borderColor: colors.bullish,
-  },
-  successText: { color: colors.bullish, fontSize: 13, fontWeight: '600' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
-  modalCard: {
-    backgroundColor: colors.bgSurface,
-    borderTopLeftRadius: radii.lg,
-    borderTopRightRadius: radii.lg,
-    padding: spacing.xl,
-    gap: spacing.md,
-    borderTopWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
-  modalTitle: { color: colors.textPrimary, fontSize: 18, fontWeight: '800' },
-  modalSub: { color: colors.textSecondary, fontSize: 13 },
-  input: {
-    backgroundColor: colors.bgElevated,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.md,
-    color: colors.textPrimary,
-    padding: spacing.md,
-  },
-  modalActions: { flexDirection: 'row', gap: 10 },
-  modalBtn: { flex: 1, paddingVertical: 12, borderRadius: radii.full, alignItems: 'center' },
-  cancelBtn: { backgroundColor: colors.bgElevated },
-  confirmBtn: { backgroundColor: colors.bullish },
-  cancelText: { color: colors.textPrimary, fontWeight: '700' },
-  confirmText: { color: '#FFFFFF', fontWeight: '700' },
-});

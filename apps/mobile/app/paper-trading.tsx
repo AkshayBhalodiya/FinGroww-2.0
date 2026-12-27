@@ -1,433 +1,716 @@
-import { useCallback, useRef, useState } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupDirection } from '@atp/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { View } from 'react-native';
+import { io } from 'socket.io-client';
+import { PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
-import { colors, radii, spacing, tints } from '@atp/ui-tokens';
-import { getAccessToken, mobileApiClient } from '../src/lib/secure-api';
+import { colors, spacing } from '@atp/ui-tokens';
+import { apiBaseUrl, getAccessToken, mobileApiClient, storage } from '../src/lib/secure-api';
+import { useLiveMarket } from '../src/lib/live';
+import { shareTextFile } from '../src/lib/share';
 import { BarList, SplitBar } from '../src/components/MobileCharts';
 import { MobileEmptyState, MobileErrorBanner, MobileLoader } from '../src/components/MobilePrimitives';
+import {
+  Button, Card, Choices, Field, ListRow, Metrics, Muted, Notice, Row2, Screen, Sheet, SignInGate, Strong, Toggle,
+  dateTime, inr, pnlColor, signedInr, useAction, useSession,
+} from '../src/components/ui';
+
+type Segment = 'STOCK' | 'OPTION' | 'FUTURE';
+type View_ = 'TRADE' | 'POSITIONS' | 'HISTORY';
+type MarketStatus = { open: boolean; sessionLabel: string; reason: string };
+type Contracts = { atmStrike: number; strikeStep: number; lotSize: number; optionExpiries: string[]; futureExpiries: string[] };
+type Fill = { id: string; orderId: string; cashDelta: number; charges: number };
+
+const AUTO_KEY = 'atp_paper_auto_trade';
+const ESTIMATE_NOTE = 'Estimated from index level and India VIX (not a market price)';
 
 export default function PaperTradingScreen() {
   const router = useRouter();
+  const signedIn = useSession();
+  const params = useLocalSearchParams<{ symbol?: string }>();
+  const { overview } = useLiveMarket();
+  const { busy, error, message, run, setError, setMessage } = useAction();
+
+  const [view, setView] = useState<View_>('TRADE');
+  const [loading, setLoading] = useState(true);
   const [accounts, setAccounts] = useState<PaperAccountDto[]>([]);
   const [account, setAccount] = useState<PaperAccountDto | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [positions, setPositions] = useState<PaperPositionDto[]>([]);
+  const [fills, setFills] = useState<Fill[]>([]);
+  const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
+  const [aiSetups, setAiSetups] = useState<SetupItem[]>([]);
+  const [sessionStream, setSessionStream] = useState<string | null>(null);
+
+  const [segment, setSegment] = useState<Segment>('STOCK');
+  const [underlying, setUnderlying] = useState<'NIFTY' | 'BANKNIFTY'>('NIFTY');
+  const [contracts, setContracts] = useState<Contracts | null>(null);
+  const [expiry, setExpiry] = useState('');
+  const [strike, setStrike] = useState('');
+  const [optionType, setOptionType] = useState<'CE' | 'PE'>('CE');
+  const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
   const [symbol, setSymbol] = useState('RELIANCE');
   const [quantity, setQuantity] = useState('10');
-  const [referencePrice, setReferencePrice] = useState('');
-  const [signedIn, setSignedIn] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const pendingOrderRequest = useRef<{ fingerprint: string; clientOrderId: string } | null>(null);
+  const [price, setPrice] = useState('');
+  const [priceTouched, setPriceTouched] = useState(false);
+  const [quoteMeta, setQuoteMeta] = useState<string | null>(null);
+  const [stopLoss, setStopLoss] = useState('');
+  const [targetPrice, setTargetPrice] = useState('');
+  const [trailingSl, setTrailingSl] = useState(true);
 
-  const loadAccountData = useCallback(async (accountId?: string) => {
-    const accountResponse = await mobileApiClient.listPaperAccounts();
-    setAccounts(accountResponse.data);
-    const selected = accountResponse.data.find((item) => item.id === accountId) ?? accountResponse.data[0];
+  const [autoTrade, setAutoTrade] = useState(true);
+  const [autoLog, setAutoLog] = useState<string | null>(null);
+  const [showNewAccount, setShowNewAccount] = useState(false);
+  const [newName, setNewName] = useState('Intraday Desk');
+  const [newCapital, setNewCapital] = useState('100000');
+  const [closing, setClosing] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  const pendingOrder = useRef<{ fingerprint: string; clientOrderId: string } | null>(null);
+  const autoInFlight = useRef(false);
+
+  const accountId = account?.id;
+  const marketOpen = marketStatus?.open === true;
+  const tradingBlocked = marketStatus !== null && !marketStatus.open;
+
+  const livePrices = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const i of overview?.indices ?? []) map.set(i.symbol.toUpperCase(), i.lastPrice);
+    for (const st of overview?.stocks ?? []) map.set(st.symbol.toUpperCase(), st.lastPrice);
+    return map;
+  }, [overview]);
+
+  const loadAccount = useCallback(async (wanted?: string) => {
+    const list = (await mobileApiClient.listPaperAccounts()).data;
+    setAccounts(list);
+    const selected = list.find((a) => a.id === wanted) ?? list[0];
     if (!selected) {
       setAccount(null);
       setOrders([]);
       setPositions([]);
+      setFills([]);
       return;
     }
-
-    const [accountResult, orderResult, positionResult] = await Promise.all([
+    const [a, o, p, f] = await Promise.all([
       mobileApiClient.getPaperAccount(selected.id),
       mobileApiClient.listPaperOrders(selected.id),
       mobileApiClient.listPaperPositions(selected.id),
+      mobileApiClient.listPaperFills(selected.id),
     ]);
-    setAccount(accountResult.data);
-    setOrders(orderResult.data);
-    setPositions(positionResult.data);
+    setAccount(a.data);
+    setOrders(o.data);
+    setPositions(p.data);
+    setFills(f.data);
   }, []);
 
+  const accountRef = useRef<string | undefined>(undefined);
+  accountRef.current = accountId;
+
+  // Background loops run only while this screen is the one on display.
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      async function loadForCurrentSession() {
-        setLoading(true);
-        setError(null);
-        try {
-          const token = await getAccessToken();
-          if (!active) return;
-          setSignedIn(Boolean(token));
-          if (token) await loadAccountData();
-          else {
-            setAccounts([]);
-            setAccount(null);
-            setOrders([]);
-            setPositions([]);
-          }
-        } catch (err) {
-          if (active) setError((err as Error).message);
-        } finally {
-          if (active) setLoading(false);
-        }
-      }
-      void loadForCurrentSession();
-      return () => {
-        active = false;
-      };
-    }, [loadAccountData]),
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
   );
 
-  async function onRefresh() {
-    setRefreshing(true);
-    setError(null);
+  useEffect(() => {
+    if (!focused || !signedIn) return;
+    loadAccount(accountRef.current)
+      .catch((err) => setError((err as Error).message))
+      .finally(() => setLoading(false));
+    mobileApiClient
+      .listSetups()
+      .then((r) => setAiSetups(r.data.filter((x) => x.direction === SetupDirection.BUY).slice(0, 15)))
+      .catch(() => undefined);
+    const status = () => mobileApiClient.getPaperMarketStatus().then((r) => setMarketStatus(r.data)).catch(() => undefined);
+    void status();
+    const timer = setInterval(status, 60_000);
+    return () => clearInterval(timer);
+  }, [focused, signedIn, loadAccount, setError]);
+
+  useEffect(() => {
+    void storage.get(AUTO_KEY).then((v) => v === 'off' && setAutoTrade(false));
+  }, []);
+
+  useEffect(() => {
+    const wanted = params.symbol?.trim().toUpperCase();
+    if (!wanted) return;
+    setSegment('STOCK');
+    setSymbol(wanted);
+    setPriceTouched(false);
+    setView('TRADE');
+  }, [params.symbol]);
+
+  // Server-side stop/target exits arrive over the socket, so the screen updates by itself.
+  useEffect(() => {
+    if (!accountId || !focused) return;
+    let socket: ReturnType<typeof io> | null = null;
+    let alive = true;
+    void getAccessToken().then((token) => {
+      if (!alive || !token) return;
+      socket = io(`${apiBaseUrl}/ws`, { auth: { token }, transports: ['websocket'] });
+      socket.on('connect', () => socket?.emit('paper.subscribe', { accountId }));
+      socket.on('paper.session', (p: { label?: string; enabled?: boolean; symbols?: string[] }) => {
+        setSessionStream(`Auto-session (${p.label ?? 'SIMULATED'}) · ${p.enabled ? 'ON' : 'OFF'} · ${p.symbols?.join(', ') || 'no symbols'}`);
+      });
+      socket.on('paper.order.updated', () => void loadAccount(accountId).catch(() => undefined));
+    });
+    return () => {
+      alive = false;
+      socket?.disconnect();
+    };
+  }, [accountId, focused, loadAccount]);
+
+  // Option and future prices come from the server, so refresh them while such a position is open.
+  const holdsContract = positions.some((p) => p.quantity > 0 && p.lastPrice !== undefined);
+  useEffect(() => {
+    if (!holdsContract || !accountId || !focused) return;
+    const timer = setInterval(() => {
+      void mobileApiClient.listPaperPositions(accountId).then((r) => setPositions(r.data)).catch(() => undefined);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [holdsContract, accountId, focused]);
+
+  useEffect(() => {
+    if (segment === 'STOCK' || !signedIn) return;
+    let cancelled = false;
+    setContracts(null);
+    mobileApiClient
+      .getPaperContracts(underlying)
+      .then((r) => {
+        if (cancelled) return;
+        setContracts(r.data);
+        setExpiry((segment === 'OPTION' ? r.data.optionExpiries : r.data.futureExpiries)[0] ?? '');
+        setStrike(String(r.data.atmStrike));
+        setQuantity(String(r.data.lotSize));
+        setOrderType('MARKET');
+      })
+      .catch((err) => !cancelled && setError((err as Error).message));
+    return () => {
+      cancelled = true;
+    };
+  }, [segment, underlying, signedIn, setError]);
+
+  useEffect(() => {
+    if (segment === 'STOCK' || !expiry || (segment === 'OPTION' && !strike)) return;
+    const base = `${underlying}-${expiry.replace(/-/g, '')}`;
+    const contract = segment === 'OPTION' ? `${base}-${strike}-${optionType}` : `${base}-FUT`;
+    setSymbol(contract);
+    setPrice('');
+    setQuoteMeta(null);
+    let cancelled = false;
+    // Wait for the strike to be typed out before asking for a price.
+    const timer = setTimeout(() => {
+      mobileApiClient
+        .getPaperQuote(contract)
+        .then((r) => {
+          if (cancelled) return;
+          setPrice(String(r.data.price));
+          setQuoteMeta(ESTIMATE_NOTE);
+        })
+        .catch((err) => !cancelled && setError((err as Error).message));
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [segment, underlying, expiry, strike, optionType, setError]);
+
+  useEffect(() => {
+    if (segment !== 'STOCK' || orderType !== 'MARKET' || priceTouched) return;
+    const live = livePrices.get(symbol.trim().toUpperCase());
+    if (live && live > 0) {
+      setPrice(String(Math.round(live * 100) / 100));
+      setQuoteMeta(`Live feed (${overview?.freshness ?? 'DELAYED'})`);
+    } else {
+      setPrice('');
+      setQuoteMeta(null);
+    }
+  }, [segment, symbol, orderType, priceTouched, livePrices, overview?.freshness]);
+
+  const runAutoNow = useCallback(async () => {
+    if (!accountId || autoInFlight.current) return;
+    autoInFlight.current = true;
     try {
-      await loadAccountData(account?.id);
+      const d = (await mobileApiClient.runPaperAiAutoTrade(accountId, { refreshScan: true, maxEntriesPerCycle: 2 })).data;
+      if (d.entered.length || d.exits.closed || d.exits.updatedStops) await loadAccount(accountId);
+      const skipped = d.skipped.slice(0, 3).map((x) => `${x.symbol}: ${x.reason}`).join('; ');
+      setAutoLog(
+        `Scanned ${d.scanned} · Entered ${d.entered.map((e) => `${e.symbol} x${e.quantity}`).join(', ') || 'none'} · ` +
+          `${d.exits.updatedStops} stop(s) trailed, ${d.exits.closed} closed · Skipped ${d.skipped.length}${skipped ? ` (${skipped})` : ''}`,
+      );
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setRefreshing(false);
+      autoInFlight.current = false;
     }
+  }, [accountId, loadAccount, setError]);
+
+  // 3-minute entry scan + 15-second exit check while the market is open and this screen is showing.
+  useEffect(() => {
+    if (!autoTrade || !accountId || !marketOpen || !focused) return;
+    void runAutoNow();
+    const scan = setInterval(() => void runAutoNow(), 180_000);
+    const exits = setInterval(() => {
+      void mobileApiClient
+        .evaluatePaperExits(accountId)
+        .then((r) => {
+          if (r.data.closed.length || r.data.updatedStops.length) void loadAccount(accountId);
+        })
+        .catch(() => undefined);
+    }, 15_000);
+    return () => {
+      clearInterval(scan);
+      clearInterval(exits);
+    };
+  }, [autoTrade, accountId, marketOpen, focused, runAutoNow, loadAccount]);
+
+  function toggleAuto(on: boolean) {
+    setAutoTrade(on);
+    void storage.set(AUTO_KEY, on ? 'on' : 'off');
   }
 
-  async function onCreateAccount() {
-    setWorking(true);
-    setError(null);
-    try {
-      const response = await mobileApiClient.createPaperAccount('Virtual Desk', 100000);
-      await loadAccountData(response.data.id);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  async function onSubmitOrder(side: SetupDirection) {
-    const parsedQuantity = Number(quantity);
-    const parsedPrice = Number(referencePrice);
+  function saveAuto(instruments: PaperInstrument[], sizing?: 'BALANCE' | 'RISK') {
     if (!account) return;
-    if (
-      !symbol.trim() ||
-      !Number.isInteger(parsedQuantity) ||
-      parsedQuantity < 1 ||
-      !Number.isFinite(parsedPrice) ||
-      parsedPrice < 0.05
-    ) {
-      setError('Enter a symbol, a whole-number quantity, and a reference price of at least ₹0.05.');
+    void run(async () => {
+      setAccount((await mobileApiClient.setPaperInstruments(account.id, instruments, sizing)).data);
+    });
+  }
+
+  function createAccount(name: string, capital: number) {
+    void run(async () => {
+      const res = await mobileApiClient.createPaperAccount(name, capital);
+      setShowNewAccount(false);
+      await loadAccount(res.data.id);
+      return `Created ${name}.`;
+    });
+  }
+
+  function submitOrder(side: SetupDirection) {
+    if (!account) return;
+    const qty = Number(quantity);
+    const px = Number(price);
+    const sl = stopLoss.trim() ? Number(stopLoss) : undefined;
+    const target = targetPrice.trim() ? Number(targetPrice) : undefined;
+    if (!symbol.trim() || !Number.isInteger(qty) || qty < 1 || !Number.isFinite(px) || px < 0.05) {
+      setError('Enter a valid symbol, whole-number quantity (1 or more) and price (₹0.05 or more).');
       return;
     }
-
-    setWorking(true);
-    setError(null);
-    try {
-      const fingerprint = JSON.stringify([
-        account.id,
-        symbol.trim().toUpperCase(),
-        side,
-        parsedQuantity,
-        parsedPrice,
-      ]);
-      if (pendingOrderRequest.current?.fingerprint !== fingerprint) {
-        pendingOrderRequest.current = { fingerprint, clientOrderId: createClientOrderId() };
+    void run(async () => {
+      const sym = symbol.trim().toUpperCase();
+      const fingerprint = JSON.stringify([account.id, sym, side, orderType, qty, px]);
+      if (pendingOrder.current?.fingerprint !== fingerprint) {
+        pendingOrder.current = { fingerprint, clientOrderId: createClientOrderId() };
       }
-      const requestId = pendingOrderRequest.current.clientOrderId;
-      await mobileApiClient.submitPaperOrder({
+      const res = await mobileApiClient.submitPaperOrder({
         accountId: account.id,
-        symbol: symbol.trim().toUpperCase(),
+        symbol: sym,
         side,
-        orderType: 'MARKET',
-        quantity: parsedQuantity,
-        requestedPrice: parsedPrice,
-        clientOrderId: requestId,
+        orderType,
+        quantity: qty,
+        requestedPrice: px,
+        clientOrderId: pendingOrder.current.clientOrderId,
+        stopLoss: sl && sl > 0 ? sl : undefined,
+        targetPrice: target && target > 0 ? target : undefined,
+        trailingSl,
       });
-      pendingOrderRequest.current = null;
-      await loadAccountData(account.id);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setWorking(false);
+      pendingOrder.current = null;
+      await loadAccount(account.id);
+      return `${side} ${qty} ${sym}: ${res.data.status}${res.data.fillPrice ? ` at ${inr(res.data.fillPrice)}` : ''}`;
+    });
+  }
+
+  function fetchQuote() {
+    if (!symbol.trim()) return;
+    void run(async () => {
+      if (segment !== 'STOCK') {
+        setPrice(String((await mobileApiClient.getPaperQuote(symbol)).data.price));
+        setQuoteMeta(ESTIMATE_NOTE);
+        return;
+      }
+      const q = (await mobileApiClient.getQuote(symbol.trim().toUpperCase())).data;
+      setPrice(String(q.price));
+      setPriceTouched(true);
+      setQuoteMeta(`${q.source} (${q.label}) at ${new Date(q.asOf).toLocaleTimeString()}`);
+    });
+  }
+
+  function changeSegment(next: Segment) {
+    setSegment(next);
+    setStopLoss('');
+    setTargetPrice('');
+    setPriceTouched(false);
+    setQuoteMeta(null);
+    if (next === 'STOCK') {
+      setSymbol('RELIANCE');
+      setQuantity('10');
     }
   }
 
+  function loadSetup(setup: SetupItem) {
+    setSegment('STOCK');
+    setSymbol(setup.symbol.split(' ')[0].toUpperCase());
+    setPriceTouched(false);
+    setStopLoss(String(setup.stopLoss));
+    setTargetPrice(String(setup.targets[0] ?? ''));
+    setTrailingSl(true);
+  }
+
+  const snapshots = positions.map((p) => {
+    const ltp = p.lastPrice ?? livePrices.get(p.symbol.toUpperCase()) ?? p.averagePrice;
+    const buy = orders.find((o) => o.symbol === p.symbol && o.side === SetupDirection.BUY && o.status === 'FILLED');
+    return {
+      ...p,
+      ltp,
+      unrealized: Math.round((ltp - p.averagePrice) * p.quantity * 100) / 100,
+      value: p.marketValue ?? Math.round(ltp * p.quantity * 100) / 100,
+      returnPct: p.averagePrice > 0 ? Math.round(((ltp - p.averagePrice) / p.averagePrice) * 10000) / 100 : 0,
+      stopLoss: buy?.stopLoss,
+      targetPrice: buy?.targetPrice,
+      trailing: buy?.trailingSl,
+    };
+  });
+  const unrealized = Math.round(snapshots.reduce((a, p) => a + p.unrealized, 0) * 100) / 100;
+  const equity = account ? Math.round((account.cashBalance + snapshots.reduce((a, p) => a + p.value, 0)) * 100) / 100 : 0;
+  const invested = positions.reduce((a, p) => a + p.quantity * p.averagePrice, 0);
+  const instruments = account?.autoInstruments ?? ['STOCKS'];
+  const openCount = positions.filter((p) => p.quantity > 0).length;
+
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          tintColor={colors.brandPrimary}
-          enabled={signedIn && Boolean(account)}
-        />
-      }
-    >
-      <View style={styles.notice}>
-        <Text style={styles.noticeTitle}>SIMULATED · NO LIVE ORDERS</Text>
-        <Text style={styles.noticeText}>
-          Virtual fills include estimated slippage and charges. Nothing is sent to a broker.
-        </Text>
-      </View>
-
-      {error && <MobileErrorBanner message={error} />}
-
-      {loading ? (
-        <MobileLoader label="Loading your virtual account..." />
-      ) : !signedIn ? (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Sign in to save your practice account</Text>
-          <Text style={styles.secondary}>Your virtual balance, positions, and order history are private to your account.</Text>
-          <Pressable onPress={() => router.push('/login')} style={styles.primaryButton}>
-            <Text style={styles.primaryButtonText}>Go to sign in</Text>
-          </Pressable>
-        </View>
-      ) : !account ? (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Start with ₹1,00,000 virtual cash</Text>
-          <Text style={styles.secondary}>Create your first paper account and practice without risking real capital.</Text>
-          <Pressable disabled={working} onPress={onCreateAccount} style={[styles.primaryButton, working && styles.disabled]}>
-            <Text style={styles.primaryButtonText}>{working ? 'Creating account...' : 'Create virtual account'}</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <>
-          {accounts.length > 1 && (
-            <View style={styles.accountPicker}>
-              <Text style={styles.sectionTitle}>Virtual accounts</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountRow}>
-                {accounts.map((item) => (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => {
-                      setLoading(true);
-                      setError(null);
-                      loadAccountData(item.id)
-                        .catch((err) => setError((err as Error).message))
-                        .finally(() => setLoading(false));
-                    }}
-                    style={[styles.accountChip, item.id === account.id && styles.accountChipActive]}
-                  >
-                    <Text style={[styles.accountChipText, item.id === account.id && styles.accountChipTextActive]}>
-                      {item.name}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          <View style={styles.metrics}>
-            <Metric label="VIRTUAL CASH" value={`₹${account.cashBalance.toLocaleString('en-IN')}`} />
-            <Metric label="REALIZED P&L" value={`₹${account.realizedPnl.toLocaleString('en-IN')}`} />
-            <Metric label="CHARGES PAID" value={`₹${account.totalChargesPaid.toLocaleString('en-IN')}`} />
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Place a simulated order</Text>
-            <Text style={styles.secondary}>Use a reference price; live quotes are not used for these fills.</Text>
-            <TextInput
-              value={symbol}
-              onChangeText={setSymbol}
-              autoCapitalize="characters"
-              placeholder="Symbol"
-              placeholderTextColor={colors.textMuted}
-              style={styles.input}
+    <Screen onRefresh={() => loadAccount(accountId).catch((err) => setError((err as Error).message))}>
+      <Notice>SIMULATED · No live orders. Fills include estimated slippage and charges.</Notice>
+      <SignInGate signedIn={signedIn} what="paper trading">
+        {error && <MobileErrorBanner message={error} />}
+        {message && <Notice tone="success">{message}</Notice>}
+        {loading ? (
+          <MobileLoader label="Loading your virtual account..." />
+        ) : !account ? (
+          <Card title="Start with ₹1,00,000 virtual cash" subtitle="Practise market and limit orders without risking real capital.">
+            <Button label="Create virtual account" disabled={busy} onPress={() => createAccount('Virtual Desk', 100000)} />
+          </Card>
+        ) : (
+          <>
+            {accounts.length > 1 && (
+              <Choices
+                scroll
+                label="Active account"
+                value={account.id}
+                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+                onChange={(id) => void run(() => loadAccount(id))}
+              />
+            )}
+            <Metrics
+              items={[
+                { label: 'Total equity', value: inr(equity) },
+                { label: 'Cash', value: inr(account.cashBalance) },
+                { label: 'Open P&L', value: signedInr(unrealized), color: pnlColor(unrealized) },
+                { label: 'Realized P&L', value: signedInr(account.realizedPnl), color: pnlColor(account.realizedPnl) },
+                { label: 'Charges', value: inr(account.totalChargesPaid) },
+              ]}
             />
-            <View style={styles.inputRow}>
-              <TextInput
-                value={quantity}
-                onChangeText={setQuantity}
-                keyboardType="number-pad"
-                placeholder="Quantity"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, styles.halfInput]}
+            <Row2>
+              <Button flex small variant="secondary" icon="add" label="New" onPress={() => setShowNewAccount(true)} />
+              <Button
+                flex small variant="secondary" icon="checkmark-circle-outline" label="Reconcile" disabled={busy}
+                onPress={() => void run(async () => {
+                  const r = (await mobileApiClient.reconcilePaperAccount(account.id)).data;
+                  return `Ledger ${r.balanced ? 'balanced' : 'MISMATCH'} · expected ${inr(r.expectedCash)} · actual ${inr(r.actualCash)}`;
+                })}
               />
-              <TextInput
-                value={referencePrice}
-                onChangeText={setReferencePrice}
-                keyboardType="decimal-pad"
-                placeholder="Reference price ₹"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, styles.halfInput]}
+              <Button
+                flex small variant="secondary" icon="download-outline" label="CSV" disabled={busy}
+                onPress={() => void run(async () => {
+                  await shareTextFile(`paper-trades-${account.id}.csv`, await mobileApiClient.exportPaperTradesCsv(account.id));
+                })}
               />
-            </View>
-            <View style={styles.inputRow}>
-              <Pressable
-                disabled={working}
-                onPress={() => void onSubmitOrder(SetupDirection.BUY)}
-                style={[styles.primaryButton, styles.halfButton, working && styles.disabled]}
-              >
-                <Text style={styles.primaryButtonText}>{working ? 'Submitting...' : 'Simulate buy'}</Text>
-              </Pressable>
-              <Pressable
-                disabled={working}
-                onPress={() => void onSubmitOrder(SetupDirection.SELL)}
-                style={[styles.sellButton, styles.halfButton, working && styles.disabled]}
-              >
-                <Text style={styles.primaryButtonText}>Simulate sell</Text>
-              </Pressable>
-            </View>
-          </View>
+            </Row2>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Account breakdown</Text>
-            {(() => {
-              const invested = positions.reduce((a, p) => a + p.quantity * p.averagePrice, 0);
-              return (
-                <>
-                  <SplitBar parts={[
-                    { label: 'Cash ₹' + Math.round(account.cashBalance).toLocaleString('en-IN'), value: Math.max(account.cashBalance, 0), color: colors.info },
-                    { label: 'Invested ₹' + Math.round(invested).toLocaleString('en-IN'), value: invested, color: colors.brandPrimary },
-                  ]} />
-                  {positions.length > 0 && (
-                    <BarList diverging format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')} rows={positions.map((p) => ({ label: p.symbol, value: p.realizedPnl, sub: 'Qty ' + p.quantity }))} />
+            <Choices<View_>
+              value={view}
+              onChange={setView}
+              options={[
+                { value: 'TRADE', label: 'Trade' },
+                { value: 'POSITIONS', label: `Positions (${openCount})` },
+                { value: 'HISTORY', label: 'History' },
+              ]}
+            />
+
+            {view === 'TRADE' && (
+              <>
+                <Card
+                  title={marketStatus ? (marketOpen ? 'NSE market open' : `Market closed (${marketStatus.sessionLabel})`) : 'Checking market status...'}
+                  subtitle={marketStatus?.reason}
+                >
+                  <Toggle label="AI auto-trade" hint="Scans every 3 minutes while this screen is open" value={autoTrade} onChange={toggleAuto} />
+                  {([
+                    ['STOCKS', 'Buy stocks'],
+                    ['INDEX_OPTIONS', 'Buy index options (estimated prices)'],
+                    ['INDEX_FUTURES', 'Buy index futures (estimated prices)'],
+                  ] as const).map(([value, label]) => (
+                    <Toggle
+                      key={value}
+                      label={label}
+                      value={instruments.includes(value)}
+                      onChange={(on) => saveAuto(on ? [...instruments, value] : instruments.filter((i) => i !== value))}
+                    />
+                  ))}
+                  <Choices<'BALANCE' | 'RISK'>
+                    label="Trade size"
+                    value={account.autoSizing ?? 'BALANCE'}
+                    onChange={(sizing) => saveAuto(instruments, sizing)}
+                    options={[
+                      { value: 'BALANCE', label: 'By balance (up to 25%)' },
+                      { value: 'RISK', label: 'By risk limit (safer)' },
+                    ]}
+                  />
+                  <Muted>Available {inr(Math.round(account.cashBalance))}</Muted>
+                  <Button small variant="secondary" icon="flash-outline" label="Run AI auto-trade now" disabled={busy || !marketOpen} onPress={() => void run(runAutoNow)} />
+                  {autoLog && <Muted color={colors.bullish}>{autoLog}</Muted>}
+                  {sessionStream && <Muted>{sessionStream}</Muted>}
+                </Card>
+
+                <Card title="Order ticket">
+                  <Choices<Segment>
+                    value={segment}
+                    onChange={changeSegment}
+                    options={[
+                      { value: 'STOCK', label: 'Stock' },
+                      { value: 'OPTION', label: 'Index option' },
+                      { value: 'FUTURE', label: 'Index future' },
+                    ]}
+                  />
+                  {segment !== 'STOCK' && (
+                    <>
+                      <Choices<'NIFTY' | 'BANKNIFTY'>
+                        label="Index"
+                        value={underlying}
+                        onChange={setUnderlying}
+                        options={[{ value: 'NIFTY', label: 'NIFTY' }, { value: 'BANKNIFTY', label: 'BANKNIFTY' }]}
+                      />
+                      {contracts ? (
+                        <Choices
+                          scroll
+                          label="Expiry"
+                          value={expiry}
+                          onChange={setExpiry}
+                          options={(segment === 'OPTION' ? contracts.optionExpiries : contracts.futureExpiries).map((d) => ({ value: d, label: d }))}
+                        />
+                      ) : (
+                        <Muted>Loading contracts...</Muted>
+                      )}
+                    </>
                   )}
-                </>
-              );
-            })()}
-          </View>
+                  {segment === 'OPTION' && contracts && (
+                    <>
+                      <Row2>
+                        <Button small variant="secondary" label={`−${contracts.strikeStep}`} onPress={() => setStrike(String(Number(strike) - contracts.strikeStep))} />
+                        <Field label="Strike" value={strike} onChangeText={setStrike} keyboardType="number-pad" />
+                        <Button small variant="secondary" label={`+${contracts.strikeStep}`} onPress={() => setStrike(String(Number(strike) + contracts.strikeStep))} />
+                      </Row2>
+                      <Choices<'CE' | 'PE'> value={optionType} onChange={setOptionType} options={[{ value: 'CE', label: 'CE (call)' }, { value: 'PE', label: 'PE (put)' }]} />
+                    </>
+                  )}
+                  {segment !== 'STOCK' && contracts && <Muted>Lot {contracts.lotSize} · quantity must be a multiple · prices are estimates</Muted>}
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Open positions</Text>
-            {positions.length === 0 ? (
-              <MobileEmptyState title="No open positions" description="Your simulated positions will appear here." />
-            ) : (
-              positions.map((position) => (
-                <View key={position.symbol} style={styles.listRow}>
-                  <Text style={styles.primaryText}>{position.symbol} · {position.quantity}</Text>
-                  <Text style={styles.secondary}>Avg ₹{position.averagePrice.toLocaleString('en-IN')} · Realized ₹{position.realizedPnl.toLocaleString('en-IN')}</Text>
-                </View>
-              ))
-            )}
-          </View>
+                  {segment === 'STOCK' && (
+                    <>
+                      <Choices<'MARKET' | 'LIMIT'>
+                        value={orderType}
+                        onChange={(t) => {
+                          setOrderType(t);
+                          if (t === 'MARKET') setPriceTouched(false);
+                        }}
+                        options={[{ value: 'MARKET', label: 'Market' }, { value: 'LIMIT', label: 'Limit' }]}
+                      />
+                      {aiSetups.length > 0 && (
+                        <Choices
+                          scroll
+                          label="Load from AI setup"
+                          value={aiSetups.find((x) => x.symbol.split(' ')[0].toUpperCase() === symbol)?.id ?? ''}
+                          onChange={(id) => {
+                            const found = aiSetups.find((x) => x.id === id);
+                            if (found) loadSetup(found);
+                          }}
+                          options={aiSetups.map((x) => ({ value: x.id, label: `${x.symbol.split(' ')[0]} · ${x.score}` }))}
+                        />
+                      )}
+                    </>
+                  )}
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Recent simulated orders</Text>
-            {orders.length === 0 ? (
-              <MobileEmptyState title="No orders yet" description="Simulated fills will show up here." />
-            ) : (
-              orders.map((order) => (
-                <View key={order.id} style={styles.listRow}>
-                  <Text style={[styles.primaryText, { color: order.side === SetupDirection.BUY ? colors.bullish : colors.bearish }]}>
-                    {order.side} {order.quantity} {order.symbol}
-                  </Text>
-                  <Text style={styles.secondary}>
-                    Fill ₹{order.fillPrice?.toLocaleString('en-IN') ?? '—'} · Charges ₹{order.charges.toLocaleString('en-IN')} · {order.status}
-                  </Text>
-                </View>
-              ))
+                  <Field
+                    label="Symbol"
+                    value={symbol}
+                    editable={segment === 'STOCK'}
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    onChangeText={(v) => {
+                      setSymbol(v.toUpperCase());
+                      setPriceTouched(false);
+                    }}
+                  />
+                  <Choices
+                    label="Quick quantity"
+                    value={quantity}
+                    onChange={setQuantity}
+                    options={(segment === 'STOCK' ? ['1', '10', '25', '50'] : [1, 2, 5].map((n) => String(n * (contracts?.lotSize ?? 0)))).map((q) => ({ value: q, label: q }))}
+                  />
+                  <Row2>
+                    <Field label="Quantity" value={quantity} onChangeText={setQuantity} keyboardType="number-pad" />
+                    <Field
+                      label={orderType === 'LIMIT' ? 'Limit price ₹' : 'Market price ₹'}
+                      value={price}
+                      keyboardType="decimal-pad"
+                      onChangeText={(v) => {
+                        setPrice(v);
+                        setPriceTouched(true);
+                      }}
+                    />
+                  </Row2>
+                  <Row2>
+                    <Field label="Stop loss ₹" value={stopLoss} onChangeText={setStopLoss} keyboardType="decimal-pad" placeholder="Optional" />
+                    <Field label="Target ₹" value={targetPrice} onChangeText={setTargetPrice} keyboardType="decimal-pad" placeholder="Optional" />
+                  </Row2>
+                  <Toggle label="AI trailing stop" value={trailingSl} onChange={setTrailingSl} />
+                  <Muted>
+                    {quoteMeta ? `Quote: ${quoteMeta}` : 'Live price fills in for tracked stocks, or tap Fetch quote'}
+                    {Number(quantity) > 0 && Number(price) > 0 ? ` · Est. value ${inr(Math.round(Number(quantity) * Number(price)))}` : ''}
+                  </Muted>
+                  <Button small variant="secondary" icon="refresh" label="Fetch quote" disabled={busy} onPress={fetchQuote} />
+                  <Row2>
+                    <Button flex variant="buy" label={`Buy (${orderType})`} disabled={busy || tradingBlocked} onPress={() => submitOrder(SetupDirection.BUY)} />
+                    <Button flex variant="sell" label={`Sell (${orderType})`} disabled={busy || tradingBlocked} onPress={() => submitOrder(SetupDirection.SELL)} />
+                  </Row2>
+                  {tradingBlocked && <Muted color={colors.warning}>Orders are disabled: {marketStatus?.reason}</Muted>}
+                </Card>
+              </>
             )}
-          </View>
-        </>
-      )}
-    </ScrollView>
+
+            {view === 'POSITIONS' && (
+              <>
+                {snapshots.length === 0 ? (
+                  <MobileEmptyState title="No positions yet" description="Place a buy order from the Trade tab." />
+                ) : (
+                  <>
+                    <Button
+                      variant="secondary" label="Check trailing stops / targets" disabled={busy || tradingBlocked}
+                      onPress={() => void run(async () => {
+                        const r = (await mobileApiClient.evaluatePaperExits(account.id)).data;
+                        if (r.closed.length || r.updatedStops.length) await loadAccount(account.id);
+                        return `Checked ${r.checked} position(s): ${r.updatedStops.length} stop(s) trailed, ${r.closed.length} booked.`;
+                      })}
+                    />
+                    {snapshots.map((p) => (
+                      <Card key={p.symbol} title={p.symbol} subtitle={`Qty ${p.quantity} · Avg ${inr(p.averagePrice)} · LTP ${inr(p.ltp)}`}>
+                        <Strong color={pnlColor(p.unrealized)}>
+                          {signedInr(p.unrealized)} ({p.returnPct >= 0 ? '+' : ''}{p.returnPct}%)
+                        </Strong>
+                        <Muted>
+                          {[p.stopLoss ? `SL ${inr(p.stopLoss)}` : '', p.targetPrice ? `Target ${inr(p.targetPrice)}` : '', p.trailing ? 'AI trail' : '', `Realized ${inr(p.realizedPnl)}`]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Muted>
+                        <Row2>
+                          <Button flex small variant="secondary" label="Chart" icon="stats-chart-outline" onPress={() => router.push(`/chart?symbol=${encodeURIComponent(p.symbol.replace(/-\d{8}.*$/, ''))}` as never)} />
+                          {p.quantity > 0 && <Button flex small variant="sell" label="Close at market" disabled={busy || tradingBlocked} onPress={() => setClosing(p.symbol)} />}
+                        </Row2>
+                      </Card>
+                    ))}
+                  </>
+                )}
+                <Card title="Account breakdown">
+                  <Muted>Cash vs invested (at cost)</Muted>
+                  <SplitBar
+                    parts={[
+                      { label: 'Cash ₹', value: Math.max(Math.round(account.cashBalance), 0), color: colors.info },
+                      { label: 'Invested ₹', value: Math.round(invested), color: colors.brandPrimary },
+                    ]}
+                  />
+                  {positions.length > 0 && (
+                    <>
+                      <Muted>Realized P&L by symbol</Muted>
+                      <BarList diverging format={(v) => signedInr(Math.round(v))} rows={positions.map((p) => ({ label: p.symbol, value: p.realizedPnl, sub: `Qty ${p.quantity}` }))} />
+                    </>
+                  )}
+                  <Muted>Equity vs starting balance</Muted>
+                  <BarList
+                    format={(v) => inr(Math.round(v))}
+                    rows={[{ label: 'Start', value: account.initialBalance }, { label: 'Equity', value: equity }, { label: 'Charges', value: account.totalChargesPaid }]}
+                  />
+                </Card>
+              </>
+            )}
+
+            {view === 'HISTORY' && (
+              <>
+                <Card title="Orders">
+                  {orders.length === 0 ? (
+                    <MobileEmptyState title="No orders yet" description="Simulated fills will show up here." />
+                  ) : (
+                    orders.map((o) => (
+                      <View key={o.id} style={{ gap: spacing.sm }}>
+                        <ListRow
+                          title={`${o.side} ${o.quantity} ${o.symbol}`}
+                          subtitle={[
+                            dateTime(o.createdAt),
+                            `${o.orderType} ${inr(o.fillPrice ?? o.requestedPrice)}`,
+                            o.stopLoss ? `SL ${inr(o.stopLoss)}` : '',
+                            o.targetPrice ? `T ${inr(o.targetPrice)}` : '',
+                            `Charges ${inr(o.charges)}`,
+                            `${o.status}${o.exitReason ? ` · ${o.exitReason}` : ''}`,
+                          ].filter(Boolean).join(' · ')}
+                          right={
+                            o.status === 'PENDING' || o.status === 'PARTIALLY_FILLED' ? (
+                              <Button small variant="secondary" label="Cancel" disabled={busy} onPress={() => void run(async () => {
+                                await mobileApiClient.cancelPaperOrder(o.id);
+                                await loadAccount(account.id);
+                                return 'Order cancelled.';
+                              })} />
+                            ) : undefined
+                          }
+                        />
+                      </View>
+                    ))
+                  )}
+                </Card>
+                <Card title="Ledger & fills" subtitle="Immutable cash entries behind this account">
+                  {fills.length === 0 ? (
+                    <Muted>No ledger entries yet.</Muted>
+                  ) : (
+                    fills.slice(0, 20).map((f) => (
+                      <ListRow key={f.id} title={signedInr(f.cashDelta)} subtitle={`Charges ${inr(f.charges)} · Order ${f.orderId.slice(-6)}`} />
+                    ))
+                  )}
+                </Card>
+              </>
+            )}
+          </>
+        )}
+      </SignInGate>
+
+      <Sheet visible={showNewAccount} title="New virtual account" onClose={() => setShowNewAccount(false)}>
+        <Field label="Account name" value={newName} onChangeText={setNewName} />
+        <Field label="Starting balance ₹ (min 1000)" value={newCapital} onChangeText={setNewCapital} keyboardType="number-pad" />
+        <Button label="Create" disabled={busy} onPress={() => createAccount(newName.trim() || 'Virtual Desk', Math.max(1000, Number(newCapital) || 100000))} />
+      </Sheet>
+
+      <Sheet visible={closing !== null} title={`Close ${closing ?? ''}?`} onClose={() => setClosing(null)}>
+        <Muted>The whole position is sold at the current server price.</Muted>
+        <Button
+          variant="sell" label="Close position" disabled={busy}
+          onPress={() => {
+            const sym = closing;
+            setClosing(null);
+            if (!sym || !account) return;
+            setMessage(null);
+            void run(async () => {
+              await mobileApiClient.closePaperPosition(account.id, sym, createClientOrderId());
+              await loadAccount(account.id);
+              return `Closed ${sym}.`;
+            });
+          }}
+        />
+        <Button variant="secondary" label="Keep position" onPress={() => setClosing(null)} />
+      </Sheet>
+    </Screen>
   );
 }
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.metric}>
-      <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.bgPrimary },
-  content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: 36 },
-  notice: {
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: 'rgba(124, 108, 255, 0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(124, 108, 255, 0.16)',
-    gap: 4,
-  },
-  noticeTitle: { color: colors.info, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
-  noticeText: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
-  card: {
-    padding: spacing.lg,
-    borderRadius: radii.lg,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    gap: spacing.md,
-  },
-  cardTitle: { color: colors.textPrimary, fontSize: 16, fontWeight: '800' },
-  secondary: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
-  primaryText: { color: colors.textPrimary, fontSize: 13, fontWeight: '700' },
-  primaryButton: {
-    minHeight: 44,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 12,
-    borderRadius: radii.full,
-    backgroundColor: colors.brandPrimary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  sellButton: {
-    minHeight: 44,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 12,
-    borderRadius: radii.full,
-    backgroundColor: colors.bearish,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  disabled: { opacity: 0.55 },
-  accountPicker: { gap: spacing.sm },
-  sectionTitle: { color: colors.textPrimary, fontSize: 17, fontWeight: '800', letterSpacing: -0.3 },
-  accountRow: { gap: spacing.sm },
-  accountChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: radii.full,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
-  accountChipActive: { backgroundColor: tints.brand, borderColor: colors.brandPrimary },
-  accountChipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
-  accountChipTextActive: { color: '#FFFFFF' },
-  metrics: { flexDirection: 'row', gap: spacing.sm },
-  metric: {
-    flex: 1,
-    minWidth: 0,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgSurface,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    gap: 5,
-  },
-  metricLabel: { color: colors.textMuted, fontSize: 11, fontWeight: '800' },
-  metricValue: { color: colors.textPrimary, fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  input: {
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    borderRadius: radii.md,
-    backgroundColor: colors.bgElevated,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    color: colors.textPrimary,
-    fontSize: 14,
-  },
-  inputRow: { flexDirection: 'row', gap: spacing.sm },
-  halfInput: { flex: 1, minWidth: 0 },
-  halfButton: { flex: 1 },
-  listRow: {
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
-    gap: 4,
-  },
-});

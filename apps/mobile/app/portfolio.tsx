@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PortfolioDto, PortfolioHealthDto } from '@atp/types';
 import { colors, radii, spacing, tints } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
 import { MobileEmptyState, MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
 import { Allocation, BarList, Meter } from '../src/components/MobileCharts';
+import { Button } from '../src/components/ui';
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 
@@ -29,7 +31,8 @@ export default function PortfolioScreen() {
       setLoading(false);
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  const router = useRouter();
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   async function refreshPrices() {
     if (!portfolio) return;
@@ -68,7 +71,10 @@ export default function PortfolioScreen() {
       {error && <MobileErrorBanner message={error} onRetry={load} />}
       {loading && <MobileLoader label="Loading portfolio..." />}
       {!loading && !portfolio && (
-        <MobileEmptyState title="No portfolio yet" description="Create one and add holdings from the Tools tab, then come back here." />
+        <MobileEmptyState title="No portfolio yet" description="Create one and add holdings in Portfolio tools." />
+      )}
+      {!loading && (
+        <Button label="Manage holdings & stress tests" variant="secondary" onPress={() => router.push('/workspace?section=portfolio' as never)} />
       )}
       {portfolio && (
         <>

@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, SegmentedButtons, Surface, TextInput } from 'react-native-paper';
 import { Ionicons } from '@expo/vector-icons';
 import { OtpPurpose } from '@atp/types';
 import { colors, radii, spacing, tints } from '@atp/ui-tokens';
-import { clearTokens, getAccessToken, mobileApiClient, saveTokens } from '../src/lib/secure-api';
+import { clearTokens, getAccessToken, mobileApiClient, saveTokens, storage } from '../src/lib/secure-api';
 import { MobileErrorBanner, StatusBadge } from '../src/components/MobilePrimitives';
 
 export default function AccountScreen() {
@@ -15,19 +15,27 @@ export default function AccountScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [otp, setOtp] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [signedIn, setSignedIn] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    void getAccessToken().then((t) => setSignedIn(Boolean(t)));
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      void getAccessToken().then((t) => setSignedIn(Boolean(t)));
+    }, []),
+  );
 
   async function onLogin() {
     setError(null);
     setLoading(true);
     try {
-      const res = await mobileApiClient.login({ email, password, deviceName: 'Mobile App' });
+      const res = await mobileApiClient.login({
+        email,
+        password,
+        deviceName: 'Mobile App',
+        ...(mfaCode.trim() ? { mfaCode: mfaCode.trim() } : {}),
+      });
       await saveTokens(res.data.tokens.accessToken, res.data.tokens.refreshToken);
       setSignedIn(true);
     } catch (err) {
@@ -69,6 +77,9 @@ export default function AccountScreen() {
   }
 
   async function onSignOut() {
+    const refreshToken = await storage.get('atp_refresh_token');
+    // Revoke the server session too; signing out locally still works if the request fails.
+    if (refreshToken) await mobileApiClient.logout({ refreshToken }).catch(() => undefined);
     await clearTokens();
     setSignedIn(false);
   }
@@ -83,7 +94,7 @@ export default function AccountScreen() {
           </View>
           <Text style={styles.title}>You are signed in</Text>
           <Text style={styles.subtitle}>
-            Your JWT access token is stored securely in Expo SecureStore.
+            Your session is stored securely on this device.
           </Text>
           <Button
             mode="outlined"
@@ -176,6 +187,19 @@ export default function AccountScreen() {
               textColor={colors.textPrimary}
               style={styles.paperInput}
             />
+            {mode === 'login' && (
+              <TextInput
+                mode="outlined"
+                label="2FA or recovery code (if enabled)"
+                autoCapitalize="none"
+                value={mfaCode}
+                onChangeText={setMfaCode}
+                outlineColor={colors.borderSubtle}
+                activeOutlineColor={colors.brandPrimary}
+                textColor={colors.textPrimary}
+                style={styles.paperInput}
+              />
+            )}
             <Button
               mode="contained"
               onPress={mode === 'login' ? onLogin : onRegister}
@@ -188,6 +212,11 @@ export default function AccountScreen() {
             >
               {mode === 'login' ? 'Sign In' : 'Create Account'}
             </Button>
+            {mode === 'login' && (
+              <Button mode="text" textColor={colors.brandPrimaryHover} onPress={() => router.push('/forgot-password')}>
+                Forgot password?
+              </Button>
+            )}
           </>
         ) : (
           <>
