@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { SetupCategory, SetupDirection, SetupItem, TradeMode } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
-import { BarList, TradePlan } from '../../components/ui/Charts';
+import { TradePlan } from '../../components/ui/Charts';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
 
@@ -24,6 +24,7 @@ export default function TradeDeskPage() {
   const [setups, setSetups] = useState<SetupItem[]>([]);
   const [category, setCategory] = useState<SetupCategory | undefined>(undefined);
   const [directionFilter, setDirectionFilter] = useState<'ALL' | SetupDirection>('ALL');
+  const [sortBy, setSortBy] = useState<'SCORE' | 'RR'>('SCORE');
   const [search, setSearch] = useState('');
   const [showSaved, setShowSaved] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -49,12 +50,14 @@ export default function TradeDeskPage() {
 
   const filteredSetups = useMemo(() => {
     const q = search.trim().toUpperCase();
-    return setups.filter((s) => {
-      if (directionFilter !== 'ALL' && s.direction !== directionFilter) return false;
-      if (q && !s.symbol.toUpperCase().includes(q)) return false;
-      return true;
-    });
-  }, [setups, directionFilter, search]);
+    return setups
+      .filter((s) => {
+        if (directionFilter !== 'ALL' && s.direction !== directionFilter) return false;
+        if (q && !s.symbol.toUpperCase().includes(q)) return false;
+        return true;
+      })
+      .sort((a, b) => (sortBy === 'RR' ? b.riskReward - a.riskReward : b.score - a.score));
+  }, [setups, directionFilter, search, sortBy]);
 
   useEffect(() => {
     setLoading(true);
@@ -202,20 +205,38 @@ export default function TradeDeskPage() {
               </button>
             ))}
           </div>
-          <input
-            placeholder="Filter symbol..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{
-              padding: '7px 11px',
-              borderRadius: 8,
-              border: `1px solid ${colors.borderSubtle}`,
-              backgroundColor: colors.bgElevated,
-              color: colors.textPrimary,
-              fontSize: '0.84rem',
-              minWidth: 180,
-            }}
-          />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              aria-label="Sort setups"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'SCORE' | 'RR')}
+              style={{
+                padding: '7px 10px',
+                borderRadius: 8,
+                border: `1px solid ${colors.borderSubtle}`,
+                backgroundColor: colors.bgElevated,
+                color: colors.textPrimary,
+                fontSize: '0.82rem',
+              }}
+            >
+              <option value="SCORE">Sort: Highest Score</option>
+              <option value="RR">Sort: Best R:R</option>
+            </select>
+            <input
+              placeholder="Filter symbol..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{
+                padding: '7px 11px',
+                borderRadius: 8,
+                border: `1px solid ${colors.borderSubtle}`,
+                backgroundColor: colors.bgElevated,
+                color: colors.textPrimary,
+                fontSize: '0.84rem',
+                minWidth: 180,
+              }}
+            />
+          </div>
         </div>
 
         {error && <ErrorState message={error} />}
@@ -229,10 +250,27 @@ export default function TradeDeskPage() {
           <EmptyState title="No active setups" description="Check back later or switch category/direction filters." />
         )}
 
-        {filteredSetups.length > 1 && (
-          <div style={{ marginBottom: 18 }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Setup score ranking</div>
-            <BarList format={(v) => v + '/100'} rows={[...filteredSetups].sort((a, b) => b.score - a.score).map((s) => ({ label: s.symbol, value: s.score, sub: s.direction + ' · R:R ' + s.riskReward }))} />
+        {filteredSetups.length > 0 && (
+          <div
+            className="tabular-nums"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+              gap: 10,
+              marginBottom: 16,
+            }}
+          >
+            {[
+              ['Active Setups', String(filteredSetups.length), colors.textPrimary],
+              ['BUY Signals', String(filteredSetups.filter((s) => s.direction === SetupDirection.BUY).length), colors.bullish],
+              ['SELL Signals', String(filteredSetups.filter((s) => s.direction === SetupDirection.SELL).length), colors.bearish],
+              ['Avg Score', `${Math.round(filteredSetups.reduce((a, b) => a + b.score, 0) / filteredSetups.length)}/100`, '#60a5fa'],
+            ].map(([label, value, clr]) => (
+              <div key={label} style={{ padding: '10px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, border: `1px solid ${colors.borderSubtle}` }}>
+                <div style={{ fontSize: '0.72rem', color: colors.textMuted, textTransform: 'uppercase', fontWeight: 700 }}>{label}</div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: clr, marginTop: 2 }}>{value}</div>
+              </div>
+            ))}
           </div>
         )}
         <div style={{ display: 'grid', gap: 14 }}>
@@ -309,80 +347,73 @@ export default function TradeDeskPage() {
                 </div>
               </div>
 
-              {s.legs && s.legs.length > 0 && (() => {
-                const leg = s.legs[0];
-                const optEntry = leg.indicativePremium ?? 0;
-                const spotMid = (s.entryZone.min + s.entryZone.max) / 2;
-                const spotRisk = Math.max(0.5, Math.abs(spotMid - s.stopLoss));
-                const optSl = optEntry > 0 ? Math.max(1, Math.round((optEntry - 0.55 * spotRisk) * 100) / 100) : 0;
-                const optT1 = optEntry > 0 ? Math.round((optEntry + 0.55 * 1.5 * spotRisk) * 100) / 100 : 0;
-                const optT2 = optEntry > 0 ? Math.round((optEntry + 0.65 * 2.2 * spotRisk) * 100) / 100 : 0;
-                const optT3 = optEntry > 0 ? Math.round((optEntry + 0.75 * 3.0 * spotRisk) * 100) / 100 : 0;
-                return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+                {s.legs && s.legs.length > 0 && (() => {
+                  const leg = s.legs[0];
+                  const optEntry = leg.indicativePremium ?? 0;
+                  const spotMid = (s.entryZone.min + s.entryZone.max) / 2;
+                  const spotRisk = Math.max(0.5, Math.abs(spotMid - s.stopLoss));
+                  const optSl = optEntry > 0 ? Math.max(1, Math.round((optEntry - 0.55 * spotRisk) * 100) / 100) : 0;
+                  const optT1 = optEntry > 0 ? Math.round((optEntry + 0.55 * 1.5 * spotRisk) * 100) / 100 : 0;
+                  const optT2 = optEntry > 0 ? Math.round((optEntry + 0.65 * 2.2 * spotRisk) * 100) / 100 : 0;
+                  const optT3 = optEntry > 0 ? Math.round((optEntry + 0.75 * 3.0 * spotRisk) * 100) / 100 : 0;
+                  return (
+                    <div
+                      className="tabular-nums"
+                      style={{
+                        display: 'grid',
+                        gap: 6,
+                        padding: '11px 14px',
+                        borderRadius: 8,
+                        backgroundColor: 'rgba(59, 130, 246, 0.14)',
+                        border: '1px solid rgba(59, 130, 246, 0.35)',
+                        fontSize: '0.84rem',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: '#60a5fa' }}>
+                        Option Strike (Max Profit) • Exp {leg.expiry}
+                      </div>
+                      <strong style={{ color: '#fff', fontSize: '0.96rem' }}>
+                        BUY {leg.symbol}
+                      </strong>
+                      {optEntry > 0 && (
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: '0.82rem' }}>
+                          <span style={{ color: '#60a5fa', fontWeight: 700 }}>Price: ~₹{optEntry.toLocaleString('en-IN')}</span>
+                          <span style={{ color: colors.bearish, fontWeight: 700 }}>SL: ~₹{optSl.toLocaleString('en-IN')}</span>
+                          <span style={{ color: colors.bullish, fontWeight: 700 }}>
+                            T: ~₹{optT1.toLocaleString('en-IN')} / ₹{optT2.toLocaleString('en-IN')} / ₹{optT3.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div
                   className="tabular-nums"
                   style={{
                     display: 'grid',
-                    gap: 8,
+                    gap: 6,
                     padding: '11px 14px',
                     borderRadius: 8,
-                    backgroundColor: 'rgba(59, 130, 246, 0.14)',
-                    border: '1px solid rgba(59, 130, 246, 0.35)',
-                    fontSize: '0.88rem',
+                    backgroundColor: s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.08)' : 'rgba(255, 92, 122, 0.08)',
+                    border: `1px solid ${s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.28)' : 'rgba(255, 92, 122, 0.28)'}`,
+                    fontSize: '0.84rem',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <div>
-                      <span style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: '#60a5fa', marginRight: 8 }}>
-                        Best Option Strike (Max Profit)
-                      </span>
-                      <strong style={{ color: '#fff', fontSize: '0.96rem' }}>
-                        BUY {leg.symbol}
-                      </strong>
-                      <span style={{ color: colors.textSecondary, marginLeft: 8, fontSize: '0.8rem' }}>
-                        ({leg.optionType === 'CE' ? 'Call Option for Bullish Move' : 'Put Option for Bearish Move'} • Exp {leg.expiry})
-                      </span>
-                    </div>
+                  <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: colors.textSecondary }}>
+                    Spot / Equity Setup • R:R {s.riskReward}:1
                   </div>
-                  {optEntry > 0 && (
-                    <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.84rem' }}>
-                      <span style={{ color: '#60a5fa', fontWeight: 700 }}>
-                        Option Price (Est.): ~₹{optEntry.toLocaleString('en-IN')}
-                      </span>
-                      <span style={{ color: colors.bearish, fontWeight: 700 }}>
-                        Option SL: ~₹{optSl.toLocaleString('en-IN')}
-                      </span>
-                      <span style={{ color: colors.bullish, fontWeight: 700 }}>
-                        Option Targets: ~₹{optT1.toLocaleString('en-IN')} / ₹{optT2.toLocaleString('en-IN')} / ₹{optT3.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                  )}
+                  <strong style={{ color: s.direction === SetupDirection.BUY ? colors.bullish : colors.bearish, fontSize: '0.96rem' }}>
+                    {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN')} – ₹{s.entryZone.max.toLocaleString('en-IN')}
+                  </strong>
+                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: '0.82rem' }}>
+                    <span style={{ color: colors.bearish, fontWeight: 700 }}>SL: ₹{s.stopLoss.toLocaleString('en-IN')}</span>
+                    <span style={{ color: colors.bullish, fontWeight: 700 }}>
+                      T: {s.targets.map((t) => `₹${t.toLocaleString('en-IN')}`).join(' / ')}
+                    </span>
+                  </div>
                 </div>
-                );
-              })()}
-
-              <div
-                className="tabular-nums"
-                style={{
-                  display: 'flex',
-                  gap: 16,
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  backgroundColor: s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.08)' : 'rgba(255, 92, 122, 0.08)',
-                  border: `1px solid ${s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.28)' : 'rgba(255, 92, 122, 0.28)'}`,
-                  fontSize: '0.875rem',
-                }}
-              >
-                <strong style={{ color: s.direction === SetupDirection.BUY ? colors.bullish : colors.bearish }}>
-                  Spot {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN')} – ₹{s.entryZone.max.toLocaleString('en-IN')}
-                </strong>
-                <span style={{ color: colors.bearish, fontWeight: 600 }}>SL: ₹{s.stopLoss.toLocaleString('en-IN')}</span>
-                <span style={{ color: colors.bullish, fontWeight: 600 }}>
-                  Targets: {s.targets.map((t) => `₹${t.toLocaleString('en-IN')}`).join(' / ')}
-                </span>
-                <span style={{ color: colors.textSecondary }}>R:R {s.riskReward}:1</span>
               </div>
 
               <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />
@@ -472,52 +503,68 @@ export default function TradeDeskPage() {
       </Card>
 
       {selected && (
-        <Card
-          title={`Apply Setup: ${selected.symbol}`}
-          subtitle="Tracking / Paper Trade only — this action never places a live broker order."
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 50,
+            backgroundColor: 'rgba(2, 6, 23, 0.78)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
         >
-          <div style={{ display: 'grid', gap: 12, maxWidth: 420 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: '0.875rem' }}>
-              <span>Mode</span>
-              <select
-                value={mode}
-                onChange={(e) => setMode(e.target.value as TradeMode)}
-                style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
-              >
-                <option value={TradeMode.PAPER}>PAPER</option>
-                <option value={TradeMode.TRACKING}>TRACKING</option>
-              </select>
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: '0.875rem' }}>
-              <span>Quantity</span>
-              <input
-                type="number"
-                min={1}
-                value={quantity}
-                onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
-                style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
-              />
-            </label>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: '0.85rem' }}>
-              <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
-              <span>I acknowledge the stop-loss, risk, and that no broker order is placed.</span>
-            </label>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                onClick={onApply}
-                style={{ padding: '8px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.bullish, color: '#fff', fontWeight: 600, cursor: 'pointer' }}
-              >
-                Confirm Apply
-              </button>
-              <button
-                onClick={() => setSelected(null)}
-                style={{ padding: '8px 16px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, cursor: 'pointer' }}
-              >
-                Cancel
-              </button>
-            </div>
+          <div style={{ width: '100%', maxWidth: 460 }}>
+            <Card
+              title={`Apply Setup: ${selected.symbol}`}
+              subtitle="Tracking / Paper Trade only — this action never places a live broker order."
+            >
+              <div style={{ display: 'grid', gap: 12 }}>
+                <label style={{ display: 'grid', gap: 4, fontSize: '0.875rem' }}>
+                  <span>Mode</span>
+                  <select
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as TradeMode)}
+                    style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
+                  >
+                    <option value={TradeMode.PAPER}>PAPER</option>
+                    <option value={TradeMode.TRACKING}>TRACKING</option>
+                  </select>
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: '0.875rem' }}>
+                  <span>Quantity</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={quantity}
+                    onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                    style={{ padding: 8, borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
+                  />
+                </label>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: '0.85rem' }}>
+                  <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
+                  <span>I acknowledge the stop-loss, risk, and that no broker order is placed.</span>
+                </label>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    onClick={onApply}
+                    style={{ padding: '8px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.bullish, color: '#fff', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    Confirm Apply
+                  </button>
+                  <button
+                    onClick={() => setSelected(null)}
+                    style={{ padding: '8px 16px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, cursor: 'pointer' }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </Card>
           </div>
-        </Card>
+        </div>
       )}
     </div>
   );
