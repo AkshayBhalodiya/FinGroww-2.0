@@ -61,6 +61,7 @@ export default function PaperTradingPage() {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pendingOrderRequest = useRef<{ fingerprint: string; clientOrderId: string } | null>(null);
+  const autoRunInFlight = useRef(false);
 
   const livePriceMap = useMemo(() => {
     const map = new Map<string, { price: number; changePercent: number }>();
@@ -123,9 +124,20 @@ export default function PaperTradingPage() {
     loadAccountData()
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
-    apiClient.getPaperMarketStatus().then((r) => setMarketStatus(r.data)).catch(() => {});
     apiClient.listSetups().then((r) => setAiSetups(r.data.filter((s) => s.direction === SetupDirection.BUY).slice(0, 15))).catch(() => {});
   }, [loadAccountData]);
+
+  useEffect(() => {
+    const refresh = () => apiClient.getPaperMarketStatus().then((r) => setMarketStatus(r.data)).catch(() => {});
+    void refresh();
+    const timer = setInterval(() => void refresh(), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // The auto-trade switch stays off after a reload once the user turns it off.
+  useEffect(() => {
+    if (window.localStorage.getItem('atp_paper_auto_trade') === 'off') setAutoTradeEnabled(false);
+  }, []);
 
   useEffect(() => {
     if (!account?.id) return;
@@ -146,10 +158,14 @@ export default function PaperTradingPage() {
         });
       }
     });
+    // Server-side stop/target exits arrive here, so the screen updates without a manual refresh.
+    socket.on('paper.order.updated', () => {
+      void loadAccountData(account.id).catch(() => {});
+    });
     return () => {
       socket.disconnect();
     };
-  }, [account?.id]);
+  }, [account?.id, loadAccountData]);
 
   async function onCreateAccount(name = 'Virtual Desk', balance = 100000) {
     setWorking(true);
@@ -233,50 +249,48 @@ export default function PaperTradingPage() {
     }
   }
 
+  const accountId = account?.id;
   const runAiAutoTradeNow = useCallback(async () => {
-    if (!account) return;
+    if (!accountId || autoRunInFlight.current) return;
+    autoRunInFlight.current = true;
     setWorking(true);
     setError(null);
     try {
-      const res = await apiClient.runPaperAiAutoTrade(account.id, { refreshScan: true, maxEntriesPerCycle: 2 });
+      const res = await apiClient.runPaperAiAutoTrade(accountId, { refreshScan: true, maxEntriesPerCycle: 2 });
       const d = res.data;
       if (d.entered.length > 0 || d.exits.closed > 0 || d.exits.updatedStops > 0) {
-        await loadAccountData(account.id);
+        await loadAccountData(accountId);
       }
       setAutoTradeLog(
-        `Scanned ${d.scanned} F&O stocks · Entered ${d.entered.length} (${d.entered.map((e) => `${e.symbol} x${e.quantity}`).join(', ') || 'none'}) · Exits: ${d.exits.updatedStops} trail SL, ${d.exits.closed} closed · Skipped ${d.skipped.length}`,
+        `Scanned ${d.scanned} F&O stocks · Entered ${d.entered.length} (${d.entered.map((e) => `${e.symbol} x${e.quantity}`).join(', ') || 'none'}) · Exits: ${d.exits.updatedStops} trail SL, ${d.exits.closed} closed · Skipped ${d.skipped.length}${d.skipped.length ? ` (${d.skipped.slice(0, 3).map((s) => `${s.symbol}: ${s.reason}`).join('; ')})` : ''}`,
       );
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      autoRunInFlight.current = false;
       setWorking(false);
     }
-  }, [account, loadAccountData]);
+  }, [accountId, loadAccountData]);
 
-  // Periodic 3-minute AI Auto-Trade Loop + 15-second live Trailing SL / Target exit monitor during NSE market hours
+  // 3-minute AI auto-trade loop + 15-second exit check during NSE market hours. Keyed on the account id only,
+  // so reloading positions after a trade does not start another cycle at once.
   useEffect(() => {
-    if (!autoTradeEnabled || !account?.id || !marketStatus?.open) return;
+    if (!autoTradeEnabled || !accountId || !marketStatus?.open) return;
     void runAiAutoTradeNow();
-    const scanTimer = setInterval(() => {
-      void runAiAutoTradeNow();
-    }, 180_000);
+    const scanTimer = setInterval(() => void runAiAutoTradeNow(), 180_000);
     const exitTimer = setInterval(() => {
-      if (positions.some((p) => p.quantity > 0)) {
-        void apiClient
-          .evaluatePaperExits(account.id)
-          .then((res) => {
-            if (res.data.closed.length > 0 || res.data.updatedStops.length > 0) {
-              void loadAccountData(account.id);
-            }
-          })
-          .catch(() => {});
-      }
+      void apiClient
+        .evaluatePaperExits(accountId)
+        .then((res) => {
+          if (res.data.closed.length > 0 || res.data.updatedStops.length > 0) void loadAccountData(accountId);
+        })
+        .catch(() => {});
     }, 15_000);
     return () => {
       clearInterval(scanTimer);
       clearInterval(exitTimer);
     };
-  }, [autoTradeEnabled, account?.id, marketStatus?.open, runAiAutoTradeNow, positions, loadAccountData]);
+  }, [autoTradeEnabled, accountId, marketStatus?.open, runAiAutoTradeNow, loadAccountData]);
 
   async function onCancelOrder(orderId: string) {
     if (!account) return;
@@ -507,7 +521,10 @@ export default function PaperTradingPage() {
                 <input
                   type="checkbox"
                   checked={autoTradeEnabled}
-                  onChange={(e) => setAutoTradeEnabled(e.target.checked)}
+                  onChange={(e) => {
+                    setAutoTradeEnabled(e.target.checked);
+                    window.localStorage.setItem('atp_paper_auto_trade', e.target.checked ? 'on' : 'off');
+                  }}
                 />
                 <span>AI Auto-Trade Loop (3m scan)</span>
               </label>

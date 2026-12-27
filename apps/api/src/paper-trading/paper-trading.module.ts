@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { PaperAccount, PaperAccountSchema } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
+import { PaperExitMonitor } from './paper-exit-monitor';
 import { PaperTradingController } from './paper-trading.controller';
 import { PaperTradingService } from './paper-trading.service';
 import { AuthModule } from '../auth/auth.module';
@@ -23,7 +24,7 @@ import { SetupsModule } from '../setups/setups.module';
     ]),
   ],
   controllers: [PaperTradingController],
-  providers: [PaperTradingService],
+  providers: [PaperTradingService, PaperExitMonitor],
   exports: [PaperTradingService],
 })
 export class PaperTradingModule {}

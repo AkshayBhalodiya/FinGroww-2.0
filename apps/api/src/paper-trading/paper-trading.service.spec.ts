@@ -572,6 +572,99 @@ describe('PaperTradingService', () => {
     });
   });
 
+  describe('AI exits and auto entry', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const account = { _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 };
+    const filled = (symbol: string, side: SetupDirection, quantity: number, price: number, extra: object = {}) => ({
+      _id: new Types.ObjectId(), symbol, side, quantity, fillPrice: price, requestedPrice: price, status: 'FILLED', createdAt: new Date(), ...extra,
+    });
+    let orders: Array<ReturnType<typeof filled>>;
+
+    beforeEach(() => {
+      mockAccountModel.findById.mockResolvedValue(account);
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.find.mockImplementation((filter: { symbol?: string; status?: string }) => ({
+        sort: jest.fn().mockResolvedValue(
+          filter.status === 'FILLED' ? orders.filter((o) => !filter.symbol || o.symbol === filter.symbol) : [],
+        ),
+      }));
+      mockOrderModel.create.mockImplementation(async ([doc]: [object]) => [{ _id: new Types.ObjectId(), ...doc }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+    });
+
+    it('still books a stop-loss after the daily loss limit is reached', async () => {
+      mockRisk.getSettings.mockResolvedValue({ dailyLossLimit: 500, maxOpenPositions: 5 });
+      orders = [
+        filled('TCS', SetupDirection.BUY, 10, 100),
+        filled('TCS', SetupDirection.SELL, 10, 40),
+        filled('RELIANCE', SetupDirection.BUY, 5, 1100, { stopLoss: 1050 }),
+      ];
+
+      const res = await service.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+      expect(res.closed).toEqual([expect.objectContaining({ symbol: 'RELIANCE', reason: 'AI_STOP_LOSS_HIT' })]);
+    });
+
+    it('keeps checking other positions when one symbol has no fresh quote', async () => {
+      orders = [
+        filled('TCS', SetupDirection.BUY, 1, 100, { stopLoss: 90 }),
+        filled('RELIANCE', SetupDirection.BUY, 5, 1100, { stopLoss: 1050 }),
+      ];
+      mockMarketData.getQuote.mockImplementation(async (s: string) => (s === 'TCS' ? null : quoteAt(0)));
+
+      const res = await service.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+      expect(res.errors).toEqual([{ symbol: 'TCS', reason: 'No fresh quote' }]);
+      expect(res.closed.map((c) => c.symbol)).toEqual(['RELIANCE']);
+    });
+
+    it('does not act on an hour-old quote from a delayed feed', async () => {
+      orders = [filled('RELIANCE', SetupDirection.BUY, 5, 1100, { stopLoss: 1050 })];
+      mockMarketData.getQuote.mockResolvedValue({ ...quoteAt(3600), source: 'YAHOO_DEV' });
+
+      const res = await service.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+      expect(res.closed).toEqual([]);
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    describe('auto-trade cycle', () => {
+      const setup = (id: string, symbol: string) => ({
+        id, symbol, score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1045],
+      });
+      const run = (setups: unknown[], maxEntriesPerCycle?: number) => {
+        mockRisk.getSettings.mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5, riskPerTradePercent: 1 });
+        const auto = new PaperTradingService(
+          mockAccountModel as never, mockOrderModel as never, mockLedgerModel as never,
+          mockMarketData as never, mockRisk as never, undefined,
+          { list: jest.fn().mockResolvedValue(setups) } as never,
+        );
+        return auto.runAiAutoTradeCycle(userId.toString(), accountId.toString(), { maxEntriesPerCycle });
+      };
+
+      it('never re-trades a setup or re-buys a symbol sold today, and does not report them as entered', async () => {
+        orders = [
+          filled('RELIANCE', SetupDirection.BUY, 5, 1000, { clientOrderId: 'auto-s1' }),
+          filled('RELIANCE', SetupDirection.SELL, 5, 1001),
+        ];
+
+        const res = await run([setup('s1', 'INFY'), setup('s2', 'RELIANCE')]);
+
+        expect(res.entered).toEqual([]);
+        expect(res.skipped.map((s) => s.reason)).toEqual(['This setup was already traded', 'Already exited today']);
+      });
+
+      it('enters a passing setup with its stop and target', async () => {
+        orders = [];
+
+        const res = await run([setup('s3', 'RELIANCE')]);
+
+        expect(res.entered).toEqual([expect.objectContaining({ symbol: 'RELIANCE', quantity: 25, stopLoss: 970, targetPrice: 1045 })]);
+      });
+    });
+  });
+
   describe('exportTradesCsv', () => {
     const header = 'symbol,side,quantity,price,fees,filledAt,label';
     const userId = new Types.ObjectId();

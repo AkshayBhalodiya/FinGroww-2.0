@@ -1,0 +1,117 @@
+/**
+ * Pure rules for the AI auto-trade loop: entry checks and sizing, the trailing stop, and which BUY order
+ * protects an open position. No I/O, so every rule is unit tested.
+ */
+
+/** Matches computeFill: 5 bps slippage and 0.03% charges on each side, plus a flat Rs 20 per order. */
+const SLIPPAGE_RATE = 0.0005;
+const CHARGE_RATE = 0.0003;
+const FLAT_CHARGE = 20;
+const ROUND_TRIP_RATE = 2 * (SLIPPAGE_RATE + CHARGE_RATE);
+
+export const ENTRY_ZONE_TOLERANCE = 0.005;
+export const MIN_REWARD_RISK = 0.9;
+export const MAX_POSITION_FRACTION = 0.25;
+/** Gross reward at target must be at least this multiple of the round-trip cost. */
+export const MIN_REWARD_TO_COST = 3;
+
+const BREAKEVEN_AT_PROGRESS = 0.45;
+const LOCK_AT_PROGRESS = 0.75;
+const LOCK_FRACTION = 0.7;
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export interface EntryPlanInput {
+  ltp: number;
+  setup: { entryZone: { min: number; max: number }; stopLoss: number; targets: number[] };
+  /** Cash plus open positions at cost. */
+  equity: number;
+  /** Cash not reserved by pending orders. */
+  availableCash: number;
+  riskPercent: number;
+}
+
+export type EntryPlan =
+  | { ok: true; quantity: number; stopLoss: number; target: number }
+  | { ok: false; reason: string };
+
+export function planEntry({ ltp, setup, equity, availableCash, riskPercent }: EntryPlanInput): EntryPlan {
+  const { entryZone, stopLoss } = setup;
+  const target = setup.targets[0];
+  const skip = (reason: string): EntryPlan => ({ ok: false, reason });
+
+  if (ltp < entryZone.min * (1 - ENTRY_ZONE_TOLERANCE) || ltp > entryZone.max * (1 + ENTRY_ZONE_TOLERANCE)) {
+    return skip(`LTP ₹${ltp} outside entry zone ₹${entryZone.min}-${entryZone.max}`);
+  }
+  if (ltp <= stopLoss) return skip(`LTP ₹${ltp} is already at or below stop ₹${stopLoss}`);
+  if (!target || target <= ltp) return skip('No target above the live price');
+
+  const riskPerUnit = ltp - stopLoss;
+  const rewardRisk = (target - ltp) / riskPerUnit;
+  if (rewardRisk < MIN_REWARD_RISK) return skip(`Reward:risk ${rewardRisk.toFixed(2)} is below ${MIN_REWARD_RISK}`);
+
+  // A stopped-out trade also pays both sides' costs, so they come out of the risk budget.
+  const riskBudget = (equity * riskPercent) / 100;
+  const byRisk = Math.floor((riskBudget - 2 * FLAT_CHARGE) / (riskPerUnit + ltp * ROUND_TRIP_RATE));
+  if (byRisk < 1) return skip('Risk budget is too small for one share');
+  const byCap = Math.floor((equity * MAX_POSITION_FRACTION) / ltp);
+  const byCash = Math.floor((availableCash - FLAT_CHARGE) / (ltp * (1 + SLIPPAGE_RATE) * (1 + CHARGE_RATE)));
+  const quantity = Math.min(byRisk, byCap, byCash);
+  if (quantity < 1) return skip('Not enough capital or available cash for one share');
+
+  const reward = quantity * (target - ltp);
+  const cost = 2 * FLAT_CHARGE + quantity * ltp * ROUND_TRIP_RATE;
+  if (reward < MIN_REWARD_TO_COST * cost) return skip('Charges and slippage are too large for this trade size');
+
+  return { ok: true, quantity, stopLoss, target };
+}
+
+/** Lowest reference price at which closing the whole position loses nothing after slippage and charges. */
+export function breakevenPrice(averagePrice: number, quantity: number): number {
+  const cost = quantity * averagePrice * (1 + CHARGE_RATE) + 2 * FLAT_CHARGE;
+  const price = cost / (quantity * (1 - SLIPPAGE_RATE) * (1 - CHARGE_RATE));
+  // Round up to the next paisa, plus one for the rounding inside the fill itself.
+  return round2(Math.ceil(price * 100) / 100 + 0.01);
+}
+
+export function planTrailingStop(pos: {
+  averagePrice: number;
+  quantity: number;
+  stopLoss?: number;
+  target: number;
+  ltp: number;
+}): { stopLoss: number; stage: 'BREAKEVEN_LOCKED' | 'LOCK_70_PCT_PROFIT' } | null {
+  const { averagePrice, quantity, target, ltp } = pos;
+  if (target <= averagePrice) return null;
+  const progress = (ltp - averagePrice) / (target - averagePrice);
+  if (progress < BREAKEVEN_AT_PROGRESS) return null;
+
+  const breakeven = breakevenPrice(averagePrice, quantity);
+  const locking = progress >= LOCK_AT_PROGRESS;
+  const candidate = locking ? Math.max(breakeven, round2(averagePrice + LOCK_FRACTION * (ltp - averagePrice))) : breakeven;
+  if (candidate >= ltp || candidate <= (pos.stopLoss ?? 0)) return null;
+  return { stopLoss: candidate, stage: locking ? 'LOCK_70_PCT_PROFIT' : 'BREAKEVEN_LOCKED' };
+}
+
+/**
+ * The BUY order whose stop/target protects the open position. `orders` are one symbol's filled orders,
+ * oldest first. Orders from a position that has since gone flat are ignored.
+ */
+export function protectiveOrder<T extends { side: string; quantity: number; stopLoss?: number; targetPrice?: number }>(
+  orders: T[],
+): T | undefined {
+  let held = 0;
+  let protector: T | undefined;
+  for (const order of orders) {
+    if (order.side === 'BUY') {
+      held += order.quantity;
+      if (order.stopLoss || order.targetPrice) protector = order;
+    } else {
+      held -= order.quantity;
+      if (held <= 0) protector = undefined;
+    }
+  }
+  return protector;
+}

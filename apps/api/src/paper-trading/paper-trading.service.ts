@@ -19,7 +19,8 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
-import { realisedLossToday } from './daily-risk';
+import { istDayStart, realisedLossToday } from './daily-risk';
+import { planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
@@ -27,6 +28,24 @@ import { toTradesCsv, TradeCsvRow } from './paper-csv';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/** Signals use closed daily bars, so a rescan more often than this cannot change much. */
+const AUTO_SCAN_MIN_INTERVAL_MS = 15 * 60_000;
+const MAX_AUTO_ENTRIES_PER_CYCLE = 5;
+
+export interface ExitEvaluation {
+  checked: number;
+  updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }>;
+  closed: Array<{ symbol: string; reason: string; exitPrice: number }>;
+  errors: Array<{ symbol: string; reason: string }>;
+}
+
+export interface AutoTradeCycleResult {
+  scanned: number;
+  exits: { checked: number; updatedStops: number; closed: number };
+  entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
+  skipped: Array<{ symbol: string; reason: string }>;
 }
 
 @Injectable()
@@ -42,6 +61,12 @@ export class PaperTradingService {
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
+  /** Free exchange feeds lag by a few minutes; anything older than this is not a tradable price. */
+  private readonly maxDelayedQuoteAgeSeconds = Number(process.env.PAPER_MAX_DELAYED_QUOTE_AGE_SECONDS ?? 20 * 60);
+  /** One exit check or auto cycle per account at a time; a second caller gets the running result. */
+  private readonly runningExits = new Map<string, Promise<ExitEvaluation>>();
+  private readonly runningCycles = new Map<string, Promise<AutoTradeCycleResult>>();
+  private lastScan?: { at: number; result: Promise<number> };
 
   getMarketStatus(): NseMarketSessionStatus {
     return getNseMarketSession();
@@ -59,18 +84,16 @@ export class PaperTradingService {
     }
   }
 
+  private isStale(quote: { asOf: Date; source: string }): boolean {
+    const delayed = quote.source === 'YAHOO_DEV' || quote.source === 'NSE_CHARTING' || quote.source === 'NSE_AND_YAHOO';
+    const maxAge = delayed ? Math.max(this.maxQuoteAgeSeconds, this.maxDelayedQuoteAgeSeconds) : this.maxQuoteAgeSeconds;
+    return classifyQuoteAge(quote.asOf, new Date(), maxAge) === DataFreshness.STALE;
+  }
+
   /** MARKET orders need a fresh quote from the server. */
   private async assertFreshQuote(symbol: string): Promise<{ price: number; source: string }> {
     const quote = await this.marketData.getQuote(symbol.toUpperCase().trim());
-    const isDelayedExchangeFeed =
-      quote?.source === 'YAHOO_DEV' ||
-      quote?.source === 'NSE_CHARTING' ||
-      quote?.source === 'NSE_AND_YAHOO';
-    const effectiveMaxAge = isDelayedExchangeFeed
-      ? Math.max(this.maxQuoteAgeSeconds, 7 * 24 * 60 * 60)
-      : this.maxQuoteAgeSeconds;
-    const stale = !quote || classifyQuoteAge(quote.asOf, new Date(), effectiveMaxAge) === DataFreshness.STALE;
-    if (stale) {
+    if (!quote || this.isStale(quote)) {
       throw new ServiceUnavailableException({
         code: 'STALE_FEED',
         message: 'Paper order rejected because market feed is stale',
@@ -378,7 +401,11 @@ export class PaperTradingService {
     return dto;
   }
 
-  /** Phase 2 D5: daily loss limit (IST day) for any order, max open positions for a BUY on a new symbol. Runs in the order transaction. */
+  /**
+   * Phase 2 D5: daily loss limit (IST day) and max open positions, checked in the order transaction.
+   * They apply to BUY only. A SELL can only reduce a long (holdings are checked separately), and blocking it
+   * would leave a losing position with no stop-loss once the daily limit is hit.
+   */
   private async assertDailyRiskAllowed(
     userId: string,
     accountId: Types.ObjectId,
@@ -386,24 +413,23 @@ export class PaperTradingService {
     symbol: string,
     session: ClientSession,
   ): Promise<void> {
+    if (side !== SetupDirection.BUY) return;
     const settings = await this.risk.getSettings(userId);
     const fills = await this.orderModel.find({ accountId, status: 'FILLED' }, null, { session }).sort({ createdAt: 1 });
     const loss = realisedLossToday(fills, new Date());
     if (settings.dailyLossLimit > 0 && loss >= settings.dailyLossLimit) {
       throw new ForbiddenException({
         code: 'DAILY_LOSS_LIMIT_REACHED',
-        message: 'Daily loss limit reached; new orders are blocked until the next IST trading day',
+        message: 'Daily loss limit reached; new buys are blocked until the next IST trading day',
       });
     }
-    if (side === SetupDirection.BUY) {
-      const open = (await this.computePositions(accountId, session)).filter((p) => p.quantity > 0);
-      const alreadyHeld = open.some((p) => p.symbol === symbol);
-      if (!alreadyHeld && open.length >= settings.maxOpenPositions) {
-        throw new BadRequestException({
-          code: 'MAX_OPEN_POSITIONS_REACHED',
-          message: `Maximum of ${settings.maxOpenPositions} open positions reached`,
-        });
-      }
+    const open = (await this.computePositions(accountId, session)).filter((p) => p.quantity > 0);
+    const alreadyHeld = open.some((p) => p.symbol === symbol);
+    if (!alreadyHeld && open.length >= settings.maxOpenPositions) {
+      throw new BadRequestException({
+        code: 'MAX_OPEN_POSITIONS_REACHED',
+        message: `Maximum of ${settings.maxOpenPositions} open positions reached`,
+      });
     }
   }
 
@@ -545,150 +571,190 @@ export class PaperTradingService {
     });
   }
 
+  private singleFlight<T>(running: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
+    const current = running.get(key);
+    if (current) return current;
+    const next = work().finally(() => running.delete(key));
+    running.set(key, next);
+    return next;
+  }
+
   /**
-   * AI-managed trailing SL & target booking across open positions on live quotes.
-   * Ratchets SL to breakeven at +45% progress to target and locks 70% of profit at +75% progress.
+   * AI-managed stop-loss, trailing stop and target booking across open positions on fresh quotes.
+   * The stop moves to cost-covering breakeven at +45% progress to target and locks 70% of profit at +75%.
    */
-  async evaluateTrailingExits(
-    userId: string,
-    accountId: string,
-  ): Promise<{
-    checked: number;
-    updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }>;
-    closed: Array<{ symbol: string; reason: string; exitPrice: number }>;
-  }> {
+  async evaluateTrailingExits(userId: string, accountId: string): Promise<ExitEvaluation> {
     this.assertMarketOpen();
-    const positions = await this.listPositions(userId, accountId);
-    const open = positions.filter((p) => p.quantity > 0);
-    const updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }> = [];
-    const closed: Array<{ symbol: string; reason: string; exitPrice: number }> = [];
+    await this.getOwnedAccount(userId, accountId);
+    return this.singleFlight(this.runningExits, accountId, () => this.runExitEvaluation(userId, accountId));
+  }
+
+  private async runExitEvaluation(userId: string, accountId: string): Promise<ExitEvaluation> {
+    const open = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0);
+    const result: ExitEvaluation = { checked: open.length, updatedStops: [], closed: [], errors: [] };
 
     for (const pos of open) {
-      const latestOrder = await this.orderModel
-        .findOne({ accountId: new Types.ObjectId(accountId), symbol: pos.symbol, side: SetupDirection.BUY, status: 'FILLED' })
-        .sort({ createdAt: -1 });
-      if (!latestOrder || (!latestOrder.stopLoss && !latestOrder.targetPrice)) continue;
+      // One failing symbol (stale feed, rejected order) must not leave the others unprotected.
+      try {
+        const orders = await this.orderModel
+          .find({ accountId: new Types.ObjectId(accountId), symbol: pos.symbol, status: 'FILLED' })
+          .sort({ createdAt: 1 });
+        const protector = protectiveOrder(orders);
+        if (!protector) continue;
 
-      const quote = await this.marketData.getQuote(pos.symbol);
-      if (!quote || quote.price <= 0) continue;
-      const ltp = round2(quote.price);
-      const sl = latestOrder.stopLoss;
-      const target = latestOrder.targetPrice;
-
-      if (target && ltp >= target) {
-        await this.closePosition(userId, accountId, pos.symbol, `ai-t-${Date.now()}`, 'AI_TARGET_BOOKED');
-        closed.push({ symbol: pos.symbol, reason: 'AI_TARGET_BOOKED', exitPrice: ltp });
-        continue;
-      }
-      if (sl && ltp <= sl) {
-        await this.closePosition(userId, accountId, pos.symbol, `ai-sl-${Date.now()}`, 'AI_TRAILING_SL_HIT');
-        closed.push({ symbol: pos.symbol, reason: 'AI_TRAILING_SL_HIT', exitPrice: ltp });
-        continue;
-      }
-
-      if (latestOrder.trailingSl && target && target > pos.averagePrice) {
-        const progress = (ltp - pos.averagePrice) / (target - pos.averagePrice);
-        let nextSl = sl ?? 0;
-        let stage = '';
-        if (progress >= 0.75) {
-          const lock70 = round2(pos.averagePrice + 0.7 * (ltp - pos.averagePrice));
-          if (lock70 > nextSl) {
-            nextSl = lock70;
-            stage = 'LOCK_70_PCT_PROFIT';
-          }
-        } else if (progress >= 0.45) {
-          const be = round2(pos.averagePrice);
-          if (be > nextSl) {
-            nextSl = be;
-            stage = 'BREAKEVEN_LOCKED';
-          }
+        const quote = await this.marketData.getQuote(pos.symbol);
+        if (!quote || quote.price <= 0 || this.isStale(quote)) {
+          result.errors.push({ symbol: pos.symbol, reason: 'No fresh quote' });
+          continue;
         }
-        if (stage && nextSl > (sl ?? 0)) {
-          await this.orderModel.updateOne({ _id: latestOrder._id }, { $set: { stopLoss: nextSl } });
-          updatedStops.push({ symbol: pos.symbol, oldSl: sl ?? 0, newSl: nextSl, stage });
+        const ltp = round2(quote.price);
+        const sl = protector.stopLoss;
+        const target = protector.targetPrice;
+
+        const hitTarget = Boolean(target && ltp >= target);
+        if (hitTarget || (sl && ltp <= sl)) {
+          const reason = hitTarget
+            ? 'AI_TARGET_BOOKED'
+            : (sl as number) >= pos.averagePrice
+              ? 'AI_TRAILING_SL_HIT'
+              : 'AI_STOP_LOSS_HIT';
+          const order = await this.closePosition(userId, accountId, pos.symbol, `ai-exit-${Date.now()}`, reason);
+          result.closed.push({ symbol: pos.symbol, reason, exitPrice: order.fillPrice ?? ltp });
+          continue;
         }
+
+        if (!protector.trailingSl || !target) continue;
+        const move = planTrailingStop({ averagePrice: pos.averagePrice, quantity: pos.quantity, stopLoss: sl, target, ltp });
+        if (move) {
+          await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss: move.stopLoss } });
+          result.updatedStops.push({ symbol: pos.symbol, oldSl: sl ?? 0, newSl: move.stopLoss, stage: move.stage });
+        }
+      } catch (err) {
+        result.errors.push({ symbol: pos.symbol, reason: (err as Error).message });
       }
     }
 
-    return { checked: open.length, updatedStops, closed };
+    return result;
+  }
+
+  /**
+   * Server-side stop/target watch for every account holding a protected position, so exits do not depend on
+   * a browser tab staying open. Called by PaperExitMonitor; does nothing while the market is closed.
+   */
+  async sweepProtectiveExits(): Promise<void> {
+    if (!getNseMarketSession().open) return;
+    const accountIds = await this.orderModel.distinct('accountId', {
+      side: SetupDirection.BUY,
+      status: 'FILLED',
+      $or: [{ stopLoss: { $gt: 0 } }, { targetPrice: { $gt: 0 } }],
+    });
+    for (const id of accountIds) {
+      const account = await this.accountModel.findById(id);
+      if (!account) continue;
+      await this.evaluateTrailingExits(account.userId.toString(), account._id.toString()).catch(() => undefined);
+    }
+  }
+
+  /** Shared across accounts: the scan covers the whole universe and replaces every scanner setup. */
+  private async refreshSetups(): Promise<number> {
+    if (!this.setupsService) return 0;
+    if (!this.lastScan || Date.now() - this.lastScan.at >= AUTO_SCAN_MIN_INTERVAL_MS) {
+      const result = this.setupsService.scanLiveSetups().then(
+        (r) => r.scanned,
+        () => {
+          this.lastScan = undefined;
+          return 0;
+        },
+      );
+      this.lastScan = { at: Date.now(), result };
+    }
+    return this.lastScan.result;
   }
 
   /**
    * Autonomous AI Paper Trading Cycle:
    * 1) Enforces NSE market hours (Mon-Fri 09:15-15:30 IST, non-holiday)
    * 2) Evaluates trailing SL & target booking on open positions
-   * 3) Optionally scans F&O stocks and auto-enters top confirmed BUY setups inside their entry zone
-   *    using idempotent clientOrderId (`auto-<setupId>`), risk-budget sizing, and trailing SL enabled.
+   * 3) Optionally rescans, then enters the best BUY stock setups that pass planEntry. Each setup is traded
+   *    once (clientOrderId `auto-<setupId>`), and a symbol sold today is not bought again today.
    */
   async runAiAutoTradeCycle(
     userId: string,
     accountId: string,
     options: { refreshScan?: boolean; maxEntriesPerCycle?: number } = {},
-  ): Promise<{
-    scanned: number;
-    exits: { checked: number; updatedStops: number; closed: number };
-    entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
-    skipped: Array<{ symbol: string; reason: string }>;
-  }> {
+  ): Promise<AutoTradeCycleResult> {
     this.assertMarketOpen();
-    const account = await this.getOwnedAccount(userId, accountId);
+    await this.getOwnedAccount(userId, accountId);
+    return this.singleFlight(this.runningCycles, accountId, () => this.runCycle(userId, accountId, options));
+  }
+
+  private async runCycle(
+    userId: string,
+    accountId: string,
+    options: { refreshScan?: boolean; maxEntriesPerCycle?: number },
+  ): Promise<AutoTradeCycleResult> {
     const exitsRes = await this.evaluateTrailingExits(userId, accountId);
+    const exits = { checked: exitsRes.checked, updatedStops: exitsRes.updatedStops.length, closed: exitsRes.closed.length };
+    const scanned = options.refreshScan ? await this.refreshSetups() : 0;
+    const entered: AutoTradeCycleResult['entered'] = [];
+    const skipped: AutoTradeCycleResult['skipped'] = [];
+    if (!this.setupsService) return { scanned, exits, entered, skipped };
 
-    let scanned = 0;
-    if (options.refreshScan && this.setupsService) {
-      const scanRes = await this.setupsService.scanLiveSetups().catch(() => null);
-      scanned = scanRes?.scanned ?? 0;
-    }
-
-    const entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }> = [];
-    const skipped: Array<{ symbol: string; reason: string }> = [];
-    if (!this.setupsService) {
-      return {
-        scanned,
-        exits: { checked: exitsRes.checked, updatedStops: exitsRes.updatedStops.length, closed: exitsRes.closed.length },
-        entered,
-        skipped,
-      };
-    }
-
-    const [riskSettings, positions, stockSetups] = await Promise.all([
+    const [riskSettings, positions, stockSetups, fills] = await Promise.all([
       this.risk.getSettings(userId),
       this.listPositions(userId, accountId),
       this.setupsService.list({ category: SetupCategory.STOCKS, direction: SetupDirection.BUY }, userId),
+      this.orderModel.find({ accountId: new Types.ObjectId(accountId), status: 'FILLED' }).sort({ createdAt: 1 }),
     ]);
 
-    const openSymbols = new Set(positions.filter((p) => p.quantity > 0).map((p) => p.symbol.toUpperCase()));
+    const openPositions = positions.filter((p) => p.quantity > 0);
+    const openSymbols = new Set(openPositions.map((p) => p.symbol.toUpperCase()));
+    const invested = openPositions.reduce((total, p) => total + p.quantity * p.averagePrice, 0);
+    const usedOrderIds = new Set(fills.map((o) => o.clientOrderId));
+    const dayStart = istDayStart(new Date()).getTime();
+    const soldToday = new Set(
+      fills.filter((o) => o.side === SetupDirection.SELL && o.createdAt.getTime() >= dayStart).map((o) => o.symbol),
+    );
     let availableSlots = Math.max(0, riskSettings.maxOpenPositions - openSymbols.size);
-    const maxEntries = options.maxEntriesPerCycle ?? 2;
+    const maxEntries = Math.min(Math.max(0, Math.floor(options.maxEntriesPerCycle ?? 2)), MAX_AUTO_ENTRIES_PER_CYCLE);
     const sorted = [...stockSetups].sort((a, b) => b.score - a.score);
 
     for (const setup of sorted) {
       if (entered.length >= maxEntries || availableSlots <= 0) break;
       const sym = setup.symbol.split(' ')[0].toUpperCase();
+      const skip = (reason: string) => skipped.push({ symbol: sym, reason });
       if (openSymbols.has(sym)) {
-        skipped.push({ symbol: sym, reason: 'Already holding open position' });
+        skip('Already holding open position');
+        continue;
+      }
+      if (usedOrderIds.has(`auto-${setup.id}`)) {
+        skip('This setup was already traded');
+        continue;
+      }
+      if (soldToday.has(sym)) {
+        skip('Already exited today');
         continue;
       }
 
       const quote = await this.marketData.getQuote(sym).catch(() => null);
-      if (!quote || quote.price <= 0) {
-        skipped.push({ symbol: sym, reason: 'Live quote unavailable' });
+      if (!quote || quote.price <= 0 || this.isStale(quote)) {
+        skip('No fresh quote');
         continue;
       }
       const ltp = round2(quote.price);
-      const inEntry = ltp >= setup.entryZone.min * 0.995 && ltp <= setup.entryZone.max * 1.005;
-      if (!inEntry) {
-        skipped.push({ symbol: sym, reason: `LTP ₹${ltp} outside entry zone ₹${setup.entryZone.min}-${setup.entryZone.max}` });
+      // Re-read each time: the previous entry of this cycle has spent cash.
+      const account = await this.getOwnedAccount(userId, accountId);
+      const plan = planEntry({
+        ltp,
+        setup,
+        equity: account.cashBalance + invested,
+        availableCash: account.cashBalance - (account.reservedCash ?? 0),
+        riskPercent: riskSettings.riskPerTradePercent || 1,
+      });
+      if (!plan.ok) {
+        skip(plan.reason);
         continue;
       }
-
-      const riskPerUnit = Math.max(0.5, ltp - setup.stopLoss);
-      const riskBudget = Math.max(100, (account.cashBalance * (riskSettings.riskPerTradePercent || 1)) / 100);
-      const maxPosValue = account.cashBalance * 0.25;
-      const qtyByRisk = Math.floor(riskBudget / riskPerUnit);
-      const qtyByCap = Math.floor(maxPosValue / ltp);
-      const qty = Math.max(1, Math.min(qtyByRisk > 0 ? qtyByRisk : 1, Math.max(1, qtyByCap)));
-      const target1 = setup.targets[0] ?? round2(ltp + riskPerUnit * 1.5);
 
       try {
         const order = await this.submitOrder(userId, {
@@ -696,34 +762,29 @@ export class PaperTradingService {
           symbol: sym,
           side: SetupDirection.BUY,
           orderType: 'MARKET',
-          quantity: qty,
+          quantity: plan.quantity,
           requestedPrice: ltp,
           clientOrderId: `auto-${setup.id}`,
-          stopLoss: setup.stopLoss,
-          targetPrice: target1,
+          stopLoss: plan.stopLoss,
+          targetPrice: plan.target,
           trailingSl: true,
         });
         openSymbols.add(sym);
         availableSlots -= 1;
         entered.push({
           symbol: sym,
-          quantity: qty,
+          quantity: plan.quantity,
           fillPrice: order.fillPrice ?? ltp,
-          stopLoss: setup.stopLoss,
-          targetPrice: target1,
+          stopLoss: plan.stopLoss,
+          targetPrice: plan.target,
           score: setup.score,
         });
       } catch (err) {
-        skipped.push({ symbol: sym, reason: (err as Error).message });
+        skip((err as Error).message);
       }
     }
 
-    return {
-      scanned,
-      exits: { checked: exitsRes.checked, updatedStops: exitsRes.updatedStops.length, closed: exitsRes.closed.length },
-      entered,
-      skipped: skipped.slice(0, 10),
-    };
+    return { scanned, exits, entered, skipped: skipped.slice(0, 10) };
   }
 
   /** Filled orders of one owned account as CSV (P11). Paper-only; every row is labelled SIMULATED. */

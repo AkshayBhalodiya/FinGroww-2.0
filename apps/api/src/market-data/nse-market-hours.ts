@@ -25,6 +25,17 @@ const DEFAULT_NSE_HOLIDAYS = new Set<string>([
   '2026-11-10', // Diwali Balipratipada
   '2026-11-24', // Guru Nanak Jayanti
   '2026-12-25', // Christmas
+  // 2027 weekday holidays (NSE circular CMTR/78111, 22 Dec 2026), as republished by secondary sources.
+  '2027-01-26', // Republic Day
+  '2027-03-10', // Id-Ul-Fitr
+  '2027-03-22', // Holi
+  '2027-03-26', // Good Friday
+  '2027-04-14', // Dr. B.R. Ambedkar Jayanti
+  '2027-04-15', // Shri Ram Navami
+  '2027-04-19', // Shri Mahavir Jayanti
+  '2027-05-17', // Bakri Id
+  '2027-06-16', // Muharram
+  '2027-10-29', // Diwali Laxmi Pujan
 ]);
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
