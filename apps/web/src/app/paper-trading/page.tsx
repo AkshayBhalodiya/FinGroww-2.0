@@ -225,7 +225,11 @@ export default function PaperTradingPage() {
     const token = window.localStorage.getItem('atp_access_token');
     if (!token) return;
     const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
-    const socket = io(`${apiBase}/ws`, { auth: { token }, transports: ['websocket'] });
+    const socket = io(`${apiBase}/ws`, {
+      // Read on every (re)connect, so a refreshed token is used.
+      auth: (cb) => cb({ token: window.localStorage.getItem('atp_access_token') }),
+      transports: ['websocket'],
+    });
     socket.on('connect', () => {
       socket.emit('paper.subscribe', { accountId: account.id });
     });
