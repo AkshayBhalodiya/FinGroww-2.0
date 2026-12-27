@@ -40,10 +40,17 @@ export class PaperTradingService {
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
 
-  /** MARKET orders need a quote no older than PAPER_MAX_QUOTE_AGE_SECONDS, judged on the server (D4). */
+  /** MARKET orders need a quote no older than PAPER_MAX_QUOTE_AGE_SECONDS (or 7d for weekend/after-hours NSE/Yahoo delayed feeds). */
   private async assertFreshQuote(symbol: string): Promise<void> {
     const quote = await this.marketData.getQuote(symbol.toUpperCase().trim());
-    const stale = !quote || classifyQuoteAge(quote.asOf, new Date(), this.maxQuoteAgeSeconds) === DataFreshness.STALE;
+    const isDelayedExchangeFeed =
+      quote?.source === 'YAHOO_DEV' ||
+      quote?.source === 'NSE_CHARTING' ||
+      quote?.source === 'NSE_AND_YAHOO';
+    const effectiveMaxAge = isDelayedExchangeFeed
+      ? Math.max(this.maxQuoteAgeSeconds, 7 * 24 * 60 * 60)
+      : this.maxQuoteAgeSeconds;
+    const stale = !quote || classifyQuoteAge(quote.asOf, new Date(), effectiveMaxAge) === DataFreshness.STALE;
     if (stale) {
       throw new ServiceUnavailableException({
         code: 'STALE_FEED',

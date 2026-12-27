@@ -81,7 +81,7 @@ export default function PaperTradingPage() {
     if (orderType !== 'MARKET' || priceTouched) return;
     const live = livePriceMap.get(symbol.trim().toUpperCase());
     if (live && live.price > 0) {
-      setPrice(String(live.price));
+      setPrice(String(Math.round(live.price * 100) / 100));
       setQuoteMeta(`Live WS (${overview?.freshness ?? 'DELAYED'})`);
     }
   }, [symbol, orderType, priceTouched, livePriceMap, overview?.freshness]);
