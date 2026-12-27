@@ -26,6 +26,7 @@ export default function TradeDeskPage() {
   const [directionFilter, setDirectionFilter] = useState<'ALL' | SetupDirection>('ALL');
   const [sortBy, setSortBy] = useState<'SCORE' | 'RR'>('SCORE');
   const [search, setSearch] = useState('');
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [showSaved, setShowSaved] = useState(false);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -293,12 +294,16 @@ export default function TradeDeskPage() {
                     : live.price < s.entryZone.min
                       ? 'BELOW ENTRY'
                       : 'NEAR ENTRY';
+            const isStocksTab = !showSaved && category === SetupCategory.STOCKS;
+            const isOptionsTab = !showSaved && (category === SetupCategory.INDEX_OPTIONS || category === SetupCategory.STOCK_OPTIONS);
+            const showOptionBox = !isStocksTab && Boolean(s.legs && s.legs.length > 0);
+            const expanded = Boolean(expandedIds[s.id]);
             return (
             <div
               key={s.id}
               style={{
                 padding: 16,
-                borderRadius: 10,
+                borderRadius: 12,
                 backgroundColor: colors.bgElevated,
                 border: `1px solid ${colors.borderSubtle}`,
                 display: 'grid',
@@ -307,10 +312,11 @@ export default function TradeDeskPage() {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: '1.05rem' }}>{s.symbol}</strong>
+                  <strong style={{ fontSize: '1.08rem' }}>{s.symbol}</strong>
                   <span
                     style={{
-                      fontSize: '0.75rem',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
                       padding: '2px 8px',
                       borderRadius: 999,
                       backgroundColor: s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.14)' : 'rgba(255, 92, 122, 0.14)',
@@ -320,7 +326,7 @@ export default function TradeDeskPage() {
                     {s.direction} • {s.timeframe}
                   </span>
                   {live && (
-                    <span className="tabular-nums" style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textPrimary }}>
+                    <span className="tabular-nums" style={{ fontSize: '0.84rem', fontWeight: 700, color: colors.textPrimary }}>
                       Live ₹{live.price.toLocaleString('en-IN')}{' '}
                       <span style={{ color: live.changePercent >= 0 ? colors.bullish : colors.bearish }}>
                         ({live.changePercent >= 0 ? '+' : ''}{live.changePercent}%)
@@ -342,13 +348,25 @@ export default function TradeDeskPage() {
                     </span>
                   )}
                 </div>
-                <div style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
-                  Score: {s.score}/100 • {s.freshness} • {s.source}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span
+                    style={{
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      padding: '3px 9px',
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(59, 130, 246, 0.18)',
+                      color: '#60a5fa',
+                    }}
+                  >
+                    Score {s.score}/100
+                  </span>
+                  <span style={{ fontSize: '0.72rem', color: colors.textMuted }}>{s.freshness}</span>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
-                {s.legs && s.legs.length > 0 && (() => {
+              <div style={{ display: 'grid', gridTemplateColumns: showOptionBox ? 'repeat(auto-fit, minmax(280px, 1fr))' : '1fr', gap: 10 }}>
+                {showOptionBox && s.legs && s.legs.length > 0 && (() => {
                   const leg = s.legs[0];
                   const optEntry = leg.indicativePremium ?? 0;
                   const spotMid = (s.entryZone.min + s.entryZone.max) / 2;
@@ -368,6 +386,7 @@ export default function TradeDeskPage() {
                         backgroundColor: 'rgba(59, 130, 246, 0.14)',
                         border: '1px solid rgba(59, 130, 246, 0.35)',
                         fontSize: '0.84rem',
+                        order: isOptionsTab ? 0 : 1,
                       }}
                     >
                       <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: '#60a5fa' }}>
@@ -399,10 +418,11 @@ export default function TradeDeskPage() {
                     backgroundColor: s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.08)' : 'rgba(255, 92, 122, 0.08)',
                     border: `1px solid ${s.direction === SetupDirection.BUY ? 'rgba(45, 212, 160, 0.28)' : 'rgba(255, 92, 122, 0.28)'}`,
                     fontSize: '0.84rem',
+                    order: isOptionsTab ? 1 : 0,
                   }}
                 >
                   <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: colors.textSecondary }}>
-                    Spot / Equity Setup • R:R {s.riskReward}:1
+                    {isStocksTab ? 'Spot / Equity Trade' : 'Spot Reference Levels'} • R:R {s.riskReward}:1
                   </div>
                   <strong style={{ color: s.direction === SetupDirection.BUY ? colors.bullish : colors.bearish, fontSize: '0.96rem' }}>
                     {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN')} – ₹{s.entryZone.max.toLocaleString('en-IN')}
@@ -416,39 +436,43 @@ export default function TradeDeskPage() {
                 </div>
               </div>
 
-              <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />
+              {expanded && (
+                <div style={{ display: 'grid', gap: 10 }}>
+                  <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />
 
-              <div
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  backgroundColor: 'rgba(15, 23, 42, 0.65)',
-                  border: `1px solid ${colors.borderSubtle}`,
-                  display: 'grid',
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                  <strong style={{ fontSize: '0.82rem', color: colors.textPrimary }}>
-                    Setup Logic & Why This Trade ({s.strategyType})
-                  </strong>
-                  {s.scoreComponents && (
-                    <span style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
-                      {Object.entries(s.scoreComponents)
-                        .map(([k, v]) => `${k}: ${v}`)
-                        .join(' · ')}
-                    </span>
-                  )}
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+                      border: `1px solid ${colors.borderSubtle}`,
+                      display: 'grid',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                      <strong style={{ fontSize: '0.82rem', color: colors.textPrimary }}>
+                        Setup Logic &amp; Why This Trade ({s.strategyType})
+                      </strong>
+                      {s.scoreComponents && (
+                        <span style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
+                          {Object.entries(s.scoreComponents)
+                            .map(([k, v]) => `${k}: ${v}`)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                    <ul style={{ margin: '2px 0', paddingLeft: 18, fontSize: '0.84rem', color: colors.textSecondary, display: 'grid', gap: 3 }}>
+                      {s.rationale.map((r, i) => (
+                        <li key={i}>{r}</li>
+                      ))}
+                    </ul>
+                    <div style={{ fontSize: '0.78rem', color: colors.warning }}>
+                      Rule Invalidation: {s.invalidationCondition}
+                    </div>
+                  </div>
                 </div>
-                <ul style={{ margin: '2px 0', paddingLeft: 18, fontSize: '0.84rem', color: colors.textSecondary, display: 'grid', gap: 3 }}>
-                  {s.rationale.map((r, i) => (
-                    <li key={i}>{r}</li>
-                  ))}
-                </ul>
-                <div style={{ fontSize: '0.78rem', color: colors.warning }}>
-                  Rule Invalidation: {s.invalidationCondition}
-                </div>
-              </div>
+              )}
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
@@ -467,6 +491,21 @@ export default function TradeDeskPage() {
                   }}
                 >
                   Apply Setup (Track / Paper)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpandedIds((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 8,
+                    border: `1px solid ${colors.borderSubtle}`,
+                    backgroundColor: 'transparent',
+                    color: colors.textPrimary,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {expanded ? 'Hide Logic ▴' : 'Why This Trade ▾'}
                 </button>
                 <Link
                   href={`/chart/${encodeURIComponent(baseSym)}`}

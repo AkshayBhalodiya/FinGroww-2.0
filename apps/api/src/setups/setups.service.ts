@@ -443,9 +443,37 @@ export class SetupsService implements OnModuleInit {
 
     const topStocks = stockCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
     const topSwings = swingCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
+
+    // Also scan NIFTY & BANKNIFTY for Index Options
+    const indexCandidates: Array<
+      | NonNullable<ReturnType<BreakoutStrategyService['evaluateDirectionalSetup']>>
+      | NonNullable<ReturnType<BreakoutStrategyService['evaluateSwingSetup']>>
+    > = [];
+    for (const idxSym of ['NIFTY', 'BANKNIFTY']) {
+      const bars = await this.marketData.getCandles(idxSym, '1d', from, to).catch(() => null);
+      if (bars && bars.length >= 52) {
+        const mapped = bars.map((b) => ({
+          openTime: b.time.toISOString(),
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume,
+          isClosed: true,
+        }));
+        const res = this.strategy.evaluateDirectionalSetup(mapped, idxSym) ?? this.strategy.evaluateSwingSetup(mapped, idxSym);
+        if (res) indexCandidates.push(res);
+      }
+    }
+
+    // Positional: top high-score (>=85) trend setups held for multi-week
+    const topPositional = topStocks.filter((c) => c.score >= 85).slice(0, 15);
+
     const combined = [
-      ...topStocks.map((c) => ({ ...c, category: SetupCategory.STOCKS, timeframe: '1d' })),
-      ...topSwings.map((c) => ({ ...c, category: SetupCategory.SWING, timeframe: 'Swing 3-15d' })),
+      ...topStocks.map((c) => ({ ...c, category: SetupCategory.STOCKS, timeframe: '1d', instrumentType: InstrumentType.EQUITY })),
+      ...topSwings.map((c) => ({ ...c, category: SetupCategory.SWING, timeframe: 'Swing 3-15d', instrumentType: InstrumentType.EQUITY })),
+      ...indexCandidates.map((c) => ({ ...c, category: SetupCategory.INDEX_OPTIONS, timeframe: 'Index 1d', instrumentType: InstrumentType.OPTIDX })),
+      ...topPositional.map((c) => ({ ...c, category: SetupCategory.POSITIONAL, timeframe: 'Positional 2-6w', instrumentType: InstrumentType.EQUITY })),
     ];
 
     if (combined.length > 0) {
@@ -458,7 +486,7 @@ export class SetupsService implements OnModuleInit {
       await this.setupModel.insertMany(
         combined.map((c) => ({
           symbol: c.symbol,
-          instrumentType: InstrumentType.EQUITY,
+          instrumentType: c.instrumentType,
           category: c.category,
           direction: c.direction,
           strategyType: c.strategyType,
