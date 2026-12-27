@@ -10,9 +10,14 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
+import { buildDeterministicSignalKey, validateMarketCandles } from '../market-data/candle-validator';
 import { FNO_UNIVERSE } from '../market-overview/fno-universe';
 import { BreakoutStrategyService } from '../strategy/breakout-strategy.service';
+import { detectMarketRegime, TrendRegime } from '../strategy/market-regime.engine';
+import { OhlcvBar } from '../strategy/indicators';
+import { HistoricalBacktestReport, runHistoricalBacktest, SignalEvaluatorFn } from '../strategy/historical-backtest.engine';
 import { OptionsService } from '../options/options.service';
+import { analyzeIndexOptionContract } from '../options/options-analysis.engine';
 import { RiskService } from '../risk/risk.service';
 import {
   AccuracyBucket,
@@ -54,6 +59,32 @@ export class SetupsService implements OnModuleInit {
     @Optional() private readonly optionsService?: OptionsService,
     @Optional() private readonly riskService?: RiskService,
   ) {}
+
+  private readonly signalAuditLog: Array<{
+    signalKey: string | null;
+    symbol: string;
+    category: string;
+    action: 'ACCEPTED' | 'UPDATED' | 'REJECTED';
+    reason: string;
+    timestamp: string;
+  }> = [];
+
+  getSignalAuditLog(limit = 100) {
+    return this.signalAuditLog.slice(-limit);
+  }
+
+  private recordAudit(entry: {
+    signalKey: string | null;
+    symbol: string;
+    category: string;
+    action: 'ACCEPTED' | 'UPDATED' | 'REJECTED';
+    reason: string;
+  }) {
+    this.signalAuditLog.push({ ...entry, timestamp: new Date().toISOString() });
+    if (this.signalAuditLog.length > 500) {
+      this.signalAuditLog.splice(0, this.signalAuditLog.length - 500);
+    }
+  }
 
   async onModuleInit(): Promise<void> {
     const count = await this.setupModel.estimatedDocumentCount();
@@ -336,11 +367,30 @@ export class SetupsService implements OnModuleInit {
     }
 
     if (this.riskService) {
-      const exposure = await this.riskService.getExposure(userId);
+      const [exposure, settings] = await Promise.all([
+        this.riskService.getExposure(userId),
+        this.riskService.getSettings(userId),
+      ]);
       if (exposure.openPositions >= exposure.maxOpenPositions) {
         throw new BadRequestException({
           code: 'RISK_LIMIT_MAX_POSITIONS',
           message: `CapitalGuard block: open positions (${exposure.openPositions}) reached your max limit (${exposure.maxOpenPositions}).`,
+        });
+      }
+      const refEntry = (setup.entryZone.min + setup.entryZone.max) / 2;
+      const riskPerUnit = Math.abs(refEntry - setup.stopLoss);
+      const tradeRisk = riskPerUnit * dto.quantity;
+      const maxTradeRisk = (settings.capital * settings.riskPerTradePercent) / 100;
+      if (settings.capital > 0 && maxTradeRisk > 0 && tradeRisk > maxTradeRisk) {
+        throw new BadRequestException({
+          code: 'RISK_LIMIT_PER_TRADE',
+          message: `CapitalGuard block: trade risk (₹${Math.round(tradeRisk)}) exceeds per-trade risk budget (₹${Math.round(maxTradeRisk)} = ${settings.riskPerTradePercent}% of ₹${settings.capital}).`,
+        });
+      }
+      if (settings.capital > 0 && refEntry * dto.quantity > settings.capital) {
+        throw new BadRequestException({
+          code: 'RISK_LIMIT_CAPITAL',
+          message: `CapitalGuard block: position value (₹${Math.round(refEntry * dto.quantity)}) exceeds allocated capital (₹${settings.capital}).`,
         });
       }
     }
@@ -425,10 +475,27 @@ export class SetupsService implements OnModuleInit {
     return this.tradesService.list(userId);
   }
 
+  /** Session-aware bar closure check (IST) so forming intra-day bars are never marked closed. */
+  private isBarClosed(barTime: Date, interval: '1d' | '15m', nowMs = Date.now()): boolean {
+    if (interval === '15m') {
+      return nowMs >= barTime.getTime() + 15 * 60_000;
+    }
+    const istOffset = 5.5 * 60 * 60_000;
+    const barIst = new Date(barTime.getTime() + istOffset);
+    const nowIst = new Date(nowMs + istOffset);
+    const barDay = barIst.toISOString().slice(0, 10);
+    const nowDay = nowIst.toISOString().slice(0, 10);
+    if (barDay < nowDay) return true;
+    if (barDay > nowDay) return false;
+    const mins = nowIst.getUTCHours() * 60 + nowIst.getUTCMinutes();
+    return mins >= 15 * 60 + 30;
+  }
+
   private verifyCandidateHistory(
     mappedBars: Array<{ openTime: string; open: number; high: number; low: number; close: number; volume: number; isClosed: boolean }>,
     symbol: string,
-    mode: 'DIRECTIONAL' | 'SWING',
+    mode: 'DIRECTIONAL' | 'SWING' | 'POSITIONAL',
+    precomputedEval?: { direction: SetupDirection; entryZone: { min: number; max: number }; stopLoss: number; targets: number[] } | null,
   ): {
     passed: boolean;
     status: 'VERIFIED' | 'LOW_PROBABILITY' | 'INSUFFICIENT_EVIDENCE';
@@ -436,19 +503,25 @@ export class SetupsService implements OnModuleInit {
     losses: number;
     winRate: number | null;
     confirmed: boolean;
+    report?: HistoricalBacktestReport;
   } {
-    const len = mappedBars.length;
+    const closedOnly = mappedBars.filter((b) => b.isClosed !== false);
+    const len = closedOnly.length;
     if (len < 60) {
       return { passed: false, status: 'INSUFFICIENT_EVIDENCE', wins: 0, losses: 0, winRate: null, confirmed: false };
     }
 
-    // 1) 2-bar entry confirmation on latest closed candles
-    const last = mappedBars[len - 1];
-    const prev = mappedBars[len - 2];
+    // 1) Preserve existing two-bar entry confirmation on latest closed candles
+    const last = closedOnly[len - 1];
+    const prev = closedOnly[len - 2];
     const currEval =
-      mode === 'DIRECTIONAL'
-        ? this.strategy!.evaluateDirectionalSetup(mappedBars, symbol)
-        : this.strategy!.evaluateSwingSetup(mappedBars, symbol);
+      precomputedEval !== undefined
+        ? precomputedEval
+        : mode === 'DIRECTIONAL'
+          ? this.strategy!.evaluateDirectionalSetup(closedOnly, symbol)
+          : mode === 'SWING'
+            ? this.strategy!.evaluateSwingSetup(closedOnly, symbol)
+            : this.strategy!.evaluatePositionalSetup(closedOnly, symbol);
     if (!currEval) {
       return { passed: false, status: 'INSUFFICIENT_EVIDENCE', wins: 0, losses: 0, winRate: null, confirmed: false };
     }
@@ -461,46 +534,32 @@ export class SetupsService implements OnModuleInit {
       return { passed: false, status: 'INSUFFICIENT_EVIDENCE', wins: 0, losses: 0, winRate: null, confirmed: false };
     }
 
-    // 2) Rolling historical self-test with next-bar entry fill check & conservative stop-first ordering
-    let wins = 0;
-    let losses = 0;
-    const startIdx = Math.max(52, len - 65);
-    for (let i = startIdx; i < len - 5; i += 5) {
-      const sig =
-        mode === 'DIRECTIONAL'
-          ? this.strategy!.evaluateDirectionalSetup(mappedBars.slice(0, i + 1), symbol)
-          : this.strategy!.evaluateSwingSetup(mappedBars.slice(0, i + 1), symbol);
-      if (!sig) continue;
-      // Next-bar fill check: entryZone must be touched on bar i + 1
-      const fillBar = mappedBars[i + 1];
-      const filled = fillBar.low <= sig.entryZone.max && fillBar.high >= sig.entryZone.min;
-      if (!filled) continue;
+    // 2) Realistic historical backtest with costs, slippage, gap-through stops, drawdown, and walk-forward
+    const evaluator: SignalEvaluatorFn = (slice: OhlcvBar[]) =>
+      mode === 'DIRECTIONAL'
+        ? this.strategy!.evaluateDirectionalSetup(slice, symbol)
+        : mode === 'SWING'
+          ? this.strategy!.evaluateSwingSetup(slice, symbol)
+          : this.strategy!.evaluatePositionalSetup(slice, symbol);
 
-      const sl = sig.stopLoss;
-      const t1 = sig.targets[0] ?? sig.entryZone.max;
-      const endJ = Math.min(len - 1, i + 15);
-      for (let j = i + 2; j <= endJ; j += 1) {
-        const b = mappedBars[j];
-        if (sig.direction === SetupDirection.BUY) {
-          // Conservative stop-first if both SL and T1 occur in the same bar
-          if (b.low <= sl) { losses += 1; break; }
-          if (b.high >= t1) { wins += 1; break; }
-        } else {
-          if (b.high >= sl) { losses += 1; break; }
-          if (b.low <= t1) { wins += 1; break; }
-        }
-      }
-    }
+    const report = runHistoricalBacktest(closedOnly, evaluator, {
+      minWarmupBars: mode === 'POSITIONAL' ? 102 : 52,
+      config: {
+        lookbackBars: 75,
+        stepBars: mode === 'POSITIONAL' ? 8 : 5,
+        holdWindowBars: mode === 'POSITIONAL' ? 25 : 15,
+      },
+    });
 
-    const resolved = wins + losses;
-    if (resolved < 3) {
-      return { passed: true, status: 'INSUFFICIENT_EVIDENCE', wins, losses, winRate: null, confirmed: true };
-    }
-    const winRate = Math.round((wins / resolved) * 100);
-    if (winRate < 45) {
-      return { passed: false, status: 'LOW_PROBABILITY', wins, losses, winRate, confirmed: true };
-    }
-    return { passed: true, status: 'VERIFIED', wins, losses, winRate, confirmed: true };
+    return {
+      passed: report.passed,
+      status: report.verdict,
+      wins: report.overall.wins,
+      losses: report.overall.losses,
+      winRate: report.verdict === 'INSUFFICIENT_EVIDENCE' ? null : report.overall.winRatePercent,
+      confirmed: true,
+      report,
+    };
   }
 
   async scanLiveSetups(): Promise<{
@@ -517,6 +576,31 @@ export class SetupsService implements OnModuleInit {
     }
     const to = new Date();
     const from = new Date(to.getTime() - 120 * 24 * 60 * 60_000);
+
+    // Detect NIFTY/BANKNIFTY market index regime first so stock setups adjust confidence for market alignment
+    let marketIndexRegime: TrendRegime | undefined;
+    for (const idxSym of ['NIFTY', 'BANKNIFTY']) {
+      const idxBars = await this.marketData.getCandles(idxSym, '1d', from, to).catch(() => null);
+      if (idxBars && idxBars.length >= 52) {
+        const mappedIdx = idxBars
+          .map((b) => ({
+            openTime: b.time.toISOString(),
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+            isClosed: this.isBarClosed(b.time, '1d', to.getTime()),
+          }))
+          .filter((b) => b.isClosed);
+        const reg = detectMarketRegime(mappedIdx);
+        if (reg) {
+          marketIndexRegime = reg.trendRegime;
+          break;
+        }
+      }
+    }
+
     const stockCandidates: Array<NonNullable<ReturnType<BreakoutStrategyService['evaluateDirectionalSetup']>>> = [];
     const swingCandidates: Array<NonNullable<ReturnType<BreakoutStrategyService['evaluateSwingSetup']>>> = [];
     const positionalCandidates: Array<NonNullable<ReturnType<BreakoutStrategyService['evaluatePositionalSetup']>>> = [];
@@ -531,50 +615,96 @@ export class SetupsService implements OnModuleInit {
       );
       batch.forEach((stock, idx) => {
         const bars = barsList[idx];
-        if (!bars || bars.length < 52) return;
+        const validation = validateMarketCandles(bars, {
+          interval: '1d',
+          minBars: 52,
+          nowMs: to.getTime(),
+          isBarClosedFn: (t, iv, nowMs) => this.isBarClosed(t, iv, nowMs),
+        });
+        if (!validation.valid) {
+          this.recordAudit({
+            signalKey: null,
+            symbol: stock.symbol,
+            category: 'FEED_VALIDATION',
+            action: 'REJECTED',
+            reason: validation.reason ?? 'INVALID_FEED',
+          });
+          return;
+        }
         scanned += 1;
-        const mappedBars = bars.map((b) => ({
-          openTime: b.time.toISOString(),
-          open: b.open,
-          high: b.high,
-          low: b.low,
-          close: b.close,
-          volume: b.volume,
-          isClosed: true,
-        }));
-        const evalResult = this.strategy!.evaluateDirectionalSetup(mappedBars, stock.symbol);
+        const mappedBars = validation.candles;
+        const latestBarIso = validation.latestBarTime?.toISOString() ?? to.toISOString();
+        const evalResult = this.strategy!.evaluateDirectionalSetup(mappedBars, stock.symbol, undefined, {
+          indexTrendRegime: marketIndexRegime,
+        });
         if (evalResult) {
           candidatesFound += 1;
-          const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'DIRECTIONAL');
+          const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'DIRECTIONAL', evalResult);
           if (check.passed) {
             const note =
               check.status === 'VERIFIED'
                 ? `2-Bar Confirmed · Historical check: ${check.winRate}% (${check.wins}W/${check.losses}L on prior bars)`
                 : `2-Bar Confirmed · INSUFFICIENT_EVIDENCE (${check.wins}W/${check.losses}L prior resolved bars; rule score ${evalResult.score}/100)`;
             evalResult.rationale = [note, ...evalResult.rationale];
-            stockCandidates.push(evalResult);
+            stockCandidates.push(Object.assign(evalResult, { barCloseTimeIso: latestBarIso }));
           } else {
             rejectedLowProb += 1;
+            this.recordAudit({
+              signalKey: null,
+              symbol: stock.symbol,
+              category: SetupCategory.STOCKS,
+              action: 'REJECTED',
+              reason: check.report?.reason ?? 'LOW_PROBABILITY_BACKTEST',
+            });
           }
         }
-        const swingResult = this.strategy!.evaluateSwingSetup(mappedBars, stock.symbol);
+        const swingResult = this.strategy!.evaluateSwingSetup(mappedBars, stock.symbol, {
+          indexTrendRegime: marketIndexRegime,
+        });
         if (swingResult) {
           candidatesFound += 1;
-          const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'SWING');
+          const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'SWING', swingResult);
           if (check.passed) {
             const note =
               check.status === 'VERIFIED'
                 ? `2-Bar Swing Confirmed · Historical check: ${check.winRate}% (${check.wins}W/${check.losses}L on prior bars)`
                 : `2-Bar Swing Confirmed · INSUFFICIENT_EVIDENCE (${check.wins}W/${check.losses}L prior resolved bars; rule score ${swingResult.score}/100)`;
             swingResult.rationale = [note, ...swingResult.rationale];
-            swingCandidates.push(swingResult);
+            swingCandidates.push(Object.assign(swingResult, { barCloseTimeIso: latestBarIso }));
           } else {
             rejectedLowProb += 1;
+            this.recordAudit({
+              signalKey: null,
+              symbol: stock.symbol,
+              category: SetupCategory.SWING,
+              action: 'REJECTED',
+              reason: check.report?.reason ?? 'LOW_PROBABILITY_SWING',
+            });
           }
         }
-        const posResult = this.strategy!.evaluatePositionalSetup(mappedBars, stock.symbol);
+        const posResult = this.strategy!.evaluatePositionalSetup(mappedBars, stock.symbol, {
+          indexTrendRegime: marketIndexRegime,
+        });
         if (posResult) {
-          positionalCandidates.push(posResult);
+          candidatesFound += 1;
+          const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'POSITIONAL', posResult);
+          if (check.passed) {
+            const note =
+              check.status === 'VERIFIED'
+                ? `2-Bar Positional Confirmed · Historical check: ${check.winRate}% (${check.wins}W/${check.losses}L on prior bars)`
+                : `2-Bar Positional Confirmed · INSUFFICIENT_EVIDENCE (${check.wins}W/${check.losses}L prior resolved bars; rule score ${posResult.score}/100)`;
+            posResult.rationale = [note, ...posResult.rationale];
+            positionalCandidates.push(Object.assign(posResult, { barCloseTimeIso: latestBarIso }));
+          } else {
+            rejectedLowProb += 1;
+            this.recordAudit({
+              signalKey: null,
+              symbol: stock.symbol,
+              category: SetupCategory.POSITIONAL,
+              action: 'REJECTED',
+              reason: check.report?.reason ?? 'LOW_PROBABILITY_POSITIONAL',
+            });
+          }
         }
       });
     }
@@ -598,43 +728,55 @@ export class SetupsService implements OnModuleInit {
           low: b.low,
           close: b.close,
           volume: b.volume,
-          isClosed: true,
+          isClosed: this.isBarClosed(b.time, '1d', to.getTime()),
         }));
-        const res = this.strategy.evaluateDirectionalSetup(mapped, idxSym) ?? this.strategy.evaluateSwingSetup(mapped, idxSym);
+        const dirRes = this.strategy.evaluateDirectionalSetup(mapped, idxSym);
+        const swingRes = dirRes ? null : this.strategy.evaluateSwingSetup(mapped, idxSym);
+        const res = dirRes ?? swingRes;
         if (res) {
           candidatesFound += 1;
-          const check = this.verifyCandidateHistory(mapped, idxSym, 'DIRECTIONAL');
+          const idxMode = dirRes ? 'DIRECTIONAL' : 'SWING';
+          const check = this.verifyCandidateHistory(mapped, idxSym, idxMode, res);
           if (!check.passed) {
             rejectedLowProb += 1;
             continue;
           }
-          if (this.optionsService) {
-            const chain = await this.optionsService.getLiveOrSimulatedChain(idxSym).catch(() => null);
-            if (chain && chain.strikes.length > 0) {
-              const atmRow = chain.strikes.reduce((best, cur) =>
-                Math.abs(cur.strike - chain.spotPrice) < Math.abs(best.strike - chain.spotPrice) ? cur : best,
-              );
-              const isBuy = res.direction === SetupDirection.BUY;
-              const optType = isBuy ? OptionType.CE : OptionType.PE;
-              const legQuote = isBuy ? atmRow.ce : atmRow.pe;
-              const ltp = legQuote?.ltp ?? res.legs?.[0]?.indicativePremium ?? 0;
-              res.legs = [
-                {
-                  symbol: `${idxSym} ${atmRow.strike} ${optType}`,
-                  optionType: optType,
-                  strike: atmRow.strike,
-                  expiry: chain.expiry,
-                  side: SetupDirection.BUY,
-                  indicativePremium: ltp,
-                  lotSize: idxSym === 'BANKNIFTY' ? 15 : 25,
-                },
-              ];
-              res.rationale = [
-                `Chain-Resolved Contract (${chain.source}): ${idxSym} ${atmRow.strike} ${optType} · Exp ${chain.expiry} · LTP ₹${ltp} · Lot ${idxSym === 'BANKNIFTY' ? 15 : 25}`,
-                ...res.rationale.slice(1),
-              ];
-            }
+          const verifyNote =
+            check.status === 'VERIFIED'
+              ? `2-Bar Index Confirmed · Historical check: ${check.winRate}% (${check.wins}W/${check.losses}L)`
+              : `2-Bar Index Confirmed · INSUFFICIENT_EVIDENCE (${check.wins}W/${check.losses}L; score ${res.score}/100)`;
+          res.rationale = [verifyNote, ...res.rationale];
+          if (!this.optionsService) {
+            rejectedLowProb += 1;
+            continue;
           }
+          const chain = await this.optionsService.getLiveOrSimulatedChain(idxSym).catch(() => null);
+          const optAnalysis = analyzeIndexOptionContract(chain, {
+            underlying: idxSym,
+            direction: res.direction,
+          });
+          if (!optAnalysis.accepted || !optAnalysis.optionContractAnalysis) {
+            rejectedLowProb += 1;
+            continue;
+          }
+          const opt = optAnalysis.optionContractAnalysis;
+          res.legs = [
+            {
+              symbol: opt.contractSymbol,
+              optionType: opt.optionType,
+              strike: opt.strike,
+              expiry: opt.expiry,
+              side: SetupDirection.BUY,
+              indicativePremium: opt.ltp,
+              lotSize: opt.lotSize,
+            },
+          ];
+          res.rationale = [
+            optAnalysis.underlyingAnalysis.note,
+            `Option Contract (${opt.source}): ${opt.contractSymbol} · Exp ${opt.expiry} (${opt.daysToExpiry} DTE) · LTP ₹${opt.ltp} · Lot ${opt.lotSize} · Vol ${opt.volume} · OI ${opt.oi} · Theta Risk: ${opt.thetaDecayRisk}`,
+            `Option Risk Plan: SL ₹${opt.optionStopLoss} · Targets ₹${opt.optionTargets.join(' / ₹')}${opt.iv !== null ? ` · IV ${opt.iv}%` : ''}${opt.greeks ? ` · Delta ${opt.greeks.delta}` : ''}`,
+            ...res.rationale.filter((r) => !r.startsWith('Estimated Option Reference:')),
+          ];
           indexCandidates.push(res);
         }
       }
@@ -658,8 +800,19 @@ export class SetupsService implements OnModuleInit {
     if (combined.length > 0) {
       const now = new Date();
       const validUntil = new Date(now.getTime() + 24 * 60 * 60_000);
-      await this.setupModel.insertMany(
-        combined.map((c) => ({
+      const ruleVersion = 'v2.0.0';
+      for (const c of combined) {
+        const barCloseTimeIso = (c as { barCloseTimeIso?: string }).barCloseTimeIso ?? now.toISOString().slice(0, 10);
+        const signalKey = buildDeterministicSignalKey({
+          symbol: c.symbol,
+          category: c.category,
+          direction: c.direction,
+          strategyType: c.strategyType,
+          timeframe: c.timeframe,
+          barCloseTimeIso,
+          ruleVersion,
+        });
+        const payload = {
           symbol: c.symbol,
           instrumentType: c.instrumentType,
           category: c.category,
@@ -679,10 +832,45 @@ export class SetupsService implements OnModuleInit {
           freshness: DataFreshness.DELAYED,
           source: 'LIVE_STRATEGY_SCANNER',
           validUntil,
-          ruleVersion: 'v2.0.0',
+          ruleVersion,
           publishedAt: now,
-        })),
-      );
+          signalKey,
+          barCloseTime: new Date(barCloseTimeIso),
+        };
+        try {
+          const res = await this.setupModel.updateOne(
+            { signalKey },
+            { $set: payload },
+            { upsert: true },
+          );
+          const action = res.upsertedCount > 0 ? 'ACCEPTED' : 'UPDATED';
+          this.recordAudit({
+            signalKey,
+            symbol: c.symbol,
+            category: c.category,
+            action,
+            reason: `${action}: score=${c.score}, dir=${c.direction}, bar=${barCloseTimeIso}`,
+          });
+          if (res.upsertedId) {
+            await this.setupEventModel.create({
+              setupId: res.upsertedId,
+              fromStatus: SetupStatus.ACTIVE,
+              toStatus: SetupStatus.ACTIVE,
+              reason: `ACCEPTED signalKey=${signalKey}`,
+              actor: 'SYSTEM_SCANNER',
+            }).catch(() => {});
+          }
+        } catch (err) {
+          // Concurrent upsert race on unique signalKey is safe & idempotent
+          this.recordAudit({
+            signalKey,
+            symbol: c.symbol,
+            category: c.category,
+            action: 'UPDATED',
+            reason: `IDEMPOTENT_CONFLICT_HANDLED: ${(err as Error).message}`,
+          });
+        }
+      }
     }
 
     const buyCount = combined.filter((c) => c.direction === SetupDirection.BUY).length;
@@ -719,7 +907,8 @@ export class SetupsService implements OnModuleInit {
       const t1 = doc.targets[0] ?? entryPrice;
       const bars = dailyBarsMap.get(baseSym) ?? [];
       const pubTime = doc.publishedAt ? doc.publishedAt.getTime() : to.getTime();
-      const afterBars = bars.filter((b) => b.time.getTime() >= pubTime - 24 * 60 * 60_000);
+      // Only evaluate bars strictly after publication to prevent intra-day look-ahead bias
+      const afterBars = bars.filter((b) => b.time.getTime() > pubTime);
       const currentPrice = bars.length > 0 ? r2(bars[bars.length - 1].close) : entryPrice;
 
       let outcome: SetupOutcomeStatus = 'IN_PROGRESS';
@@ -831,7 +1020,7 @@ export class SetupsService implements OnModuleInit {
           low: b.low,
           close: b.close,
           volume: b.volume,
-          isClosed: true,
+          isClosed: this.isBarClosed(b.time, '15m', to.getTime()),
         }));
         for (let i = 52; i < mapped.length - 5; i += 3) {
           const sig = this.strategy!.evaluateDirectionalSetup(mapped.slice(0, i + 1), sym);
@@ -879,8 +1068,9 @@ export class SetupsService implements OnModuleInit {
             sig.direction === SetupDirection.BUY
               ? ((exitPrice - entryPrice) / Math.max(0.01, entryPrice)) * 100
               : ((entryPrice - exitPrice) / Math.max(0.01, entryPrice)) * 100;
-          // Deduct conservative 0.08% round-trip slippage + statutory/brokerage costs
-          const netRet = r2(grossRet - 0.08);
+          // Deduct conservative 0.08% round-trip costs only on closed trades; 0.04% entry-only on OPEN
+          const costPct = outcome === 'OPEN' ? 0.04 : 0.08;
+          const netRet = r2(grossRet - costPct);
 
           intradayTrades.push({
             symbol: sym,

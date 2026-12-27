@@ -2,7 +2,7 @@ import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsNumber, Min } from 'class-validator';
 import { OptionType, PayoffLegInput } from '@atp/types';
-import { JwtAuthGuard } from '../common/guards/auth.guards';
+import { OptionalJwtAuthGuard } from '../common/guards/auth.guards';
 import { OptionsService } from './options.service';
 
 class PayoffDto {
@@ -12,7 +12,7 @@ class PayoffDto {
 
 @ApiTags('Options')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(OptionalJwtAuthGuard)
 @Controller('api/v1/options')
 export class OptionsController {
   constructor(private readonly optionsService: OptionsService) {}

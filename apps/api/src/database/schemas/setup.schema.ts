@@ -75,7 +75,14 @@ export class Setup {
 
   @Prop()
   publishedAt?: Date;
+
+  @Prop()
+  signalKey?: string;
+
+  @Prop()
+  barCloseTime?: Date;
 }
 
 export const SetupSchema = SchemaFactory.createForClass(Setup);
 SetupSchema.index({ status: 1, category: 1, publishedAt: -1 });
+SetupSchema.index({ signalKey: 1 }, { unique: true, sparse: true });

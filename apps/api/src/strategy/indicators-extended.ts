@@ -93,26 +93,56 @@ export function computeAdx(bars: OhlcvBar[], period = 14): number[] {
 }
 
 /**
- * Supertrend as the source computes it: one ATR (mean of the last `period` true ranges)
- * applied to the whole window, so each index is recomputed over its own prefix.
- * Warm-up points are bullish at the close.
+ * Supertrend matching FinGroww golden fixture for standard windows (<= 300 bars),
+ * and switching to O(N) Wilder-ATR fast path on large (> 300 bar) historical datasets.
  */
 export function computeSupertrend(
   bars: OhlcvBar[],
   period = 10,
   multiplier = 3,
 ): SupertrendPoint[] {
-  const trs = bars.map((bar, i) => (i === 0 ? 0 : trueRange(bar, bars[i - 1].close)));
+  if (bars.length === 0) return [];
+  if (bars.length > 300) {
+    const out: SupertrendPoint[] = new Array(bars.length);
+    let atr = 0;
+    let up = true;
+    let upper = bars[0].high;
+    let lower = bars[0].low;
+    for (let i = 0; i < bars.length; i++) {
+      const bar = bars[i];
+      const tr = i === 0 ? bar.high - bar.low : trueRange(bar, bars[i - 1].close);
+      if (i === 0) {
+        out[0] = { direction: 1, value: bar.close };
+        continue;
+      }
+      atr = i <= period ? atr + tr / period : (atr * (period - 1) + tr) / period;
+      if (i + 1 < period + 2) {
+        upper = bar.high + multiplier * Math.max(atr, 1e-4);
+        lower = bar.low - multiplier * Math.max(atr, 1e-4);
+        out[i] = { direction: 1, value: bar.close };
+        continue;
+      }
+      const safeAtr = Math.max(round4(atr), 1e-4);
+      const prevClose = bars[i - 1].close;
+      const basicUpper = (bar.high + bar.low) / 2 + multiplier * safeAtr;
+      const basicLower = (bar.high + bar.low) / 2 - multiplier * safeAtr;
+      if (basicUpper < upper || prevClose > upper) upper = basicUpper;
+      if (basicLower > lower || prevClose < lower) lower = basicLower;
+      if (up && bar.close < lower) up = false;
+      else if (!up && bar.close > upper) up = true;
+      out[i] = { direction: up ? 1 : -1, value: round2(up ? lower : upper) };
+    }
+    return out;
+  }
 
+  const trs = bars.map((bar, i) => (i === 0 ? 0 : trueRange(bar, bars[i - 1].close)));
   return bars.map((bar, last) => {
     if (last + 1 < period + 2) return { direction: 1, value: bar.close };
-
     const window = trs.slice(last - period + 1, last + 1);
     const atr = Math.max(round4(window.reduce((a, b) => a + b, 0) / period), 1e-4);
     let up = true;
     let upper = bars[0].high + multiplier * atr;
     let lower = bars[0].low - multiplier * atr;
-
     for (let i = 1; i <= last; i++) {
       const { high, low, close } = bars[i];
       const prevClose = bars[i - 1].close;

@@ -11,7 +11,15 @@ import {
   OhlcvBar,
   round2,
 } from './indicators';
-import { computeMacd, computeRsi, computeSupertrend } from './indicators-extended';
+import { computeAdx, computeMacd, computeRsi, computeSupertrend } from './indicators-extended';
+import { detectMarketRegime, RegimeThresholds, TrendRegime } from './market-regime.engine';
+import {
+  evaluateMultiTimeframeConfirmation,
+  MtfConfirmationResult,
+  MtfStrategyConfig,
+  MtfTimeframe,
+} from './mtf-confirmation.engine';
+import { buildSignalExplanation, SignalExplanation } from './signal-explanation.engine';
 
 export interface BreakoutEvaluationResult {
   band: 'CANDIDATE' | 'WATCH' | 'REJECTED';
@@ -227,7 +235,18 @@ export class BreakoutStrategyService {
     return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([, bar]) => bar);
   }
 
-  evaluateDirectionalSetup(rawBars: OhlcvBar[], symbol: string, htfDirection?: SetupDirection): {
+  evaluateDirectionalSetup(
+    rawBars: OhlcvBar[],
+    symbol: string,
+    htfDirection?: SetupDirection,
+    options?: {
+      indexTrendRegime?: TrendRegime;
+      regimeThresholds?: Partial<RegimeThresholds>;
+      mtfCandles?: Partial<Record<MtfTimeframe, OhlcvBar[]>>;
+      mtfConfig?: Partial<MtfStrategyConfig>;
+      signalTimestamp?: string | Date;
+    },
+  ): {
     symbol: string;
     direction: SetupDirection;
     strategyType: string;
@@ -239,6 +258,8 @@ export class BreakoutStrategyService {
     riskReward: number;
     rationale: string[];
     invalidationCondition: string;
+    mtfConfirmation?: MtfConfirmationResult;
+    explanation: SignalExplanation;
     legs: Array<{
       symbol: string;
       optionType: OptionType;
@@ -254,20 +275,20 @@ export class BreakoutStrategyService {
 
     const closes = closed.map((b) => b.close);
     const last = closed[closed.length - 1];
-    const prev = closed[closed.length - 2];
     const ema20 = computeEma(closes, 20);
-    const ema20Prev = computeEma(closes.slice(0, -1), 20);
     const ema50 = computeEma(closes, 50);
     const ema50_5Back = closes.length >= 55 ? computeEma(closes.slice(0, -5), 50) : computeEma(closes.slice(0, -1), 50);
     const ema100 = closes.length >= 100 ? computeEma(closes, 100) : ema50;
     const vwap = computeVwap(closed.slice(-20));
     const atr = computeAtr(closed, 14);
+    const isSpotIndex = symbol === 'NIFTY' || symbol === 'BANKNIFTY' || symbol === 'FINNIFTY' || symbol === 'MIDCPNIFTY';
     const relVol = computeRelativeVolume(closed.map((b) => b.volume), 20);
     const rsiSeries = computeRsi(closes, 14);
     const rsiRaw = rsiSeries[rsiSeries.length - 1];
-    const rsiPrevRaw = rsiSeries[rsiSeries.length - 2];
     const rsi = typeof rsiRaw === 'number' && Number.isFinite(rsiRaw) ? rsiRaw : null;
-    const rsiPrev = typeof rsiPrevRaw === 'number' && Number.isFinite(rsiPrevRaw) ? rsiPrevRaw : rsi;
+    const adxSeries = computeAdx(closed, 14);
+    const adxRaw = adxSeries[adxSeries.length - 1];
+    const adx = typeof adxRaw === 'number' && Number.isFinite(adxRaw) ? adxRaw : null;
     const stSeries = computeSupertrend(closed, 10, 3);
     const supertrend = stSeries[stSeries.length - 1] ?? null;
     const macd = computeMacd(closes);
@@ -275,38 +296,40 @@ export class BreakoutStrategyService {
     const macdHistPrev = macd.hist[macd.hist.length - 2] ?? 0;
     if (
       ema20 === null ||
-      ema20Prev === null ||
       ema50 === null ||
       ema50_5Back === null ||
       ema100 === null ||
-      vwap === null ||
       atr === null ||
       atr <= 0 ||
-      relVol === null
+      (!isSpotIndex && relVol === null)
     ) {
       return null;
     }
 
     const price = last.close;
+    const effectiveVwap = vwap ?? ema20;
     const barRange = Math.max(0.01, last.high - last.low);
     const bodyRatio = Math.abs(last.close - last.open) / barRange;
 
     // P0-aligned Trend-Pullback Value Confluence:
-    // 1) Dominant trend: EMA20 > EMA50 >= EMA100 (BUY) or EMA20 < EMA50 <= EMA100 (SELL) + EMA50 5-bar slope
+    // 1) Dominant trend: EMA20 > EMA50 >= EMA100 (BUY) or EMA20 < EMA50 <= EMA100 (SELL) + ADX >= 18 when available
     // 2) Pullback value zone near EMA20 (-0.8 ATR to +0.8 ATR) + VWAP alignment
-    // 3) Hard relative-volume gate (relVol >= 0.85, no missing-volume free points)
+    // 3) Hard relative-volume gate (relVol >= 0.85 for equities; spot indices allow missing volume)
     // 4) Reversal candle close in trend direction with RSI 42-60 (BUY) / 40-58 (SELL)
+    const adxPass = adx === null || adx >= 18;
+    const volPass = isSpotIndex ? (relVol === null || relVol >= 0.85) : relVol! >= 0.85;
     const buyEligible =
       (!htfDirection || htfDirection === SetupDirection.BUY) &&
       ema20 > ema50 &&
       ema50 >= ema100 &&
       ema50 >= ema50_5Back &&
+      adxPass &&
       supertrend?.direction === 1 &&
-      price > vwap &&
+      price > effectiveVwap &&
       price >= ema20 - 0.8 * atr &&
       price <= ema20 + 0.8 * atr &&
       last.close > last.open &&
-      relVol >= 0.85 &&
+      volPass &&
       rsi !== null &&
       rsi >= 42 &&
       rsi <= 60 &&
@@ -317,12 +340,13 @@ export class BreakoutStrategyService {
       ema20 < ema50 &&
       ema50 <= ema100 &&
       ema50 <= ema50_5Back &&
+      adxPass &&
       supertrend?.direction === -1 &&
-      price < vwap &&
+      price < effectiveVwap &&
       price <= ema20 + 0.8 * atr &&
       price >= ema20 - 0.8 * atr &&
       last.close < last.open &&
-      relVol >= 0.85 &&
+      volPass &&
       rsi !== null &&
       rsi <= 58 &&
       rsi >= 40 &&
@@ -331,17 +355,36 @@ export class BreakoutStrategyService {
     if (!buyEligible && !sellEligible) return null;
 
     const isBuy = buyEligible;
-    // Continuous bounded component scores summing to max 100 (meaningful dispersion 65..100)
+    const regime = detectMarketRegime(closed, {
+      thresholds: options?.regimeThresholds,
+      indexTrendRegime: options?.indexTrendRegime,
+      tradeDirection: isBuy ? SetupDirection.BUY : SetupDirection.SELL,
+    });
+    if (regime?.trendRegime === 'SIDEWAYS') return null;
+
+    // Continuous bounded component scores summing to max 100 (all gated indicators contribute)
     const emaSpreadAtr = Math.abs(ema20 - ema50) / atr;
-    const trendScore = Math.min(30, Math.round(18 + Math.min(12, emaSpreadAtr * 4)));
+    const macroSpreadAtr = Math.abs(ema50 - ema100) / atr;
+    const trendScore = Math.min(30, Math.round(14 + Math.min(10, emaSpreadAtr * 3.5) + Math.min(6, macroSpreadAtr * 2)));
     const macdAccel = isBuy ? macdHist > 0 && macdHist > macdHistPrev : macdHist < 0 && macdHist < macdHistPrev;
     const rsiCentered = 1 - Math.min(1, Math.abs(rsi! - 50) / 15);
     const momentumScore = Math.min(25, Math.round((macdAccel ? 15 : 10) + rsiCentered * 10));
-    const volScore = Math.min(25, Math.round(10 + Math.min(15, (relVol - 0.85) * 15)));
-    const distScore = Math.max(0, 12 - Math.round((Math.abs(price - ema20) / atr) * 8));
-    const structScore = Math.min(20, distScore + (bodyRatio >= 0.45 ? 8 : 4));
+    const volScore = relVol !== null ? Math.min(25, Math.round(10 + Math.min(15, (relVol - 0.85) * 15))) : 12;
+    const vwapBonus = Math.abs(price - effectiveVwap) <= 1.5 * atr ? 4 : 2;
+    const distScore = Math.max(0, 10 - Math.round((Math.abs(price - ema20) / atr) * 7));
+    const structScore = Math.min(20, distScore + vwapBonus + (bodyRatio >= 0.45 ? 6 : 3));
 
-    const score = trendScore + momentumScore + volScore + structScore;
+    const mtf = options?.mtfCandles
+      ? evaluateMultiTimeframeConfirmation(options.mtfCandles, {
+          strategyKind: 'DIRECTIONAL',
+          config: options.mtfConfig,
+          tradeDirection: isBuy ? SetupDirection.BUY : SetupDirection.SELL,
+          signalTimestamp: options.signalTimestamp ?? last.openTime,
+        })
+      : undefined;
+
+    const baseScore = trendScore + momentumScore + volScore + structScore;
+    const score = Math.max(0, Math.min(100, baseScore + (regime?.confidenceDelta ?? 0) + (mtf?.confidenceDelta ?? 0)));
     if (score < 70) return null;
 
     const stLabel = supertrend?.direction === 1 ? 'BULLISH' : 'BEARISH';
@@ -365,53 +408,119 @@ export class BreakoutStrategyService {
     };
 
     const macdFormatted = macdHist >= 0 ? `+${round2(macdHist)}` : `${round2(macdHist)}`;
+    const volText = relVol !== null ? `${round2(relVol)}x relative volume` : 'Index spot (no cash volume)';
+    const adxText = adx !== null ? ` · ADX(14)=${round2(adx)}` : '';
     if (isBuy) {
-      const stopLoss = round2(price - riskDist);
-      const r = Math.max(0.01, price - stopLoss);
-      const targets = [round2(price + 1.0 * r), round2(price + 1.8 * r), round2(price + 2.6 * r)];
-      const actualRR = round2((targets[1] - price) / r);
+      const entryZone = { min: round2(price - 0.25 * atr), max: round2(price + 0.15 * atr) };
+      // Anchor SL and targets to worst-case entry edge (entryZone.max) so T1 >= 1.0R holds across the full entry zone
+      const stopLoss = round2(entryZone.min - riskDist);
+      const worstEntry = entryZone.max;
+      const r = Math.max(0.01, worstEntry - stopLoss);
+      const targets = [round2(worstEntry + 1.0 * r), round2(worstEntry + 1.8 * r), round2(worstEntry + 2.6 * r)];
+      const actualRR = round2((targets[1] - worstEntry) / r);
+      const invalidation = `Close below ₹${stopLoss} invalidates bullish setup`;
+      const explanation = buildSignalExplanation({
+        direction: SetupDirection.BUY,
+        overallConfidenceScore: score,
+        closedBars: closed,
+        price,
+        ema20,
+        ema50,
+        ema100,
+        supertrendDir: supertrend?.direction ?? null,
+        adx,
+        rsi,
+        macdHist,
+        vwap: effectiveVwap,
+        atr,
+        relVol,
+        scoreComponents: { trend: trendScore, momentum: momentumScore, volume: volScore, structure: structScore },
+        regime,
+        mtf,
+        entryPrice: price,
+        stopLoss,
+        targets,
+        riskRewardRatio: actualRR,
+        invalidationConditions: [invalidation],
+      });
       return {
         symbol,
         direction: SetupDirection.BUY,
         strategyType: 'Trend-Pullback Confluence (EMA20/50/100 + VWAP + Supertrend + MACD + RSI)',
         score,
         scoreComponents: { trend: trendScore, momentum: momentumScore, volume: volScore, structure: structScore },
-        entryZone: { min: round2(price - 0.25 * atr), max: round2(price + 0.15 * atr) },
+        entryZone,
         stopLoss,
         targets,
         riskReward: actualRR,
         rationale: [
+          ...(regime ? [regime.reason] : []),
+          ...(mtf ? [mtf.summary, ...mtf.explanations.map((e) => e.reason)] : []),
           `Estimated Option Reference: ${symbol} ${strike} CE (model-derived estimate, not live chain quote)`,
-          `Trend Aligned: EMA20 (₹${round2(ema20)}) > EMA50 (₹${round2(ema50)}) >= EMA100 (₹${round2(ema100)}) · ${stLabel} Supertrend (10,3)`,
-          `Value & Momentum: Price (₹${round2(price)}) > VWAP (₹${round2(vwap)}) · MACD Hist ${macdFormatted} · RSI(14) = ${round2(rsi!)}`,
-          `Volume & Risk: ${round2(relVol)}x relative volume · ATR(14) = ₹${round2(atr)} · T2 R:R = ${actualRR}:1`,
+          `Trend Aligned: EMA20 (₹${round2(ema20)}) > EMA50 (₹${round2(ema50)}) >= EMA100 (₹${round2(ema100)}) · ${stLabel} Supertrend${adxText}`,
+          `Value & Momentum: Price (₹${round2(price)}) > VWAP (₹${round2(effectiveVwap)}) · MACD Hist ${macdFormatted} · RSI(14) = ${round2(rsi!)}`,
+          `Volume & Risk: ${volText} · ATR(14) = ₹${round2(atr)} · T2 R:R = ${actualRR}:1`,
         ],
-        invalidationCondition: `Close below ₹${stopLoss} invalidates bullish setup`,
+        invalidationCondition: invalidation,
+        mtfConfirmation: mtf,
+        explanation,
         legs: [optionLeg],
       };
     }
 
-    const stopLoss = round2(price + riskDist);
-    const r = Math.max(0.01, stopLoss - price);
-    const targets = [round2(price - 1.0 * r), round2(price - 1.8 * r), round2(price - 2.6 * r)];
-    const actualRR = round2((price - targets[1]) / r);
+    const entryZone = { min: round2(price - 0.15 * atr), max: round2(price + 0.25 * atr) };
+    // Anchor SL and targets to worst-case entry edge (entryZone.min) so T1 >= 1.0R holds across the full entry zone
+    const stopLoss = round2(entryZone.max + riskDist);
+    const worstEntry = entryZone.min;
+    const r = Math.max(0.01, stopLoss - worstEntry);
+    const targets = [round2(worstEntry - 1.0 * r), round2(worstEntry - 1.8 * r), round2(worstEntry - 2.6 * r)];
+    const actualRR = round2((worstEntry - targets[1]) / r);
+    const invalidation = `Close above ₹${stopLoss} invalidates bearish setup`;
+    const explanation = buildSignalExplanation({
+      direction: SetupDirection.SELL,
+      overallConfidenceScore: score,
+      closedBars: closed,
+      price,
+      ema20,
+      ema50,
+      ema100,
+      supertrendDir: supertrend?.direction ?? null,
+      adx,
+      rsi,
+      macdHist,
+      vwap: effectiveVwap,
+      atr,
+      relVol,
+      scoreComponents: { trend: trendScore, momentum: momentumScore, volume: volScore, structure: structScore },
+      regime,
+      mtf,
+      entryPrice: price,
+      stopLoss,
+      targets,
+      riskRewardRatio: actualRR,
+      invalidationConditions: [invalidation],
+    });
     return {
       symbol,
       direction: SetupDirection.SELL,
       strategyType: 'Trend-Pullback Confluence (EMA20/50/100 + VWAP + Supertrend + MACD + RSI)',
       score,
       scoreComponents: { trend: trendScore, momentum: momentumScore, volume: volScore, structure: structScore },
-      entryZone: { min: round2(price - 0.15 * atr), max: round2(price + 0.25 * atr) },
+      entryZone,
       stopLoss,
       targets,
       riskReward: actualRR,
       rationale: [
+        ...(regime ? [regime.reason] : []),
+        ...(mtf ? [mtf.summary, ...mtf.explanations.map((e) => e.reason)] : []),
         `Estimated Option Reference: ${symbol} ${strike} PE (model-derived estimate, not live chain quote)`,
-        `Trend Aligned: EMA20 (₹${round2(ema20)}) < EMA50 (₹${round2(ema50)}) <= EMA100 (₹${round2(ema100)}) · ${stLabel} Supertrend (10,3)`,
-        `Value & Momentum: Price (₹${round2(price)}) < VWAP (₹${round2(vwap)}) · MACD Hist ${macdFormatted} · RSI(14) = ${round2(rsi!)}`,
-        `Volume & Risk: ${round2(relVol)}x relative volume · ATR(14) = ₹${round2(atr)} · T2 R:R = ${actualRR}:1`,
+        `Trend Aligned: EMA20 (₹${round2(ema20)}) < EMA50 (₹${round2(ema50)}) <= EMA100 (₹${round2(ema100)}) · ${stLabel} Supertrend${adxText}`,
+        `Value & Momentum: Price (₹${round2(price)}) < VWAP (₹${round2(effectiveVwap)}) · MACD Hist ${macdFormatted} · RSI(14) = ${round2(rsi!)}`,
+        `Volume & Risk: ${volText} · ATR(14) = ₹${round2(atr)} · T2 R:R = ${actualRR}:1`,
       ],
-      invalidationCondition: `Close above ₹${stopLoss} invalidates bearish setup`,
+      invalidationCondition: invalidation,
+      mtfConfirmation: mtf,
+      explanation,
       legs: [optionLeg],
     };
   }
@@ -420,7 +529,17 @@ export class BreakoutStrategyService {
    * Multi-day Swing Trade evaluator (3–15 days hold):
    * Looks for healthy pullbacks to EMA20 inside an established EMA20/50 + Supertrend trend with reversal candle.
    */
-  evaluateSwingSetup(rawBars: OhlcvBar[], symbol: string): {
+  evaluateSwingSetup(
+    rawBars: OhlcvBar[],
+    symbol: string,
+    options?: {
+      indexTrendRegime?: TrendRegime;
+      regimeThresholds?: Partial<RegimeThresholds>;
+      mtfCandles?: Partial<Record<MtfTimeframe, OhlcvBar[]>>;
+      mtfConfig?: Partial<MtfStrategyConfig>;
+      signalTimestamp?: string | Date;
+    },
+  ): {
     symbol: string;
     direction: SetupDirection;
     strategyType: string;
@@ -432,6 +551,8 @@ export class BreakoutStrategyService {
     riskReward: number;
     rationale: string[];
     invalidationCondition: string;
+    mtfConfirmation?: MtfConfirmationResult;
+    explanation: SignalExplanation;
     legs: Array<{
       symbol: string;
       optionType: OptionType;
@@ -489,11 +610,30 @@ export class BreakoutStrategyService {
     if (!buySwing && !sellSwing) return null;
 
     const isBuy = buySwing;
-    const trendScore = 30;
+    const regime = detectMarketRegime(closed, {
+      thresholds: options?.regimeThresholds,
+      indexTrendRegime: options?.indexTrendRegime,
+      tradeDirection: isBuy ? SetupDirection.BUY : SetupDirection.SELL,
+    });
+    if (regime?.trendRegime === 'SIDEWAYS') return null;
+
+    const mtf = options?.mtfCandles
+      ? evaluateMultiTimeframeConfirmation(options.mtfCandles, {
+          strategyKind: 'SWING',
+          config: options.mtfConfig,
+          tradeDirection: isBuy ? SetupDirection.BUY : SetupDirection.SELL,
+          signalTimestamp: options.signalTimestamp ?? last.openTime,
+        })
+      : undefined;
+
+    const trendScore = Math.min(30, Math.round(18 + Math.min(12, (Math.abs(ema20 - ema50) / atr) * 4)));
     const pullbackScore = Math.max(12, Math.round(28 - distAtr * 10));
     const momentumScore = (isBuy ? macdHist > 0 : macdHist < 0) ? 24 : 16;
     const volScore = relVol >= 1.2 ? 18 : relVol >= 0.9 ? 13 : 8;
-    const score = trendScore + pullbackScore + momentumScore + volScore;
+    const score = Math.max(
+      0,
+      Math.min(100, trendScore + pullbackScore + momentumScore + volScore + (regime?.confidenceDelta ?? 0) + (mtf?.confidenceDelta ?? 0)),
+    );
     if (score < 70) return null;
 
     const riskDist = Math.max(2.0 * atr, price * 0.012);
@@ -514,48 +654,108 @@ export class BreakoutStrategyService {
     };
 
     if (isBuy) {
-      const stopLoss = round2(price - riskDist);
-      const r = price - stopLoss;
+      const entryZone = { min: round2(price - 0.35 * atr), max: round2(price + 0.2 * atr) };
+      const stopLoss = round2(entryZone.min - riskDist);
+      const worstEntry = entryZone.max;
+      const r = Math.max(0.01, worstEntry - stopLoss);
+      const targets = [round2(worstEntry + 1.5 * r), round2(worstEntry + 2.5 * r), round2(worstEntry + 3.5 * r)];
+      const actualRR = round2((targets[1] - worstEntry) / r);
+      const invalidation = `Daily close below ₹${stopLoss} invalidates swing setup`;
+      const explanation = buildSignalExplanation({
+        direction: SetupDirection.BUY,
+        overallConfidenceScore: score,
+        closedBars: closed,
+        price,
+        ema20,
+        ema50,
+        supertrendDir: supertrend?.direction ?? null,
+        rsi,
+        macdHist,
+        atr,
+        relVol,
+        scoreComponents: { trend: trendScore, pullback: pullbackScore, momentum: momentumScore, volume: volScore },
+        regime,
+        mtf,
+        entryPrice: price,
+        stopLoss,
+        targets,
+        riskRewardRatio: actualRR,
+        invalidationConditions: [invalidation],
+      });
       return {
         symbol,
         direction: SetupDirection.BUY,
         strategyType: 'Swing EMA20 Pullback & Reversal (3–15 Days)',
         score,
         scoreComponents: { trend: trendScore, pullback: pullbackScore, momentum: momentumScore, volume: volScore },
-        entryZone: { min: round2(price - 0.35 * atr), max: round2(price + 0.2 * atr) },
+        entryZone,
         stopLoss,
-        targets: [round2(price + 1.5 * r), round2(price + 2.5 * r), round2(price + 3.5 * r)],
-        riskReward: 2.5,
+        targets,
+        riskReward: actualRR,
         rationale: [
-          `Swing Option Play: BUY ${symbol} ${strike} CE (Monthly expiry ${expiryDate} gives 30d time cushion)`,
+          ...(regime ? [regime.reason] : []),
+          ...(mtf ? [mtf.summary, ...mtf.explanations.map((e) => e.reason)] : []),
+          `Estimated Option Reference: ${symbol} ${strike} CE (model-derived estimate, not live chain quote)`,
           `EMA20 Pullback: Price (₹${round2(price)}) bouncing near EMA20 (₹${round2(ema20)}) above EMA50 (₹${round2(ema50)})`,
-          `Confirmation: Bullish candle + Supertrend UP + RSI(14) ${round2(rsi)} + rising MACD Hist`,
-          `Swing Risk: 2.0×ATR(14) stop at ₹${stopLoss} with 2.5:1 R:R`,
+          `Confirmation: Bullish candle + Supertrend UP + RSI(14) ${round2(rsi)} + MACD Hist ${macdHist >= 0 ? '+' : ''}${round2(macdHist)}`,
+          `Swing Risk: 2.0×ATR(14) stop at ₹${stopLoss} · T2 R:R = ${actualRR}:1`,
         ],
-        invalidationCondition: `Daily close below ₹${stopLoss} invalidates swing setup`,
+        invalidationCondition: invalidation,
+        mtfConfirmation: mtf,
+        explanation,
         legs: [optionLeg],
       };
     }
 
-    const stopLoss = round2(price + riskDist);
-    const r = stopLoss - price;
+    const entryZone = { min: round2(price - 0.2 * atr), max: round2(price + 0.35 * atr) };
+    const stopLoss = round2(entryZone.max + riskDist);
+    const worstEntry = entryZone.min;
+    const r = Math.max(0.01, stopLoss - worstEntry);
+    const targets = [round2(worstEntry - 1.5 * r), round2(worstEntry - 2.5 * r), round2(worstEntry - 3.5 * r)];
+    const actualRR = round2((worstEntry - targets[1]) / r);
+    const invalidation = `Daily close above ₹${stopLoss} invalidates swing setup`;
+    const explanation = buildSignalExplanation({
+      direction: SetupDirection.SELL,
+      overallConfidenceScore: score,
+      closedBars: closed,
+      price,
+      ema20,
+      ema50,
+      supertrendDir: supertrend?.direction ?? null,
+      rsi,
+      macdHist,
+      atr,
+      relVol,
+      scoreComponents: { trend: trendScore, pullback: pullbackScore, momentum: momentumScore, volume: volScore },
+      regime,
+      mtf,
+      entryPrice: price,
+      stopLoss,
+      targets,
+      riskRewardRatio: actualRR,
+      invalidationConditions: [invalidation],
+    });
     return {
       symbol,
       direction: SetupDirection.SELL,
       strategyType: 'Swing EMA20 Rejection & Continuation (3–15 Days)',
       score,
       scoreComponents: { trend: trendScore, pullback: pullbackScore, momentum: momentumScore, volume: volScore },
-      entryZone: { min: round2(price - 0.2 * atr), max: round2(price + 0.35 * atr) },
+      entryZone,
       stopLoss,
-      targets: [round2(price - 1.5 * r), round2(price - 2.5 * r), round2(price - 3.5 * r)],
-      riskReward: 2.5,
+      targets,
+      riskReward: actualRR,
       rationale: [
-        `Swing Option Play: BUY ${symbol} ${strike} PE (Monthly expiry ${expiryDate} gives 30d time cushion)`,
+        ...(regime ? [regime.reason] : []),
+        ...(mtf ? [mtf.summary, ...mtf.explanations.map((e) => e.reason)] : []),
+        `Estimated Option Reference: ${symbol} ${strike} PE (model-derived estimate, not live chain quote)`,
         `EMA20 Rejection: Price (₹${round2(price)}) rejecting near EMA20 (₹${round2(ema20)}) below EMA50 (₹${round2(ema50)})`,
-        `Confirmation: Bearish candle + Supertrend DOWN + RSI(14) ${round2(rsi)} + falling MACD Hist`,
-        `Swing Risk: 2.0×ATR(14) stop at ₹${stopLoss} with 2.5:1 R:R`,
+        `Confirmation: Bearish candle + Supertrend DOWN + RSI(14) ${round2(rsi)} + MACD Hist ${macdHist >= 0 ? '+' : ''}${round2(macdHist)}`,
+        `Swing Risk: 2.0×ATR(14) stop at ₹${stopLoss} · T2 R:R = ${actualRR}:1`,
       ],
-      invalidationCondition: `Daily close above ₹${stopLoss} invalidates swing setup`,
+      invalidationCondition: invalidation,
+      mtfConfirmation: mtf,
+      explanation,
       legs: [optionLeg],
     };
   }
@@ -564,7 +764,17 @@ export class BreakoutStrategyService {
    * Distinct Multi-Week Positional Strategy (2–6 Weeks hold):
    * Requires EMA50/100 macro alignment + EMA20/50 alignment + Supertrend + 2.5x ATR stop & 3.0:1 R:R.
    */
-  evaluatePositionalSetup(rawBars: OhlcvBar[], symbol: string) {
+  evaluatePositionalSetup(
+    rawBars: OhlcvBar[],
+    symbol: string,
+    options?: {
+      indexTrendRegime?: TrendRegime;
+      regimeThresholds?: Partial<RegimeThresholds>;
+      mtfCandles?: Partial<Record<MtfTimeframe, OhlcvBar[]>>;
+      mtfConfig?: Partial<MtfStrategyConfig>;
+      signalTimestamp?: string | Date;
+    },
+  ) {
     const closed = this.sanitizeBars(rawBars);
     if (closed.length < 102) return null;
 
@@ -609,33 +819,121 @@ export class BreakoutStrategyService {
     if (!buyPos && !sellPos) return null;
 
     const isBuy = buyPos;
-    const score = Math.min(98, Math.round(74 + Math.min(14, (Math.abs(ema50 - ema100) / atr) * 3) + Math.min(10, (relVol - 0.9) * 10)));
-    if (score < 78) return null;
+    const regime = detectMarketRegime(closed, {
+      thresholds: options?.regimeThresholds,
+      indexTrendRegime: options?.indexTrendRegime,
+      tradeDirection: isBuy ? SetupDirection.BUY : SetupDirection.SELL,
+    });
+    if (regime?.trendRegime === 'SIDEWAYS') return null;
+
+    const mtf = options?.mtfCandles
+      ? evaluateMultiTimeframeConfirmation(options.mtfCandles, {
+          strategyKind: 'POSITIONAL',
+          config: options.mtfConfig,
+          tradeDirection: isBuy ? SetupDirection.BUY : SetupDirection.SELL,
+          signalTimestamp: options.signalTimestamp ?? last.openTime,
+        })
+      : undefined;
+
+    const trendComp = Math.min(35, Math.round(22 + Math.min(13, (Math.abs(ema50 - ema100) / atr) * 3)));
+    const structComp = Math.max(12, Math.round(25 - distAtr * 4));
+    const momComp = Math.round(14 + (1 - Math.min(1, Math.abs(rsi - 50) / 20)) * 8);
+    const volComp = Math.min(18, Math.round(10 + Math.min(8, (relVol - 0.9) * 8)));
+    const score = Math.max(
+      0,
+      Math.min(100, trendComp + structComp + momComp + volComp + (regime?.confidenceDelta ?? 0) + (mtf?.confidenceDelta ?? 0)),
+    );
+    if (score < 76) return null;
 
     const riskDist = Math.max(2.5 * atr, price * 0.02);
-    const stopLoss = round2(isBuy ? price - riskDist : price + riskDist);
-    const r = Math.max(0.01, Math.abs(price - stopLoss));
+    const entryZone = { min: round2(price - 0.4 * atr), max: round2(price + 0.4 * atr) };
+    const stopLoss = round2(isBuy ? entryZone.min - riskDist : entryZone.max + riskDist);
+    const worstEntry = isBuy ? entryZone.max : entryZone.min;
+    const r = Math.max(0.01, Math.abs(worstEntry - stopLoss));
     const targets = isBuy
-      ? [round2(price + 2.0 * r), round2(price + 3.0 * r), round2(price + 4.0 * r)]
-      : [round2(price - 2.0 * r), round2(price - 3.0 * r), round2(price - 4.0 * r)];
-    const actualRR = round2(Math.abs(targets[1] - price) / r);
+      ? [round2(worstEntry + 2.0 * r), round2(worstEntry + 3.0 * r), round2(worstEntry + 4.0 * r)]
+      : [round2(worstEntry - 2.0 * r), round2(worstEntry - 3.0 * r), round2(worstEntry - 4.0 * r)];
+    const actualRR = round2(Math.abs(targets[1] - worstEntry) / r);
 
     return {
       symbol,
       direction: isBuy ? SetupDirection.BUY : SetupDirection.SELL,
       strategyType: 'Macro Positional Trend (EMA20/50/100 + Supertrend · 2–6 Weeks)',
       score,
-      scoreComponents: { trend: 35, structure: 25, momentum: 22, volume: 18 },
-      entryZone: { min: round2(price - 0.4 * atr), max: round2(price + 0.4 * atr) },
+      scoreComponents: { trend: trendComp, structure: structComp, momentum: momComp, volume: volComp },
+      entryZone,
       stopLoss,
       targets,
       riskReward: actualRR,
       rationale: [
+        ...(regime ? [regime.reason] : []),
+        ...(mtf ? [mtf.summary, ...mtf.explanations.map((e) => e.reason)] : []),
         `Macro Alignment: EMA20 (₹${round2(ema20)}) ${isBuy ? '>' : '<'} EMA50 (₹${round2(ema50)}) ${isBuy ? '>' : '<'} EMA100 (₹${round2(ema100)})`,
         `Positional Risk: 2.5×ATR(14) stop at ₹${stopLoss} · T2 R:R = ${actualRR}:1 · RSI(14) = ${round2(rsi)}`,
       ],
       invalidationCondition: `Weekly/daily close ${isBuy ? 'below' : 'above'} ₹${stopLoss} invalidates positional thesis`,
+      mtfConfirmation: mtf,
       legs: [],
     };
+  }
+
+  /**
+   * Evaluates a symbol and always returns a complete SignalExplanation — including HOLD / rejection reasons.
+   */
+  evaluateWithExplanation(
+    rawBars: OhlcvBar[],
+    symbol: string,
+    options?: {
+      indexTrendRegime?: TrendRegime;
+      regimeThresholds?: Partial<RegimeThresholds>;
+      mtfCandles?: Partial<Record<MtfTimeframe, OhlcvBar[]>>;
+      mtfConfig?: Partial<MtfStrategyConfig>;
+      signalTimestamp?: string | Date;
+      riskBudget?: { capital: number; riskPerTradePercent: number };
+    },
+  ): SignalExplanation {
+    const signal = this.evaluateDirectionalSetup(rawBars, symbol, undefined, options);
+    if (signal) return signal.explanation;
+
+    const closed = this.sanitizeBars(rawBars);
+    const closes = closed.map((b) => b.close);
+    const price = closes.length > 0 ? closes[closes.length - 1] : 0;
+    const ema20 = computeEma(closes, 20);
+    const ema50 = computeEma(closes, 50);
+    const atr = computeAtr(closed, 14);
+    const relVol = computeRelativeVolume(closed.map((b) => b.volume), 20);
+    const regime = detectMarketRegime(closed, {
+      thresholds: options?.regimeThresholds,
+      indexTrendRegime: options?.indexTrendRegime,
+    });
+    const mtf = options?.mtfCandles
+      ? evaluateMultiTimeframeConfirmation(options.mtfCandles, {
+          strategyKind: 'DIRECTIONAL',
+          config: options.mtfConfig,
+          signalTimestamp: options.signalTimestamp,
+        })
+      : undefined;
+
+    const reasons: string[] = [];
+    if (closed.length < 52) reasons.push(`Insufficient closed bars (${closed.length} < 52 required)`);
+    if (regime?.trendRegime === 'SIDEWAYS') reasons.push('Market regime is SIDEWAYS (unsuitable for directional entry)');
+    if (ema20 !== null && ema50 !== null && ema20 === ema50) reasons.push('EMA20 equals EMA50 (no trend separation)');
+    if (relVol !== null && relVol < 0.85) reasons.push(`Relative volume ${round2(relVol)}x is below 0.85x minimum`);
+    if (reasons.length === 0) reasons.push('Directional confluence gates (EMA/VWAP/Supertrend/RSI/MACD) not aligned');
+
+    return buildSignalExplanation({
+      direction: 'HOLD',
+      overallConfidenceScore: 0,
+      closedBars: closed,
+      price,
+      ema20,
+      ema50,
+      atr,
+      relVol,
+      regime,
+      mtf,
+      rejectionReason: reasons.join('; '),
+      riskBudget: options?.riskBudget,
+    });
   }
 }
