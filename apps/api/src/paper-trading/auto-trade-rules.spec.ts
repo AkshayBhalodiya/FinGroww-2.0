@@ -15,6 +15,10 @@ describe('planEntry', () => {
     expect(planEntry(base)).toMatchObject({ target: 1045, trailTarget: 1045 });
   });
 
+  it('sizes by capital only in BALANCE mode', () => {
+    expect(planEntry({ ...base, riskPercent: 0.01, sizing: 'BALANCE' })).toMatchObject({ ok: true, quantity: 25 });
+  });
+
   it('counts costs inside the risk budget', () => {
     const plan = planEntry({ ...base, riskPercent: 0.5 });
     // (500 - 40) / (30 + 1.6) = 14.5

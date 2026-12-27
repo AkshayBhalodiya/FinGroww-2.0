@@ -1,6 +1,11 @@
 import { DataFreshness, SetupDirection } from './trading';
 
+export type PaperInstrument = 'STOCKS' | 'INDEX_OPTIONS' | 'INDEX_FUTURES';
+
 export interface PaperAccountDto {
+  /** What the auto-trade loop may buy. */
+  autoInstruments?: PaperInstrument[];
+  autoSizing?: 'BALANCE' | 'RISK';
   id: string;
   name: string;
   initialBalance: number;
@@ -37,6 +42,9 @@ export interface PaperPositionDto {
   quantity: number;
   averagePrice: number;
   realizedPnl: number;
+  /** Server price and value, sent for open option and future positions. */
+  lastPrice?: number;
+  marketValue?: number;
 }
 
 export interface ReplayBar {

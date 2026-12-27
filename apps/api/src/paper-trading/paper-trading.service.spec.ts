@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { SetupDirection } from '@atp/types';
 import { PaperTradingService } from './paper-trading.service';
+import { expiryDates } from './derivatives';
 
 describe('PaperTradingService', () => {
   const mockMarketData = { getQuote: jest.fn(), getCandles: jest.fn() };
@@ -688,6 +689,92 @@ describe('PaperTradingService', () => {
 
         expect(res.entered).toEqual([expect.objectContaining({ symbol: 'RELIANCE', quantity: 25, stopLoss: 970, targetPrice: 1045 })]);
       });
+    });
+  });
+
+  describe('index options and futures', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const account = { _id: accountId, userId, cashBalance: 500000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 };
+    const future = `NIFTY-${expiryDates('NIFTY', 'FUTURE', new Date(), 3)[2].replace(/-/g, '')}-FUT`;
+    const filled = (symbol: string, side: SetupDirection, quantity: number, price: number) => ({
+      _id: new Types.ObjectId(), symbol, side, quantity, fillPrice: price, requestedPrice: price, status: 'FILLED', createdAt: new Date(),
+    });
+    let orders: Array<ReturnType<typeof filled>>;
+
+    beforeEach(() => {
+      orders = [];
+      mockAccountModel.findById.mockResolvedValue(account);
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.find.mockImplementation((filter: { symbol?: string; status?: string }) => ({
+        sort: jest.fn().mockResolvedValue(
+          filter.status === 'FILLED' ? orders.filter((o) => !filter.symbol || o.symbol === filter.symbol) : [],
+        ),
+      }));
+      mockOrderModel.create.mockImplementation(async ([doc]: [object]) => [{ _id: new Types.ObjectId(), ...doc }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+      mockMarketData.getQuote.mockImplementation(async (s: string) => ({ ...quoteAt(0), price: s === 'INDIAVIX' ? 14 : 24000 }));
+      mockRisk.getSettings.mockResolvedValue({ dailyLossLimit: 0, maxOpenPositions: 5, riskPerTradePercent: 5 });
+    });
+
+    const order = (symbol: string, side: SetupDirection, quantity: number, price: number) =>
+      service.submitOrder(userId.toString(), {
+        accountId: accountId.toString(), symbol, side, orderType: 'MARKET', quantity, requestedPrice: price,
+        clientOrderId: `d-${side}-${Math.random()}`,
+      });
+    const ledgerDelta = () => mockLedgerModel.create.mock.calls.at(-1)![0][0].cashDelta as number;
+
+    it('blocks margin on a future and settles the profit when it is sold', async () => {
+      await order(future, SetupDirection.BUY, 65, 24000);
+      const bought = service.computeOrderFill(SetupDirection.BUY, 24000, 65, future);
+      expect(ledgerDelta()).toBe(bought.cashDelta);
+      expect(-bought.cashDelta).toBeLessThan(24000 * 65 * 0.16);
+
+      orders = [filled(future, SetupDirection.BUY, 65, bought.fillPrice)];
+      await order(future, SetupDirection.SELL, 65, 24200);
+      const sold = service.computeOrderFill(SetupDirection.SELL, 24200, 65, future);
+
+      // Round trip returns the margin, so the net cash change is the price move less both charges.
+      const net = bought.cashDelta + ledgerDelta();
+      expect(net).toBeCloseTo((sold.fillPrice - bought.fillPrice) * 65 - bought.charges - sold.charges, 1);
+    });
+
+    it('refuses part of a lot and LIMIT orders', async () => {
+      await expect(order(future, SetupDirection.BUY, 10, 24000)).rejects.toMatchObject({ response: { code: 'INVALID_CONTRACT' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('settles an expired option even though it has no stop', async () => {
+      orders = [filled('NIFTY-20200107-23500-CE', SetupDirection.BUY, 65, 100)];
+
+      const res = await service.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+      expect(res.closed).toEqual([expect.objectContaining({ reason: 'EXPIRY_SQUARE_OFF' })]);
+    });
+
+    it.each([
+      ['BUY', 'CE'],
+      ['SELL', 'PE'],
+    ])('auto trade turns a %s index setup into a %s, and buys no stock when only options are selected', async (direction, kind) => {
+      mockAccountModel.findById.mockResolvedValue({ ...account, autoInstruments: ['INDEX_OPTIONS'] });
+      mockMarketData.getCandles.mockResolvedValue(
+        Array.from({ length: 210 }, (_, i) => ({ time: new Date(Date.now() - (210 - i) * 86_400_000), close: 100 + i })),
+      );
+      const setup = {
+        id: 'i1', symbol: 'NIFTY', score: 80, direction, entryZone: { min: 23950, max: 24050 },
+        stopLoss: direction === 'BUY' ? 23600 : 24400, targets: [direction === 'BUY' ? 24400 : 23600],
+      };
+      const list = jest.fn().mockResolvedValue([setup]);
+      const auto = new PaperTradingService(
+        mockAccountModel as never, mockOrderModel as never, mockLedgerModel as never,
+        mockMarketData as never, mockRisk as never, undefined, { list } as never,
+      );
+
+      const res = await auto.runAiAutoTradeCycle(userId.toString(), accountId.toString());
+
+      expect(res.entered).toEqual([expect.objectContaining({ symbol: expect.stringMatching(new RegExp(`^NIFTY-\\d{8}-24000-${kind}$`)) })]);
+      expect(res.entered[0].quantity % 65).toBe(0);
+      expect(list).toHaveBeenCalledTimes(1);
     });
   });
 

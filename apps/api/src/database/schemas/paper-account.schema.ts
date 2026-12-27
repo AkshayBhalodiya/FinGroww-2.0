@@ -28,6 +28,14 @@ export class PaperAccount {
 
   @Prop({ default: 1 })
   version!: number;
+
+  /** What the auto-trade loop may buy. */
+  @Prop({ type: [String], default: ['STOCKS'] })
+  autoInstruments?: Array<'STOCKS' | 'INDEX_OPTIONS' | 'INDEX_FUTURES'>;
+
+  /** BALANCE: size by available cash (25% per trade). RISK: also limit by the risk-per-trade setting. */
+  @Prop({ type: String, enum: ['BALANCE', 'RISK'], default: 'BALANCE' })
+  autoSizing?: 'BALANCE' | 'RISK';
 }
 
 export const PaperAccountSchema = SchemaFactory.createForClass(PaperAccount);

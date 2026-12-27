@@ -31,13 +31,15 @@ export interface EntryPlanInput {
   /** Cash not reserved by pending orders. */
   availableCash: number;
   riskPercent: number;
+  /** BALANCE ignores the risk budget and sizes by capital and cash only. */
+  sizing?: 'BALANCE' | 'RISK';
 }
 
 export type EntryPlan =
   | { ok: true; quantity: number; stopLoss: number; target: number; trailTarget: number }
   | { ok: false; reason: string };
 
-export function planEntry({ ltp, setup, equity, availableCash, riskPercent }: EntryPlanInput): EntryPlan {
+export function planEntry({ ltp, setup, equity, availableCash, riskPercent, sizing = 'RISK' }: EntryPlanInput): EntryPlan {
   const { entryZone, stopLoss } = setup;
   const target = setup.targets[0];
   const skip = (reason: string): EntryPlan => ({ ok: false, reason });
@@ -54,7 +56,8 @@ export function planEntry({ ltp, setup, equity, availableCash, riskPercent }: En
 
   // A stopped-out trade also pays both sides' costs, so they come out of the risk budget.
   const riskBudget = (equity * riskPercent) / 100;
-  const byRisk = Math.floor((riskBudget - 2 * FLAT_CHARGE) / (riskPerUnit + ltp * ROUND_TRIP_RATE));
+  const byRisk =
+    sizing === 'BALANCE' ? Infinity : Math.floor((riskBudget - 2 * FLAT_CHARGE) / (riskPerUnit + ltp * ROUND_TRIP_RATE));
   if (byRisk < 1) return skip('Risk budget is too small for one share');
   const byCap = Math.floor((equity * MAX_POSITION_FRACTION) / ltp);
   const byCash = Math.floor((availableCash - FLAT_CHARGE) / (ltp * (1 + SLIPPAGE_RATE) * (1 + CHARGE_RATE)));
@@ -100,9 +103,13 @@ export function marketTrendGate(
 }
 
 /** Lowest reference price at which closing the whole position loses nothing after slippage and charges. */
-export function breakevenPrice(averagePrice: number, quantity: number): number {
-  const cost = quantity * averagePrice * (1 + CHARGE_RATE) + 2 * FLAT_CHARGE;
-  const price = cost / (quantity * (1 - SLIPPAGE_RATE) * (1 - CHARGE_RATE));
+export function breakevenPrice(
+  averagePrice: number,
+  quantity: number,
+  rates = { slippage: SLIPPAGE_RATE, charge: CHARGE_RATE },
+): number {
+  const cost = quantity * averagePrice * (1 + rates.charge) + 2 * FLAT_CHARGE;
+  const price = cost / (quantity * (1 - rates.slippage) * (1 - rates.charge));
   // Round up to the next paisa, plus one for the rounding inside the fill itself.
   return round2(Math.ceil(price * 100) / 100 + 0.01);
 }
@@ -113,13 +120,15 @@ export function planTrailingStop(pos: {
   stopLoss?: number;
   target: number;
   ltp: number;
+  /** Cost rates of the instrument; stock rates when omitted. */
+  rates?: { slippage: number; charge: number };
 }): { stopLoss: number; stage: 'BREAKEVEN_LOCKED' | 'LOCK_70_PCT_PROFIT' } | null {
   const { averagePrice, quantity, target, ltp } = pos;
   if (target <= averagePrice) return null;
   const progress = (ltp - averagePrice) / (target - averagePrice);
   if (progress < BREAKEVEN_AT_PROGRESS) return null;
 
-  const breakeven = breakevenPrice(averagePrice, quantity);
+  const breakeven = breakevenPrice(averagePrice, quantity, pos.rates);
   const locking = progress >= LOCK_AT_PROGRESS;
   const candidate = locking ? Math.max(breakeven, round2(averagePrice + LOCK_FRACTION * (ltp - averagePrice))) : breakeven;
   if (candidate >= ltp || candidate <= (pos.stopLoss ?? 0)) return null;

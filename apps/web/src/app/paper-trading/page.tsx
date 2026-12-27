@@ -12,7 +12,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem } from '@atp/types';
+import { PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
@@ -62,6 +62,12 @@ export default function PaperTradingPage() {
   const [error, setError] = useState<string | null>(null);
   const pendingOrderRequest = useRef<{ fingerprint: string; clientOrderId: string } | null>(null);
   const autoRunInFlight = useRef(false);
+  const [segment, setSegment] = useState<'STOCK' | 'OPTION' | 'FUTURE'>('STOCK');
+  const [underlying, setUnderlying] = useState('NIFTY');
+  const [contracts, setContracts] = useState<{ atmStrike: number; strikeStep: number; lotSize: number; optionExpiries: string[]; futureExpiries: string[] } | null>(null);
+  const [expiry, setExpiry] = useState('');
+  const [strike, setStrike] = useState('');
+  const [optionType, setOptionType] = useState<'CE' | 'PE'>('CE');
 
   const livePriceMap = useMemo(() => {
     const map = new Map<string, { price: number; changePercent: number }>();
@@ -85,15 +91,90 @@ export default function PaperTradingPage() {
     }
   }, []);
 
+  // Option and future ticket: load expiries and the at-the-money strike for the chosen index.
+  useEffect(() => {
+    if (segment === 'STOCK') return;
+    let cancelled = false;
+    setContracts(null);
+    apiClient
+      .getPaperContracts(underlying)
+      .then((r) => {
+        if (cancelled) return;
+        setContracts(r.data);
+        setExpiry((segment === 'OPTION' ? r.data.optionExpiries : r.data.futureExpiries)[0] ?? '');
+        setStrike(String(r.data.atmStrike));
+        setQuantity(String(r.data.lotSize));
+        setOrderType('MARKET');
+      })
+      .catch((err) => !cancelled && setError((err as Error).message));
+    return () => {
+      cancelled = true;
+    };
+  }, [segment, underlying]);
+
+  // The contract symbol and its estimated price follow the ticket fields.
+  useEffect(() => {
+    if (segment === 'STOCK' || !expiry || (segment === 'OPTION' && !strike)) return;
+    const base = `${underlying}-${expiry.replace(/-/g, '')}`;
+    const contract = segment === 'OPTION' ? `${base}-${strike}-${optionType}` : `${base}-FUT`;
+    setSymbol(contract);
+    setPrice('');
+    let cancelled = false;
+    apiClient
+      .getPaperQuote(contract)
+      .then((r) => {
+        if (cancelled) return;
+        setPrice(String(r.data.price));
+        setQuoteMeta('Estimated from index level and India VIX (not a market price)');
+      })
+      .catch((err) => !cancelled && setError((err as Error).message));
+    return () => {
+      cancelled = true;
+    };
+  }, [segment, underlying, expiry, strike, optionType]);
+
+  // Option and future prices come from the server, so refresh them while such a position is open.
+  const holdsContract = positions.some((p) => p.quantity > 0 && p.lastPrice !== undefined);
+  useEffect(() => {
+    if (!holdsContract || !account?.id) return;
+    const id = account.id;
+    const timer = setInterval(() => {
+      void apiClient.listPaperPositions(id).then((r) => setPositions(r.data)).catch(() => {});
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [holdsContract, account?.id]);
+
+  async function onToggleInstrument(instrument: PaperInstrument, on: boolean) {
+    if (!account) return;
+    const current = account.autoInstruments ?? ['STOCKS'];
+    const next = on ? [...current, instrument] : current.filter((i) => i !== instrument);
+    try {
+      const res = await apiClient.setPaperInstruments(account.id, next);
+      setAccount(res.data);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function onChangeSizing(sizing: 'BALANCE' | 'RISK') {
+    if (!account) return;
+    try {
+      const res = await apiClient.setPaperInstruments(account.id, account.autoInstruments ?? ['STOCKS'], sizing);
+      setAccount(res.data);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   // Auto-sync live reference price for MARKET orders when symbol changes
   useEffect(() => {
-    if (orderType !== 'MARKET' || priceTouched) return;
+    if (segment !== 'STOCK' || orderType !== 'MARKET' || priceTouched) return;
     const live = livePriceMap.get(symbol.trim().toUpperCase());
     if (live && live.price > 0) {
       setPrice(String(Math.round(live.price * 100) / 100));
       setQuoteMeta(`Live WS (${overview?.freshness ?? 'DELAYED'})`);
     }
-  }, [symbol, orderType, priceTouched, livePriceMap, overview?.freshness]);
+  }, [segment, symbol, orderType, priceTouched, livePriceMap, overview?.freshness]);
 
   const loadAccountData = useCallback(async (accountId?: string) => {
     const accountResponse = await apiClient.listPaperAccounts();
@@ -344,6 +425,12 @@ export default function PaperTradingPage() {
     setWorking(true);
     setError(null);
     try {
+      if (segment !== 'STOCK') {
+        const paper = await apiClient.getPaperQuote(symbol);
+        setPrice(String(paper.data.price));
+        setQuoteMeta('Estimated from index level and India VIX (not a market price)');
+        return;
+      }
       const res = await apiClient.getQuote(symbol.trim().toUpperCase());
       setPrice(String(res.data.price));
       setPriceTouched(true);
@@ -373,9 +460,9 @@ export default function PaperTradingPage() {
   const positionSnapshots = useMemo(() => {
     return positions.map((p) => {
       const live = livePriceMap.get(p.symbol.toUpperCase());
-      const ltp = live?.price ?? p.averagePrice;
+      const ltp = p.lastPrice ?? live?.price ?? p.averagePrice;
       const unrealizedPnl = Math.round((ltp - p.averagePrice) * p.quantity * 100) / 100;
-      const marketValue = Math.round(ltp * p.quantity * 100) / 100;
+      const marketValue = p.marketValue ?? Math.round(ltp * p.quantity * 100) / 100;
       const returnPct = p.averagePrice > 0 ? Math.round(((ltp - p.averagePrice) / p.averagePrice) * 10000) / 100 : 0;
       const latestBuy = orders.find((o) => o.symbol === p.symbol && o.side === SetupDirection.BUY && o.status === 'FILLED');
       return {
@@ -549,6 +636,41 @@ export default function PaperTradingPage() {
             </div>
           </div>
           <span style={{ color: 'var(--text-secondary)' }}>{marketStatus.reason}</span>
+          {account && (
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', color: 'var(--text-primary)' }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Auto-trade buys:</span>
+              {(
+                [
+                  ['STOCKS', 'Stocks'],
+                  ['INDEX_OPTIONS', 'Index options (estimated prices)'],
+                  ['INDEX_FUTURES', 'Index futures (estimated prices)'],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={(account.autoInstruments ?? ['STOCKS']).includes(value)}
+                    onChange={(e) => void onToggleInstrument(value, e.target.checked)}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-secondary)' }}>
+                Trade size
+                <select
+                  value={account.autoSizing ?? 'BALANCE'}
+                  onChange={(e) => void onChangeSizing(e.target.value as 'BALANCE' | 'RISK')}
+                  style={{ ...fieldStyle, height: 30, fontSize: '0.75rem' }}
+                >
+                  <option value="BALANCE">By available balance (up to 25% per trade)</option>
+                  <option value="RISK">By risk limit per trade (safer)</option>
+                </select>
+              </label>
+              <span className="tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                Available ₹{Math.round(account.cashBalance).toLocaleString('en-IN')}
+              </span>
+            </div>
+          )}
           {autoTradeLog && (
             <div style={{ color: 'var(--bullish)', fontSize: '0.75rem' }} className="tabular-nums">
               {autoTradeLog}
@@ -703,6 +825,66 @@ export default function PaperTradingPage() {
               }}
               style={{ display: 'grid', gap: 12 }}
             >
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <select
+                  aria-label="Instrument type"
+                  value={segment}
+                  onChange={(e) => {
+                    const next = e.target.value as 'STOCK' | 'OPTION' | 'FUTURE';
+                    setSegment(next);
+                    setStopLoss('');
+                    setTargetPrice('');
+                    setPriceTouched(false);
+                    setQuoteMeta(null);
+                    if (next === 'STOCK') {
+                      setSymbol('RELIANCE');
+                      setQuantity('10');
+                    }
+                  }}
+                  style={fieldStyle}
+                >
+                  <option value="STOCK">Stock</option>
+                  <option value="OPTION">Index option</option>
+                  <option value="FUTURE">Index future</option>
+                </select>
+                {segment !== 'STOCK' && (
+                  <>
+                    <select aria-label="Index" value={underlying} onChange={(e) => setUnderlying(e.target.value)} style={fieldStyle}>
+                      <option value="NIFTY">NIFTY</option>
+                      <option value="BANKNIFTY">BANKNIFTY</option>
+                    </select>
+                    <select aria-label="Expiry" value={expiry} onChange={(e) => setExpiry(e.target.value)} style={fieldStyle}>
+                      {((segment === 'OPTION' ? contracts?.optionExpiries : contracts?.futureExpiries) ?? []).map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                {segment === 'OPTION' && (
+                  <>
+                    <input
+                      aria-label="Strike"
+                      type="number"
+                      step={contracts?.strikeStep ?? 50}
+                      value={strike}
+                      onChange={(e) => setStrike(e.target.value)}
+                      style={{ ...fieldStyle, width: 120 }}
+                    />
+                    <select aria-label="Call or put" value={optionType} onChange={(e) => setOptionType(e.target.value as 'CE' | 'PE')} style={fieldStyle}>
+                      <option value="CE">CE (call)</option>
+                      <option value="PE">PE (put)</option>
+                    </select>
+                  </>
+                )}
+                {segment !== 'STOCK' && contracts && (
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                    Lot {contracts.lotSize} · quantity must be a multiple · prices are estimates
+                  </span>
+                )}
+              </div>
+
               <datalist id="fno-symbol-list">
                 {(overview?.stocks ?? []).map((st) => (
                   <option key={st.symbol} value={st.symbol} />
@@ -713,7 +895,7 @@ export default function PaperTradingPage() {
               </datalist>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                {(['MARKET', 'LIMIT'] as const).map((t) => (
+                {(segment === 'STOCK' ? (['MARKET', 'LIMIT'] as const) : (['MARKET'] as const)).map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -736,7 +918,7 @@ export default function PaperTradingPage() {
                   </button>
                 ))}
                 <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
-                  {['1', '10', '25', '50'].map((q) => (
+                  {(segment === 'STOCK' ? ['1', '10', '25', '50'] : [1, 2, 5].map((n) => String(n * (contracts?.lotSize ?? 0)))).map((q) => (
                     <button
                       key={q}
                       type="button"
@@ -762,6 +944,7 @@ export default function PaperTradingPage() {
                   aria-label="Symbol"
                   list="fno-symbol-list"
                   value={symbol}
+                  readOnly={segment !== 'STOCK'}
                   onChange={(event) => {
                     setSymbol(event.target.value.toUpperCase());
                     setPriceTouched(false);
@@ -888,6 +1071,7 @@ export default function PaperTradingPage() {
                     onChange={(e) => {
                       const found = aiSetups.find((s) => s.id === e.target.value);
                       if (!found) return;
+                      setSegment('STOCK');
                       const sym = found.symbol.split(' ')[0].toUpperCase();
                       setSymbol(sym);
                       setPriceTouched(false);
@@ -1007,7 +1191,7 @@ export default function PaperTradingPage() {
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <Link
-                        href={`/chart/${encodeURIComponent(position.symbol)}`}
+                        href={`/chart/${encodeURIComponent(position.symbol.replace(/-\d{8}.*$/, ''))}`}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',

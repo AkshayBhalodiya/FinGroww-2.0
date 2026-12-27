@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupCategory, SetupDirection } from '@atp/types';
+import { DataFreshness, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupCategory, SetupDirection } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
@@ -24,6 +24,24 @@ import { marketTrendGate, planEntry, planTrailingStop, protectiveOrder } from '.
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
+import {
+  contractProblem,
+  contractSymbol,
+  costRates,
+  DEFAULT_VIX,
+  dueForExpiryExit,
+  expiryDates,
+  FUTURE_MARGIN_RATE,
+  INDEX_CONTRACTS,
+  investedValue,
+  istDateOf,
+  modelPrice,
+  OPTION_STOP,
+  OPTION_TARGET,
+  parseContract,
+  planDerivative,
+  Underlying,
+} from './derivatives';
 import { toTradesCsv, TradeCsvRow } from './paper-csv';
 
 function round2(n: number): number {
@@ -92,9 +110,25 @@ export class PaperTradingService {
     return classifyQuoteAge(quote.asOf, new Date(), maxAge) === DataFreshness.STALE;
   }
 
+  /**
+   * A stock or index quote from the provider, or the model price of an index option/future. A derived price
+   * keeps the index quote's time and source, so the same freshness rule applies to it.
+   */
+  private async quote(symbol: string): Promise<{ price: number; asOf: Date; source: string } | null> {
+    const contract = parseContract(symbol);
+    if (!contract) return this.marketData.getQuote(symbol);
+    const [spot, vix] = await Promise.all([
+      this.marketData.getQuote(contract.underlying),
+      this.marketData.getQuote('INDIAVIX').catch(() => null),
+    ]);
+    if (!spot || spot.price <= 0) return null;
+    const price = modelPrice(contract, spot.price, vix && vix.price > 0 ? vix.price : DEFAULT_VIX, new Date());
+    return { price, asOf: spot.asOf, source: spot.source };
+  }
+
   /** MARKET orders need a fresh quote from the server. */
   private async assertFreshQuote(symbol: string): Promise<{ price: number; source: string }> {
-    const quote = await this.marketData.getQuote(symbol.toUpperCase().trim());
+    const quote = await this.quote(symbol.toUpperCase().trim());
     if (!quote || this.isStale(quote)) {
       throw new ServiceUnavailableException({
         code: 'STALE_FEED',
@@ -112,6 +146,8 @@ export class PaperTradingService {
       cashBalance: doc.cashBalance,
       totalChargesPaid: doc.totalChargesPaid,
       realizedPnl: doc.realizedPnl,
+      autoInstruments: [...(doc.autoInstruments ?? ['STOCKS'])],
+      autoSizing: doc.autoSizing ?? 'BALANCE',
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
@@ -208,12 +244,71 @@ export class PaperTradingService {
     return this.toAccountDto(await this.getOwnedAccount(userId, id));
   }
 
-  computeOrderFill(side: SetupDirection, requestedPrice: number, quantity: number) {
-    const slippage = round2(requestedPrice * 0.0005); // 5 bps simulated slippage
+  async setAutoInstruments(
+    userId: string,
+    accountId: string,
+    instruments: PaperInstrument[],
+    sizing?: 'BALANCE' | 'RISK',
+  ): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    await this.accountModel.updateOne(
+      { _id: account._id },
+      { $set: { autoInstruments: [...new Set(instruments)], ...(sizing ? { autoSizing: sizing } : {}) } },
+    );
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** Expiries, lot size and at-the-money strike for the order ticket. */
+  async listContracts(underlying: string) {
+    const name = underlying.toUpperCase().trim() as Underlying;
+    const spec = INDEX_CONTRACTS[name];
+    if (!spec) throw new BadRequestException({ code: 'INVALID_UNDERLYING', message: 'Only NIFTY and BANKNIFTY' });
+    const spot = await this.marketData.getQuote(name);
+    if (!spot) throw new ServiceUnavailableException({ code: 'STALE_FEED', message: 'Index level unavailable' });
+    const now = new Date();
+    return {
+      underlying: name,
+      spot: round2(spot.price),
+      atmStrike: Math.round(spot.price / spec.strikeStep) * spec.strikeStep,
+      strikeStep: spec.strikeStep,
+      lotSize: spec.lotSize,
+      optionExpiries: expiryDates(name, 'OPTION', now),
+      futureExpiries: expiryDates(name, 'FUTURE', now),
+    };
+  }
+
+  /** Price the paper engine would fill around: provider quote, or the model price of a contract. */
+  async getPaperQuote(symbol: string) {
+    const clean = symbol.toUpperCase().trim();
+    const quote = await this.quote(clean);
+    if (!quote) throw new ServiceUnavailableException({ code: 'STALE_FEED', message: 'No quote for this symbol' });
+    return { symbol: clean, price: quote.price, asOf: quote.asOf, estimated: Boolean(parseContract(clean)) };
+  }
+
+  /** Positions with the server's price, which the browser cannot derive for options and futures. */
+  async listPositionsWithPrices(userId: string, accountId: string): Promise<PaperPositionDto[]> {
+    const positions = await this.listPositions(userId, accountId);
+    return Promise.all(
+      positions.map(async (p) => {
+        if (p.quantity <= 0 || !parseContract(p.symbol)) return p;
+        const quote = await this.quote(p.symbol).catch(() => null);
+        if (!quote) return p;
+        const invested = investedValue(p.symbol, p.quantity, p.averagePrice);
+        const marketValue = round2(invested + (quote.price - p.averagePrice) * p.quantity);
+        return { ...p, lastPrice: quote.price, marketValue };
+      }),
+    );
+  }
+
+  computeOrderFill(side: SetupDirection, requestedPrice: number, quantity: number, symbol = '') {
+    const rates = costRates(symbol);
+    const slippage = round2(requestedPrice * rates.slippage);
     const fillPrice = side === SetupDirection.BUY ? round2(requestedPrice + slippage) : round2(requestedPrice - slippage);
     const turnover = round2(fillPrice * quantity);
-    const charges = round2(20 + turnover * 0.0003); // flat Rs 20 + 0.03% simulated STT/exchange/GST
-    const cashDelta = side === SetupDirection.BUY ? round2(-(turnover + charges)) : round2(turnover - charges);
+    const charges = round2(20 + turnover * rates.charge); // flat Rs 20 + simulated STT/exchange/GST
+    // A future blocks margin instead of its full value; a SELL is settled against the average cost in placeOrder.
+    const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * FUTURE_MARGIN_RATE) : turnover;
+    const cashDelta = side === SetupDirection.BUY ? round2(-(value + charges)) : round2(value - charges);
     return { slippage, fillPrice, charges, cashDelta };
   }
 
@@ -255,10 +350,12 @@ export class PaperTradingService {
     if (existing) return this.resolveIdempotentOrder(existing, payload);
 
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
+    await this.assertContractAllowed(normalizedSymbol, payload);
     const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
       payload.side,
       executionRefPrice,
       payload.quantity,
+      normalizedSymbol,
     );
 
     const availableCash = round2(account.cashBalance - (account.reservedCash ?? 0));
@@ -282,6 +379,22 @@ export class PaperTradingService {
     }
 
     return this.placeOrder(userId, account, payload, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
+  }
+
+  /** Index options and futures: MARKET only, and a BUY must be a listed expiry/strike in whole lots. */
+  private async assertContractAllowed(
+    symbol: string,
+    payload: { side: SetupDirection; orderType: 'MARKET' | 'LIMIT'; quantity: number },
+  ): Promise<void> {
+    const contract = parseContract(symbol);
+    if (!contract) return;
+    let problem: string | null = null;
+    if (payload.orderType !== 'MARKET') problem = 'Options and futures support MARKET orders only';
+    else if (payload.side === SetupDirection.BUY) {
+      const spot = await this.marketData.getQuote(contract.underlying);
+      problem = spot ? contractProblem(contract, payload.quantity, spot.price, new Date()) : 'Index level unavailable';
+    }
+    if (problem) throw new BadRequestException({ code: 'INVALID_CONTRACT', message: problem });
   }
 
   /**
@@ -308,9 +421,19 @@ export class PaperTradingService {
           throw new NotFoundException({ code: 'PAPER_ACCOUNT_NOT_FOUND', message: 'Account not found' });
         }
         await this.assertDailyRiskAllowed(userId, account._id, payload.side, normalizedSymbol, session);
+        // Returns margin plus the profit or loss for a future; unchanged for everything else.
+        let cashDelta = fill.cashDelta;
         if (payload.side === SetupDirection.SELL) {
           const positions = await this.computePositions(account._id, session);
-          const held = positions.find((p) => p.symbol === normalizedSymbol)?.quantity ?? 0;
+          const position = positions.find((p) => p.symbol === normalizedSymbol);
+          const held = position?.quantity ?? 0;
+          if (position && parseContract(normalizedSymbol)?.kind === 'FUTURE') {
+            cashDelta = round2(
+              investedValue(normalizedSymbol, payload.quantity, position.averagePrice) +
+                (fill.fillPrice - position.averagePrice) * payload.quantity -
+                fill.charges,
+            );
+          }
           const pending = await this.pendingSellQuantity(account._id, normalizedSymbol, session);
           const available = availableQuantity(held, pending);
           if (available < payload.quantity) {
@@ -365,7 +488,7 @@ export class PaperTradingService {
                 accountId: account._id,
                 orderId: created._id,
                 fillKey: `${account._id.toString()}:${created._id.toString()}:1`,
-                cashDelta: fill.cashDelta,
+                cashDelta,
                 charges: fill.charges,
                 description: `SIMULATED ${payload.side} ${payload.quantity} ${normalizedSymbol} @ ${fill.fillPrice}`,
               },
@@ -377,7 +500,7 @@ export class PaperTradingService {
               ? round2((await this.computePositions(account._id, session)).reduce((t, p) => t + p.realizedPnl, 0))
               : fresh.realizedPnl;
           update.$set = {
-            cashBalance: round2(fresh.cashBalance + fill.cashDelta),
+            cashBalance: round2(fresh.cashBalance + cashDelta),
             totalChargesPaid: round2(fresh.totalChargesPaid + fill.charges),
             realizedPnl,
           };
@@ -564,7 +687,7 @@ export class PaperTradingService {
       throw new NotFoundException({ code: 'POSITION_NOT_FOUND', message: 'No open position for this symbol' });
     }
     // assertFreshQuote inside submitOrder throws STALE_FEED for a missing quote, so the ?? 0 is never used.
-    const quote = await this.marketData.getQuote(normalizedSymbol);
+    const quote = await this.quote(normalizedSymbol);
     return this.submitOrder(userId, {
       accountId,
       symbol: normalizedSymbol,
@@ -607,16 +730,24 @@ export class PaperTradingService {
           .find({ accountId: new Types.ObjectId(accountId), symbol: pos.symbol, status: 'FILLED' })
           .sort({ createdAt: 1 });
         const protector = protectiveOrder(orders);
-        if (!protector) continue;
+        const contract = parseContract(pos.symbol);
+        const expiring = contract !== null && dueForExpiryExit(contract, new Date());
+        if (!protector && !expiring) continue;
 
-        const quote = await this.marketData.getQuote(pos.symbol);
+        const quote = await this.quote(pos.symbol);
         if (!quote || quote.price <= 0 || this.isStale(quote)) {
           result.errors.push({ symbol: pos.symbol, reason: 'No fresh quote' });
           continue;
         }
         const ltp = round2(quote.price);
-        const sl = protector.stopLoss;
-        const target = protector.targetPrice;
+        const sl = protector?.stopLoss;
+        const target = protector?.targetPrice;
+
+        if (expiring) {
+          const order = await this.closePosition(userId, accountId, pos.symbol, `expiry-${Date.now()}`, 'EXPIRY_SQUARE_OFF');
+          result.closed.push({ symbol: pos.symbol, reason: 'EXPIRY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp });
+          continue;
+        }
 
         const hitTarget = Boolean(target && ltp >= target);
         if (hitTarget || (sl && ltp <= sl)) {
@@ -630,8 +761,8 @@ export class PaperTradingService {
           continue;
         }
 
-        if (!protector.trailingSl || !target) continue;
-        const move = planTrailingStop({ averagePrice: pos.averagePrice, quantity: pos.quantity, stopLoss: sl, target: protector.trailTarget ?? target, ltp });
+        if (!protector?.trailingSl || !target) continue;
+        const move = planTrailingStop({ averagePrice: pos.averagePrice, quantity: pos.quantity, stopLoss: sl, target: protector.trailTarget ?? target, ltp, rates: costRates(pos.symbol) });
         if (move) {
           await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss: move.stopLoss } });
           result.updatedStops.push({ symbol: pos.symbol, oldSl: sl ?? 0, newSl: move.stopLoss, stage: move.stage });
@@ -653,7 +784,8 @@ export class PaperTradingService {
     const accountIds = await this.orderModel.distinct('accountId', {
       side: SetupDirection.BUY,
       status: 'FILLED',
-      $or: [{ stopLoss: { $gt: 0 } }, { targetPrice: { $gt: 0 } }],
+      // Option and future holders are included even without a stop, so expiry is always settled.
+      $or: [{ stopLoss: { $gt: 0 } }, { targetPrice: { $gt: 0 } }, { symbol: /-(CE|PE|FUT)$/ }],
     });
     for (const id of accountIds) {
       const account = await this.accountModel.findById(id);
@@ -721,11 +853,16 @@ export class PaperTradingService {
     const skipped: AutoTradeCycleResult['skipped'] = [];
     if (!this.setupsService) return { scanned, exits, entered, skipped };
 
+    const instruments = (await this.getOwnedAccount(userId, accountId)).autoInstruments ?? ['STOCKS'];
+    const maxEntries = Math.min(Math.max(0, Math.floor(options.maxEntriesPerCycle ?? 2)), MAX_AUTO_ENTRIES_PER_CYCLE);
+    // The 200-day filter stops bullish buys (stocks, calls, futures). A put is a bearish trade and passes.
     const trend = await this.checkMarketTrend();
-    if (!trend.allowed) {
-      skipped.push({ symbol: 'NIFTY', reason: trend.reason });
-      return { scanned, exits, entered, skipped };
+    if (!trend.allowed) skipped.push({ symbol: 'NIFTY', reason: trend.reason });
+
+    if (instruments.includes('INDEX_OPTIONS') || instruments.includes('INDEX_FUTURES')) {
+      await this.enterDerivatives(userId, accountId, instruments, trend.allowed, maxEntries, entered, skipped);
     }
+    if (!trend.allowed || !instruments.includes('STOCKS')) return { scanned, exits, entered, skipped };
 
     const [riskSettings, positions, stockSetups, fills] = await Promise.all([
       this.risk.getSettings(userId),
@@ -736,14 +873,13 @@ export class PaperTradingService {
 
     const openPositions = positions.filter((p) => p.quantity > 0);
     const openSymbols = new Set(openPositions.map((p) => p.symbol.toUpperCase()));
-    const invested = openPositions.reduce((total, p) => total + p.quantity * p.averagePrice, 0);
+    const invested = openPositions.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
     const usedOrderIds = new Set(fills.map((o) => o.clientOrderId));
     const dayStart = istDayStart(new Date()).getTime();
     const soldToday = new Set(
       fills.filter((o) => o.side === SetupDirection.SELL && o.createdAt.getTime() >= dayStart).map((o) => o.symbol),
     );
     let availableSlots = Math.max(0, riskSettings.maxOpenPositions - openSymbols.size);
-    const maxEntries = Math.min(Math.max(0, Math.floor(options.maxEntriesPerCycle ?? 2)), MAX_AUTO_ENTRIES_PER_CYCLE);
     const sorted = [...stockSetups].sort((a, b) => b.score - a.score);
 
     for (const setup of sorted) {
@@ -777,6 +913,7 @@ export class PaperTradingService {
         equity: account.cashBalance + invested,
         availableCash: account.cashBalance - (account.reservedCash ?? 0),
         riskPercent: riskSettings.riskPerTradePercent || 1,
+        sizing: account.autoSizing ?? 'BALANCE',
       });
       if (!plan.ok) {
         skip(plan.reason);
@@ -813,6 +950,134 @@ export class PaperTradingService {
     }
 
     return { scanned, exits, entered, skipped: skipped.slice(0, 10) };
+  }
+
+  /**
+   * Auto entries in NIFTY/BANKNIFTY from the index setups: a bullish setup buys the at-the-money call and/or the
+   * future, a bearish one buys the put (there is no short selling). Appends to `entered` and `skipped`.
+   */
+  private async enterDerivatives(
+    userId: string,
+    accountId: string,
+    instruments: PaperInstrument[],
+    bullishAllowed: boolean,
+    maxEntries: number,
+    entered: AutoTradeCycleResult['entered'],
+    skipped: AutoTradeCycleResult['skipped'],
+  ): Promise<void> {
+    const [riskSettings, setups] = await Promise.all([
+      this.risk.getSettings(userId),
+      this.setupsService!.list({ category: SetupCategory.INDEX_OPTIONS }, userId),
+    ]);
+    const now = new Date();
+    if (setups.length === 0) skipped.push({ symbol: 'INDEX', reason: 'No NIFTY/BANKNIFTY setup right now' });
+
+    for (const setup of [...setups].sort((a, b) => b.score - a.score)) {
+      const name = setup.symbol.split(' ')[0].toUpperCase() as Underlying;
+      if (!INDEX_CONTRACTS[name]) continue;
+      const bullish = setup.direction === SetupDirection.BUY;
+      if (bullish && !bullishAllowed) continue;
+
+      for (const kind of ['OPTION', 'FUTURE'] as const) {
+        if (entered.length >= maxEntries) return;
+        if (!instruments.includes(kind === 'OPTION' ? 'INDEX_OPTIONS' : 'INDEX_FUTURES')) continue;
+        if (kind === 'FUTURE' && !bullish) continue;
+        const label = `${name} ${kind}`;
+        const skip = (reason: string) => skipped.push({ symbol: label, reason });
+
+        // Re-read each time: the previous entry has spent cash.
+        const account = await this.getOwnedAccount(userId, accountId);
+        const positions = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0);
+        const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED' }).sort({ createdAt: 1 });
+        const sameContract = (s: string) => {
+          const c = parseContract(s);
+          return c !== null && c.underlying === name && c.kind === kind;
+        };
+        const clientOrderId = `auto-${kind}-${setup.id}`;
+        if (positions.some((p) => sameContract(p.symbol))) {
+          skip('Already holding open position');
+          continue;
+        }
+        if (orders.some((o) => o.clientOrderId === clientOrderId)) {
+          skip('This setup was already traded');
+          continue;
+        }
+        const today = istDateOf(now);
+        if (orders.some((o) => o.side === SetupDirection.SELL && sameContract(o.symbol) && istDateOf(o.createdAt) === today)) {
+          skip('Already exited today');
+          continue;
+        }
+
+        const spot = await this.marketData.getQuote(name).catch(() => null);
+        if (!spot || this.isStale(spot)) {
+          skip('No fresh quote');
+          continue;
+        }
+        const inZone = spot.price >= setup.entryZone.min * 0.995 && spot.price <= setup.entryZone.max * 1.005;
+        if (!inZone || (bullish ? spot.price <= setup.stopLoss : spot.price >= setup.stopLoss)) {
+          skip(`Index ${round2(spot.price)} is outside the setup's entry zone`);
+          continue;
+        }
+
+        // Nearest expiry that is not today or tomorrow, so time decay does not take the whole premium at once.
+        const expiry = expiryDates(name, kind, now, 4).find(
+          (e) => Date.parse(e) - Date.parse(today) >= 2 * 86_400_000,
+        );
+        if (!expiry) continue;
+        const step = INDEX_CONTRACTS[name].strikeStep;
+        const symbol = contractSymbol(
+          kind === 'FUTURE'
+            ? { kind, underlying: name, expiry }
+            : { kind, underlying: name, expiry, strike: Math.round(spot.price / step) * step, optionType: bullish ? 'CE' : 'PE' },
+        );
+        const quote = await this.quote(symbol);
+        if (!quote) {
+          skip('No fresh quote');
+          continue;
+        }
+        // Options exit on their own premium; a future uses the index stop and target shifted by its premium to spot.
+        const basis = quote.price - spot.price;
+        const plan = planDerivative({
+          symbol,
+          price: quote.price,
+          stopLoss: kind === 'OPTION' ? quote.price * (1 - OPTION_STOP) : setup.stopLoss + basis,
+          target: kind === 'OPTION' ? quote.price * (1 + OPTION_TARGET) : (setup.targets[0] ?? 0) + basis,
+          equity: account.cashBalance + positions.reduce((t, p) => t + investedValue(p.symbol, p.quantity, p.averagePrice), 0),
+          availableCash: account.cashBalance - (account.reservedCash ?? 0),
+          riskPercent: riskSettings.riskPerTradePercent || 1,
+          sizing: account.autoSizing ?? 'BALANCE',
+        });
+        if (!plan.ok) {
+          skip(plan.reason);
+          continue;
+        }
+
+        try {
+          const order = await this.submitOrder(userId, {
+            accountId,
+            symbol,
+            side: SetupDirection.BUY,
+            orderType: 'MARKET',
+            quantity: plan.quantity,
+            requestedPrice: quote.price,
+            clientOrderId,
+            stopLoss: plan.stopLoss,
+            targetPrice: plan.target,
+            trailingSl: true,
+          });
+          entered.push({
+            symbol,
+            quantity: plan.quantity,
+            fillPrice: order.fillPrice ?? quote.price,
+            stopLoss: plan.stopLoss,
+            targetPrice: plan.target,
+            score: setup.score,
+          });
+        } catch (err) {
+          skip((err as Error).message);
+        }
+      }
+    }
   }
 
   /** Filled orders of one owned account as CSV (P11). Paper-only; every row is labelled SIMULATED. */

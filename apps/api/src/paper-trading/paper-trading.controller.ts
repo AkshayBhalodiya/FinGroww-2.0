@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { PaperTradingService } from './paper-trading.service';
@@ -30,6 +30,12 @@ class ClosePaperPositionDto {
   @IsOptional() @IsString() exitReason?: string;
 }
 
+class SetInstrumentsDto {
+  @IsArray() @IsIn(['STOCKS', 'INDEX_OPTIONS', 'INDEX_FUTURES'], { each: true })
+  instruments!: Array<'STOCKS' | 'INDEX_OPTIONS' | 'INDEX_FUTURES'>;
+  @IsOptional() @IsIn(['BALANCE', 'RISK']) sizing?: 'BALANCE' | 'RISK';
+}
+
 @ApiTags('Paper Trading')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -41,6 +47,24 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Check whether NSE market hours are open for paper trading (Mon-Fri 09:15-15:30 IST, excluding holidays)' })
   getMarketStatus() {
     return this.paperService.getMarketStatus();
+  }
+
+  @Get('contracts')
+  @ApiOperation({ summary: 'Expiries, lot size and ATM strike for NIFTY/BANKNIFTY paper contracts' })
+  listContracts(@Query('underlying') underlying = 'NIFTY') {
+    return this.paperService.listContracts(underlying);
+  }
+
+  @Get('quote')
+  @ApiOperation({ summary: 'Paper price for a symbol; options and futures are model estimates' })
+  getQuote(@Query('symbol') symbol = '') {
+    return this.paperService.getPaperQuote(symbol);
+  }
+
+  @Patch('accounts/:id/instruments')
+  @ApiOperation({ summary: 'Choose what auto-trade may buy on this account' })
+  setInstruments(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: SetInstrumentsDto) {
+    return this.paperService.setAutoInstruments(req.user.sub, id, dto.instruments, dto.sizing);
   }
 
   @Post('accounts')
@@ -131,6 +155,6 @@ export class PaperTradingController {
   @Get('positions')
   @ApiOperation({ summary: 'Read simulated positions' })
   listPositions(@Req() req: { user: AuthenticatedUser }, @Query('accountId') accountId: string) {
-    return this.paperService.listPositions(req.user.sub, accountId);
+    return this.paperService.listPositionsWithPrices(req.user.sub, accountId);
   }
 }
