@@ -218,7 +218,14 @@ export class SetupsService implements OnModuleInit {
         .select('setupId');
       if (dismissed.length > 0) query._id = { $nin: dismissed.map((d) => d.setupId) };
     }
-    if (filters.category) query.category = filters.category;
+    if (filters.category === SetupCategory.STOCK_OPTIONS) {
+      query.$or = [
+        { category: SetupCategory.STOCK_OPTIONS },
+        { instrumentType: InstrumentType.EQUITY, 'legs.0': { $exists: true } },
+      ];
+    } else if (filters.category) {
+      query.category = filters.category;
+    }
     if (filters.direction) query.direction = filters.direction;
 
     const docs = await this.setupModel.find(query).sort({ score: -1, publishedAt: -1 });
