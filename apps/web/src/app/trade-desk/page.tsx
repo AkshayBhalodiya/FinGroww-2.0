@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { SetupCategory, SetupDirection, SetupItem, TradeMode } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { BarList, TradePlan } from '../../components/ui/Charts';
+import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
 
 const categories: Array<{ label: string; value?: SetupCategory; saved?: boolean }> = [
@@ -18,8 +20,11 @@ const categories: Array<{ label: string; value?: SetupCategory; saved?: boolean 
 ];
 
 export default function TradeDeskPage() {
+  const { overview } = useLiveMarket();
   const [setups, setSetups] = useState<SetupItem[]>([]);
   const [category, setCategory] = useState<SetupCategory | undefined>(undefined);
+  const [directionFilter, setDirectionFilter] = useState<'ALL' | SetupDirection>('ALL');
+  const [search, setSearch] = useState('');
   const [showSaved, setShowSaved] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +33,26 @@ export default function TradeDeskPage() {
   const [mode, setMode] = useState<TradeMode>(TradeMode.PAPER);
   const [acknowledged, setAcknowledged] = useState(false);
   const [applyStatus, setApplyStatus] = useState<string | null>(null);
+
+  const livePriceMap = useMemo(() => {
+    const map = new Map<string, { price: number; changePercent: number }>();
+    for (const idx of overview?.indices ?? []) {
+      map.set(idx.symbol.toUpperCase(), { price: idx.lastPrice, changePercent: idx.changePercent });
+    }
+    for (const st of overview?.stocks ?? []) {
+      map.set(st.symbol.toUpperCase(), { price: st.lastPrice, changePercent: st.changePercent });
+    }
+    return map;
+  }, [overview]);
+
+  const filteredSetups = useMemo(() => {
+    const q = search.trim().toUpperCase();
+    return setups.filter((s) => {
+      if (directionFilter !== 'ALL' && s.direction !== directionFilter) return false;
+      if (q && !s.symbol.toUpperCase().includes(q)) return false;
+      return true;
+    });
+  }, [setups, directionFilter, search]);
 
   useEffect(() => {
     setLoading(true);
@@ -84,7 +109,7 @@ export default function TradeDeskPage() {
         title="AI Trade Desk"
         subtitle="Ranked, explainable setups with rationale, invalidation, and data freshness"
       >
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
           {categories.map((c) => {
             const active = c.saved ? showSaved : !showSaved && category === c.value;
             return (
@@ -110,6 +135,44 @@ export default function TradeDeskPage() {
           })}
         </div>
 
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {(['ALL', SetupDirection.BUY, SetupDirection.SELL] as const).map((dir) => (
+              <button
+                key={dir}
+                type="button"
+                onClick={() => setDirectionFilter(dir)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: `1px solid ${directionFilter === dir ? colors.brandPrimary : colors.borderSubtle}`,
+                  backgroundColor: directionFilter === dir ? 'rgba(59, 130, 246, 0.18)' : 'transparent',
+                  color: directionFilter === dir ? '#60a5fa' : colors.textSecondary,
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {dir === 'ALL' ? 'All Directions' : dir}
+              </button>
+            ))}
+          </div>
+          <input
+            placeholder="Filter symbol..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{
+              padding: '7px 11px',
+              borderRadius: 8,
+              border: `1px solid ${colors.borderSubtle}`,
+              backgroundColor: colors.bgElevated,
+              color: colors.textPrimary,
+              fontSize: '0.84rem',
+              minWidth: 180,
+            }}
+          />
+        </div>
+
         {error && <ErrorState message={error} />}
         {applyStatus && (
           <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'rgba(45, 212, 160, 0.14)', color: colors.bullish, marginBottom: 12 }}>
@@ -117,18 +180,37 @@ export default function TradeDeskPage() {
           </div>
         )}
         {loading && <LoadingState label="Loading setups..." />}
-        {!loading && setups.length === 0 && (
-          <EmptyState title="No active setups" description="Check back later or switch category filters." />
+        {!loading && filteredSetups.length === 0 && (
+          <EmptyState title="No active setups" description="Check back later or switch category/direction filters." />
         )}
 
-        {setups.length > 1 && (
+        {filteredSetups.length > 1 && (
           <div style={{ marginBottom: 18 }}>
             <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Setup score ranking</div>
-            <BarList format={(v) => v + '/100'} rows={[...setups].sort((a, b) => b.score - a.score).map((s) => ({ label: s.symbol, value: s.score, sub: s.direction + ' · R:R ' + s.riskReward }))} />
+            <BarList format={(v) => v + '/100'} rows={[...filteredSetups].sort((a, b) => b.score - a.score).map((s) => ({ label: s.symbol, value: s.score, sub: s.direction + ' · R:R ' + s.riskReward }))} />
           </div>
         )}
         <div style={{ display: 'grid', gap: 14 }}>
-          {setups.map((s) => (
+          {filteredSetups.map((s) => {
+            const baseSym = s.symbol.split(' ')[0].toUpperCase();
+            const live = livePriceMap.get(baseSym);
+            const inZone = live && live.price >= s.entryZone.min && live.price <= s.entryZone.max;
+            const zoneLabel = !live
+              ? null
+              : inZone
+                ? 'IN ENTRY ZONE'
+                : s.direction === SetupDirection.BUY
+                  ? live.price < s.stopLoss
+                    ? 'BELOW STOP'
+                    : live.price > s.entryZone.max
+                      ? 'ABOVE ENTRY'
+                      : 'NEAR ENTRY'
+                  : live.price > s.stopLoss
+                    ? 'ABOVE STOP'
+                    : live.price < s.entryZone.min
+                      ? 'BELOW ENTRY'
+                      : 'NEAR ENTRY';
+            return (
             <div
               key={s.id}
               style={{
@@ -141,8 +223,8 @@ export default function TradeDeskPage() {
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div>
-                  <strong style={{ fontSize: '1.05rem' }}>{s.symbol}</strong>{' '}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: '1.05rem' }}>{s.symbol}</strong>
                   <span
                     style={{
                       fontSize: '0.75rem',
@@ -154,6 +236,28 @@ export default function TradeDeskPage() {
                   >
                     {s.direction} • {s.timeframe}
                   </span>
+                  {live && (
+                    <span className="tabular-nums" style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textPrimary }}>
+                      Live ₹{live.price.toLocaleString('en-IN')}{' '}
+                      <span style={{ color: live.changePercent >= 0 ? colors.bullish : colors.bearish }}>
+                        ({live.changePercent >= 0 ? '+' : ''}{live.changePercent}%)
+                      </span>
+                    </span>
+                  )}
+                  {zoneLabel && (
+                    <span
+                      style={{
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        backgroundColor: inZone ? 'rgba(45, 212, 160, 0.18)' : 'rgba(148, 163, 184, 0.16)',
+                        color: inZone ? colors.bullish : colors.textSecondary,
+                      }}
+                    >
+                      {zoneLabel}
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
                   Score: {s.score}/100 • {s.freshness} • {s.source}
@@ -181,7 +285,7 @@ export default function TradeDeskPage() {
                 Invalidation: {s.invalidationCondition}
               </div>
 
-              <div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
                   onClick={() => {
                     setSelected(s);
@@ -198,13 +302,28 @@ export default function TradeDeskPage() {
                   }}
                 >
                   Apply Setup (Track / Paper)
-                </button>{' '}
+                </button>
+                <Link
+                  href={`/chart/${encodeURIComponent(baseSym)}`}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 8,
+                    border: `1px solid ${colors.borderSubtle}`,
+                    backgroundColor: 'transparent',
+                    color: '#60a5fa',
+                    textDecoration: 'none',
+                    fontWeight: 600,
+                    fontSize: '0.86rem',
+                  }}
+                >
+                  View Chart →
+                </Link>
                 <button
                   onClick={() => onSave(s.id)}
                   style={{ padding: '8px 14px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, cursor: 'pointer' }}
                 >
                   Save
-                </button>{' '}
+                </button>
                 <button
                   onClick={() => onDismiss(s.id)}
                   style={{ padding: '8px 14px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textSecondary, cursor: 'pointer' }}
@@ -213,7 +332,8 @@ export default function TradeDeskPage() {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
 
