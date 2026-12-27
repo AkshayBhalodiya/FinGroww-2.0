@@ -50,7 +50,7 @@ export default function PaperTradingPage() {
   const [trailingSl, setTrailingSl] = useState(true);
   const [aiSetups, setAiSetups] = useState<SetupItem[]>([]);
   const [aiExitStatus, setAiExitStatus] = useState<string | null>(null);
-  const [autoTradeEnabled, setAutoTradeEnabled] = useState(false);
+  const [autoTradeEnabled, setAutoTradeEnabled] = useState(true);
   const [autoTradeLog, setAutoTradeLog] = useState<string | null>(null);
   const [priceTouched, setPriceTouched] = useState(false);
   const [showNewAccount, setShowNewAccount] = useState(false);
@@ -253,15 +253,30 @@ export default function PaperTradingPage() {
     }
   }, [account, loadAccountData]);
 
-  // Periodic 3-minute AI Auto-Trade Loop during live NSE market hours
+  // Periodic 3-minute AI Auto-Trade Loop + 15-second live Trailing SL / Target exit monitor during NSE market hours
   useEffect(() => {
     if (!autoTradeEnabled || !account?.id || !marketStatus?.open) return;
     void runAiAutoTradeNow();
-    const timer = setInterval(() => {
+    const scanTimer = setInterval(() => {
       void runAiAutoTradeNow();
     }, 180_000);
-    return () => clearInterval(timer);
-  }, [autoTradeEnabled, account?.id, marketStatus?.open, runAiAutoTradeNow]);
+    const exitTimer = setInterval(() => {
+      if (positions.some((p) => p.quantity > 0)) {
+        void apiClient
+          .evaluatePaperExits(account.id)
+          .then((res) => {
+            if (res.data.closed.length > 0 || res.data.updatedStops.length > 0) {
+              void loadAccountData(account.id);
+            }
+          })
+          .catch(() => {});
+      }
+    }, 15_000);
+    return () => {
+      clearInterval(scanTimer);
+      clearInterval(exitTimer);
+    };
+  }, [autoTradeEnabled, account?.id, marketStatus?.open, runAiAutoTradeNow, positions, loadAccountData]);
 
   async function onCancelOrder(orderId: string) {
     if (!account) return;
