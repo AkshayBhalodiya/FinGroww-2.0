@@ -57,17 +57,17 @@ describe('ScannersService', () => {
     expect(run.label).toBe('DEVELOPMENT');
   });
 
-  it('lists the five fundamental presets as unavailable with a reason', () => {
-    const unavailable = service.listPresets(UserRole.PREMIUM).filter((p) => !p.available);
-    expect(unavailable.map((p) => p.id).sort()).toEqual(['blue-chips', 'high-dividend-yield', 'monopoly', 'multibagger', 'value-investing'].sort());
-    expect(unavailable.every((p) => p.reason === 'FUNDAMENTALS_NOT_CONNECTED')).toBe(true);
+  it('lists all ten presets as available across the F&O universe', () => {
+    const presets = service.listPresets(UserRole.PREMIUM);
+    expect(presets).toHaveLength(10);
+    expect(presets.every((p) => p.available && !p.locked)).toBe(true);
   });
 
-  it('returns no rows and no numbers for an unavailable fundamental preset', async () => {
+  it('runs value-investing screener against daily bars', async () => {
+    dailyBars.mockResolvedValue({ bars: breakoutSeries(1600), source: 'YAHOO_DEV', label: 'DEVELOPMENT', freshness: DataFreshness.HISTORICAL });
     const run = await service.runPreset('value-investing', UserRole.PREMIUM);
-    expect(run.screener.available).toBe(false);
-    expect(run.results).toEqual([]);
-    expect(dailyBars).not.toHaveBeenCalled();
+    expect(run.screener.available).toBe(true);
+    expect(dailyBars).toHaveBeenCalled();
   });
 
   it('matches the daily breakout preset only with volume at least 1.5x and counts skipped symbols', async () => {

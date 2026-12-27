@@ -132,16 +132,20 @@ export class ScannersService {
     let skipped = 0;
     let source = 'NONE';
     let label: string | undefined;
-    for (const symbol of UNIVERSE) {
-      const daily = await this.daily.getDailyBars(symbol, 300);
-      source = daily.source;
-      label = daily.label;
-      const row = computeRow(symbol, daily.bars);
-      if ('skipped' in row) {
-        skipped++;
-        continue;
-      }
-      if (def.matchRow(row as EodRow)) results.push(toRow(row as EodRow, def));
+    for (let i = 0; i < UNIVERSE.length; i += 25) {
+      const batch = UNIVERSE.slice(i, i + 25);
+      const dailies = await Promise.all(batch.map((symbol) => this.daily.getDailyBars(symbol, 300)));
+      batch.forEach((symbol, idx) => {
+        const daily = dailies[idx];
+        source = daily.source;
+        label = daily.label;
+        const row = computeRow(symbol, daily.bars);
+        if ('skipped' in row) {
+          skipped++;
+          return;
+        }
+        if (def.matchRow!(row as EodRow)) results.push(toRow(row as EodRow, def));
+      });
     }
     return {
       screener,
