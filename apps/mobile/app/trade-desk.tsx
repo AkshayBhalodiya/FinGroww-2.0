@@ -8,8 +8,7 @@ import { TradePlan } from '../src/components/MobileCharts';
 import { MobileEmptyState, MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
 import {
   Button, Card, Choices, Field, ListRow, Metrics, Muted, Notice, Row2, Screen, Sheet, Strong, Toggle,
-  inr, pnlColor, useAction, useSession,
-} from '../src/components/ui';
+  inr, pnlColor, useAction, useSession, sourceName } from '../src/components/ui';
 
 type Tab = 'ALL' | SetupCategory | 'SAVED' | 'RESULTS';
 
@@ -168,12 +167,14 @@ export default function TradeDeskScreen() {
       ) : (
         <>
           <Field placeholder="Filter by symbol" value={search} onChangeText={setSearch} autoCapitalize="characters" autoCorrect={false} />
-          <Choices<'ALL' | SetupDirection>
-            value={direction}
-            onChange={setDirection}
-            options={[{ value: 'ALL', label: 'All' }, { value: SetupDirection.BUY, label: 'Buy' }, { value: SetupDirection.SELL, label: 'Sell' }]}
-          />
-          <Choices<'SCORE' | 'RR'> value={sortBy} onChange={setSortBy} options={[{ value: 'SCORE', label: 'Highest score' }, { value: 'RR', label: 'Best R:R' }]} />
+          <Row2>
+            <Choices<'ALL' | SetupDirection>
+              value={direction}
+              onChange={setDirection}
+              options={[{ value: 'ALL', label: 'All' }, { value: SetupDirection.BUY, label: 'Buy' }, { value: SetupDirection.SELL, label: 'Sell' }]}
+            />
+            <Button small variant="secondary" icon="swap-vertical" label={sortBy === 'SCORE' ? 'Top score' : 'Best R:R'} onPress={() => setSortBy(sortBy === 'SCORE' ? 'RR' : 'SCORE')} />
+          </Row2>
 
           {loading ? (
             <MobileLoader label="Loading setups..." />
@@ -203,7 +204,7 @@ export default function TradeDeskScreen() {
                     ))}
                   </>
                 )}
-                <Muted>{s.freshness} · {s.source}</Muted>
+                <Muted>{s.freshness} · {sourceName(s.source)}</Muted>
                 <Row2>
                   <Button flex small label="Apply" disabled={busy} onPress={() => open(s)} />
                   <Button flex small variant="secondary" label={expanded === s.id ? 'Less' : 'Details'} onPress={() => setExpanded(expanded === s.id ? null : s.id)} />

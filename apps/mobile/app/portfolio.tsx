@@ -71,10 +71,10 @@ export default function PortfolioScreen() {
       {error && <MobileErrorBanner message={error} onRetry={load} />}
       {loading && <MobileLoader label="Loading portfolio..." />}
       {!loading && !portfolio && (
-        <MobileEmptyState title="No portfolio yet" description="Create one and add holdings in Portfolio tools." />
+        <MobileEmptyState title="No portfolio yet" description="Add your holdings to see value, profit and loss, and health score." />
       )}
       {!loading && (
-        <Button label="Manage holdings & stress tests" variant="secondary" onPress={() => router.push('/workspace?section=portfolio' as never)} />
+        <Button label={portfolio ? 'Manage holdings & stress tests' : 'Add holdings'} variant={portfolio ? 'secondary' : 'primary'} onPress={() => router.push('/workspace?section=portfolio' as never)} />
       )}
       {portfolio && (
         <>

@@ -5,7 +5,7 @@ import { mobileApiClient } from '../src/lib/secure-api';
 import { useLiveMarket } from '../src/lib/live';
 import { CandleChart } from '../src/components/CandleChart';
 import { MobileErrorBanner, MobileLoader } from '../src/components/MobilePrimitives';
-import { Button, Card, Choices, Field, Muted, Row2, Screen, Strong, Toggle, inr, pnlColor } from '../src/components/ui';
+import { Button, Card, Choices, Field, Muted, Row2, Screen, Strong, Toggle, inr, pnlColor, sourceName } from '../src/components/ui';
 
 const DAY = 24 * 60 * 60_000;
 const STEP: Record<CandleInterval, number> = {
@@ -67,7 +67,7 @@ export default function ChartScreen() {
         if (!alive()) return;
         setName(match.name);
         setCandles(res.data.candles);
-        setMeta(`${res.data.source} · ${res.data.label} · ${res.data.candles.length} bars`);
+        setMeta(`${sourceName(res.data.source)} · ${res.data.label} · ${res.data.candles.length} bars`);
       } catch (err) {
         if (!alive()) return;
         setCandles([]);

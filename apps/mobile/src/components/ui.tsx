@@ -22,6 +22,18 @@ export type IconName = React.ComponentProps<typeof Ionicons>['name'];
 export const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 export const signedInr = (n: number) => `${n >= 0 ? '+' : '−'}${inr(Math.abs(n))}`;
 export const pnlColor = (n: number) => (n >= 0 ? colors.bullish : colors.bearish);
+// Readable names for feed codes. Sample and estimated data must stay labelled as such.
+const sourceNames: Record<string, string> = {
+  YAHOO_NSE_FEED: 'Yahoo (NSE)',
+  YAHOO_DEV: 'Yahoo (development)',
+  YAHOO_SPOT_VIX_BS: 'Estimated from Yahoo spot + VIX',
+  BLACK_SCHOLES_MODEL: 'Estimated (model)',
+  LIVE_STRATEGY_SCANNER: 'Live scanner',
+  CURATED_MVP_FEED: 'Sample data',
+  CURATED_NEWS_FEED: 'Sample headlines',
+  SYNTHETIC_FIXTURE: 'Synthetic test data',
+};
+export const sourceName = (code: string) => sourceNames[code] ?? code;
 export const dateTime = (iso: string) => new Date(iso).toLocaleString('en-IN');
 
 /** null while checking. Re-checked every time the screen is opened, because tab screens stay mounted. */

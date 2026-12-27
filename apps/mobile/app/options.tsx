@@ -6,7 +6,7 @@ import { colors, radii, spacing, tints } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
 import { MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
 import { BarList, OiBars } from '../src/components/MobileCharts';
-import { Button, Choices, Field, Metrics, Muted, Row2, inr } from '../src/components/ui';
+import { Button, Choices, Field, Metrics, Muted, Row2, inr, sourceName } from '../src/components/ui';
 
 export default function OptionsScreen() {
   const [underlying, setUnderlying] = useState<'NIFTY' | 'BANKNIFTY'>('NIFTY');
@@ -147,7 +147,7 @@ export default function OptionsScreen() {
               </View>
               <StatusBadge label={chain.freshness} tone={chain.freshness === 'STALE' ? 'bearish' : 'info'} />
             </Surface>
-            <Text style={styles.sourceText}>Source: {chain.source} · {new Date(chain.timestamp).toLocaleString()}</Text>
+            <Text style={styles.sourceText}>Source: {sourceName(chain.source)} · {new Date(chain.timestamp).toLocaleString()}</Text>
             {chain.source === 'CURATED_MVP_FEED' && (
               <Text style={styles.feedWarning}>Curated sample only — not live exchange quotes.</Text>
             )}

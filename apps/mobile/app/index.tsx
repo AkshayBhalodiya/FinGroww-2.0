@@ -9,6 +9,7 @@ import { TelegramBanner } from '../src/components/TelegramBanner';
 import { BarList } from '../src/components/MobileCharts';
 import { HomeSummary } from '../src/components/HomeSummary';
 import { MobileErrorBanner, MobileLoader, SectionHeader, StatusBadge, SurfaceCard, SymbolAvatar } from '../src/components/MobilePrimitives';
+import { sourceName } from '../src/components/ui';
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -85,7 +86,7 @@ export default function HomeScreen() {
         }]} />
         <Text style={styles.statusText} numberOfLines={1}>
           {connected ? 'Live stream' : 'Snapshot'}
-          {overview ? ` · ${overview.source} · ${new Date(overview.timestamp).toLocaleTimeString()}` : ' · waiting for feed…'}
+          {overview ? ` · ${sourceName(overview.source)} · ${new Date(overview.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ' · waiting for feed…'}
         </Text>
         {overview && (
           <StatusBadge

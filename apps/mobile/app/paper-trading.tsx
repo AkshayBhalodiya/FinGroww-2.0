@@ -12,8 +12,7 @@ import { BarList, SplitBar } from '../src/components/MobileCharts';
 import { MobileEmptyState, MobileErrorBanner, MobileLoader } from '../src/components/MobilePrimitives';
 import {
   Button, Card, Choices, Field, ListRow, Metrics, Muted, Notice, Row2, Screen, Sheet, SignInGate, Strong, Toggle,
-  dateTime, inr, pnlColor, signedInr, useAction, useSession,
-} from '../src/components/ui';
+  dateTime, inr, pnlColor, signedInr, useAction, useSession, sourceName } from '../src/components/ui';
 
 type Segment = 'STOCK' | 'OPTION' | 'FUTURE';
 type View_ = 'TRADE' | 'POSITIONS' | 'HISTORY';
@@ -27,6 +26,7 @@ const ESTIMATE_NOTE = 'Estimated from index level and India VIX (not a market pr
 export default function PaperTradingScreen() {
   const router = useRouter();
   const signedIn = useSession();
+  const [showAutoSettings, setShowAutoSettings] = useState(false);
   const params = useLocalSearchParams<{ symbol?: string }>();
   const { overview } = useLiveMarket();
   const { busy, error, message, run, setError, setMessage } = useAction();
@@ -331,7 +331,7 @@ export default function PaperTradingScreen() {
       const q = (await mobileApiClient.getQuote(symbol.trim().toUpperCase())).data;
       setPrice(String(q.price));
       setPriceTouched(true);
-      setQuoteMeta(`${q.source} (${q.label}) at ${new Date(q.asOf).toLocaleTimeString()}`);
+      setQuoteMeta(`${sourceName(q.source)} (${q.label}) at ${new Date(q.asOf).toLocaleTimeString()}`);
     });
   }
 
@@ -408,23 +408,6 @@ export default function PaperTradingScreen() {
                 { label: 'Charges', value: inr(account.totalChargesPaid) },
               ]}
             />
-            <Row2>
-              <Button flex small variant="secondary" icon="add" label="New" onPress={() => setShowNewAccount(true)} />
-              <Button
-                flex small variant="secondary" icon="checkmark-circle-outline" label="Reconcile" disabled={busy}
-                onPress={() => void run(async () => {
-                  const r = (await mobileApiClient.reconcilePaperAccount(account.id)).data;
-                  return `Ledger ${r.balanced ? 'balanced' : 'MISMATCH'} · expected ${inr(r.expectedCash)} · actual ${inr(r.actualCash)}`;
-                })}
-              />
-              <Button
-                flex small variant="secondary" icon="download-outline" label="CSV" disabled={busy}
-                onPress={() => void run(async () => {
-                  await shareTextFile(`paper-trades-${account.id}.csv`, await mobileApiClient.exportPaperTradesCsv(account.id));
-                })}
-              />
-            </Row2>
-
             <Choices<View_>
               value={view}
               onChange={setView}
@@ -437,38 +420,10 @@ export default function PaperTradingScreen() {
 
             {view === 'TRADE' && (
               <>
-                <Card
-                  title={marketStatus ? (marketOpen ? 'NSE market open' : `Market closed (${marketStatus.sessionLabel})`) : 'Checking market status...'}
-                  subtitle={marketStatus?.reason}
-                >
-                  <Toggle label="AI auto-trade" hint="Scans every 3 minutes while this screen is open" value={autoTrade} onChange={toggleAuto} />
-                  {([
-                    ['STOCKS', 'Buy stocks'],
-                    ['INDEX_OPTIONS', 'Buy index options (estimated prices)'],
-                    ['INDEX_FUTURES', 'Buy index futures (estimated prices)'],
-                  ] as const).map(([value, label]) => (
-                    <Toggle
-                      key={value}
-                      label={label}
-                      value={instruments.includes(value)}
-                      onChange={(on) => saveAuto(on ? [...instruments, value] : instruments.filter((i) => i !== value))}
-                    />
-                  ))}
-                  <Choices<'BALANCE' | 'RISK'>
-                    label="Trade size"
-                    value={account.autoSizing ?? 'BALANCE'}
-                    onChange={(sizing) => saveAuto(instruments, sizing)}
-                    options={[
-                      { value: 'BALANCE', label: 'By balance (up to 25%)' },
-                      { value: 'RISK', label: 'By risk limit (safer)' },
-                    ]}
-                  />
-                  <Muted>Available {inr(Math.round(account.cashBalance))}</Muted>
-                  <Button small variant="secondary" icon="flash-outline" label="Run AI auto-trade now" disabled={busy || !marketOpen} onPress={() => void run(runAutoNow)} />
-                  {autoLog && <Muted color={colors.bullish}>{autoLog}</Muted>}
-                  {sessionStream && <Muted>{sessionStream}</Muted>}
-                </Card>
-
+                <Notice tone={marketStatus && !marketOpen ? 'warning' : 'info'}>
+                  {marketStatus ? (marketOpen ? 'NSE market open' : `Market closed (${marketStatus.sessionLabel})`) : 'Checking market status...'}
+                  {marketStatus?.reason ? ` · ${marketStatus.reason}` : ''}
+                </Notice>
                 <Card title="Order ticket">
                   <Choices<Segment>
                     value={segment}
@@ -582,6 +537,40 @@ export default function PaperTradingScreen() {
                   </Row2>
                   {tradingBlocked && <Muted color={colors.warning}>Orders are disabled: {marketStatus?.reason}</Muted>}
                 </Card>
+
+                <Card title="AI auto-trade">
+                  <Toggle label="Auto-trade" hint="Scans every 3 minutes while this screen is open" value={autoTrade} onChange={toggleAuto} />
+                  <Button small variant="secondary" icon="options-outline" label={showAutoSettings ? 'Hide settings' : 'Auto-trade settings'} onPress={() => setShowAutoSettings(!showAutoSettings)} />
+                  {showAutoSettings && (
+                    <>
+                    {([
+                      ['STOCKS', 'Buy stocks'],
+                      ['INDEX_OPTIONS', 'Buy index options (estimated prices)'],
+                      ['INDEX_FUTURES', 'Buy index futures (estimated prices)'],
+                    ] as const).map(([value, label]) => (
+                      <Toggle
+                        key={value}
+                        label={label}
+                        value={instruments.includes(value)}
+                        onChange={(on) => saveAuto(on ? [...instruments, value] : instruments.filter((i) => i !== value))}
+                      />
+                    ))}
+                    <Choices<'BALANCE' | 'RISK'>
+                      label="Trade size"
+                      value={account.autoSizing ?? 'BALANCE'}
+                      onChange={(sizing) => saveAuto(instruments, sizing)}
+                      options={[
+                        { value: 'BALANCE', label: 'By balance (up to 25%)' },
+                        { value: 'RISK', label: 'By risk limit (safer)' },
+                      ]}
+                    />
+                    <Muted>Available {inr(Math.round(account.cashBalance))}</Muted>
+                    </>
+                  )}
+                  <Button small variant="secondary" icon="flash-outline" label="Run AI auto-trade now" disabled={busy || !marketOpen} onPress={() => void run(runAutoNow)} />
+                  {autoLog && <Muted color={colors.bullish}>{autoLog}</Muted>}
+                  {sessionStream && <Muted>{sessionStream}</Muted>}
+                </Card>
               </>
             )}
 
@@ -683,6 +672,23 @@ export default function PaperTradingScreen() {
                 </Card>
               </>
             )}
+
+            <Row2>
+              <Button flex small variant="secondary" icon="add" label="New" onPress={() => setShowNewAccount(true)} />
+              <Button
+                flex small variant="secondary" icon="checkmark-circle-outline" label="Reconcile" disabled={busy}
+                onPress={() => void run(async () => {
+                  const r = (await mobileApiClient.reconcilePaperAccount(account.id)).data;
+                  return `Ledger ${r.balanced ? 'balanced' : 'MISMATCH'} · expected ${inr(r.expectedCash)} · actual ${inr(r.actualCash)}`;
+                })}
+              />
+              <Button
+                flex small variant="secondary" icon="download-outline" label="CSV" disabled={busy}
+                onPress={() => void run(async () => {
+                  await shareTextFile(`paper-trades-${account.id}.csv`, await mobileApiClient.exportPaperTradesCsv(account.id));
+                })}
+              />
+            </Row2>
           </>
         )}
       </SignInGate>
