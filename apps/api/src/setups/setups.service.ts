@@ -1,12 +1,17 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
+import { FNO_UNIVERSE } from '../market-overview/fno-universe';
+import { BreakoutStrategyService } from '../strategy/breakout-strategy.service';
 import {
   ApplySetupRequest,
   ApplySetupResponse,
@@ -37,6 +42,8 @@ export class SetupsService implements OnModuleInit {
     @InjectModel(AppliedSetup.name) private readonly appliedModel: Model<AppliedSetupDocument>,
     @InjectModel(UserSetupPreference.name) private readonly prefModel: Model<UserSetupPreferenceDocument>,
     private readonly tradesService: TradesService,
+    @Optional() @Inject(MARKET_DATA_PROVIDER) private readonly marketData?: MarketDataProvider,
+    @Optional() private readonly strategy?: BreakoutStrategyService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -390,5 +397,78 @@ export class SetupsService implements OnModuleInit {
 
   getMyTradeDesk(userId: string): Promise<TradeItem[]> {
     return this.tradesService.list(userId);
+  }
+
+  async scanLiveSetups(): Promise<{ scanned: number; found: number; buyCount: number; sellCount: number }> {
+    if (!this.marketData || !this.strategy) {
+      return { scanned: 0, found: 0, buyCount: 0, sellCount: 0 };
+    }
+    const to = new Date();
+    const from = new Date(to.getTime() - 120 * 24 * 60 * 60_000);
+    const candidates: Array<NonNullable<ReturnType<BreakoutStrategyService['evaluateDirectionalSetup']>>> = [];
+    let scanned = 0;
+
+    for (let i = 0; i < FNO_UNIVERSE.length; i += 20) {
+      const batch = FNO_UNIVERSE.slice(i, i + 20);
+      const barsList = await Promise.all(
+        batch.map((s) => this.marketData!.getCandles(s.symbol, '1d', from, to).catch(() => null)),
+      );
+      batch.forEach((stock, idx) => {
+        const bars = barsList[idx];
+        if (!bars || bars.length < 52) return;
+        scanned += 1;
+        const evalResult = this.strategy!.evaluateDirectionalSetup(
+          bars.map((b) => ({
+            openTime: b.time.toISOString(),
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+            isClosed: true,
+          })),
+          stock.symbol,
+        );
+        if (evalResult) candidates.push(evalResult);
+      });
+    }
+
+    const top = candidates.sort((a, b) => b.score - a.score).slice(0, 30);
+    if (top.length > 0) {
+      await this.setupModel.updateMany(
+        { source: 'LIVE_STRATEGY_SCANNER', status: SetupStatus.ACTIVE },
+        { $set: { status: SetupStatus.EXPIRED } },
+      );
+      const now = new Date();
+      const validUntil = new Date(now.getTime() + 24 * 60 * 60_000);
+      await this.setupModel.insertMany(
+        top.map((c) => ({
+          symbol: c.symbol,
+          instrumentType: InstrumentType.EQUITY,
+          category: SetupCategory.STOCKS,
+          direction: c.direction,
+          strategyType: c.strategyType,
+          timeframe: '1d',
+          entryZone: c.entryZone,
+          stopLoss: c.stopLoss,
+          targets: c.targets,
+          riskReward: c.riskReward,
+          score: c.score,
+          scoreComponents: c.scoreComponents,
+          rationale: c.rationale,
+          invalidationCondition: c.invalidationCondition,
+          status: SetupStatus.ACTIVE,
+          freshness: DataFreshness.DELAYED,
+          source: 'LIVE_STRATEGY_SCANNER',
+          validUntil,
+          ruleVersion: 'v2.0.0',
+          publishedAt: now,
+        })),
+      );
+    }
+
+    const buyCount = top.filter((c) => c.direction === SetupDirection.BUY).length;
+    const sellCount = top.filter((c) => c.direction === SetupDirection.SELL).length;
+    return { scanned, found: top.length, buyCount, sellCount };
   }
 }

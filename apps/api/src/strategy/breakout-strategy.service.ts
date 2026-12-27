@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { DataFreshness } from '@atp/types';
+import { DataFreshness, SetupDirection } from '@atp/types';
 import { SignalEvaluation, SignalEvaluationDocument } from '../database/schemas/signal-evaluation.schema';
 import {
   computeAtr,
@@ -11,6 +11,7 @@ import {
   OhlcvBar,
   round2,
 } from './indicators';
+import { computeRsi, computeSupertrend } from './indicators-extended';
 
 export interface BreakoutEvaluationResult {
   band: 'CANDIDATE' | 'WATCH' | 'REJECTED';
@@ -195,5 +196,122 @@ export class BreakoutStrategyService {
       },
       { upsert: true },
     );
+  }
+
+  evaluateDirectionalSetup(rawBars: OhlcvBar[], symbol: string): {
+    symbol: string;
+    direction: SetupDirection;
+    strategyType: string;
+    score: number;
+    scoreComponents: { trend: number; momentum: number; volume: number; structure: number };
+    entryZone: { min: number; max: number };
+    stopLoss: number;
+    targets: number[];
+    riskReward: number;
+    rationale: string[];
+    invalidationCondition: string;
+  } | null {
+    const closed = rawBars.filter((b) => b.isClosed !== false);
+    if (closed.length < 52) return null;
+
+    const closes = closed.map((b) => b.close);
+    const last = closed[closed.length - 1];
+    const ema20 = computeEma(closes, 20);
+    const ema20Prev = computeEma(closes.slice(0, -1), 20);
+    const ema50 = computeEma(closes, 50);
+    const atr = computeAtr(closed, 14);
+    const relVol = computeRelativeVolume(closed.map((b) => b.volume), 20);
+    const rsiSeries = computeRsi(closes, 14);
+    const rsiRaw = rsiSeries[rsiSeries.length - 1];
+    const rsi = typeof rsiRaw === 'number' && Number.isFinite(rsiRaw) ? rsiRaw : null;
+    const stSeries = computeSupertrend(closed, 10, 3);
+    const supertrend = stSeries[stSeries.length - 1] ?? null;
+    if (ema20 === null || ema20Prev === null || ema50 === null || atr === null || atr <= 0) return null;
+
+    const price = last.close;
+    const prior10High = Math.max(...closed.slice(-11, -1).map((b) => b.high));
+    const prior10Low = Math.min(...closed.slice(-11, -1).map((b) => b.low));
+
+    let buyTrend = 0;
+    if (ema20 > ema50) buyTrend += 15;
+    if (ema20 > ema20Prev) buyTrend += 8;
+    if (supertrend?.direction === 1) buyTrend += 7;
+
+    let buyMomentum = 0;
+    if (rsi !== null && rsi >= 50 && rsi <= 74) buyMomentum += 18;
+    else if (rsi !== null && rsi > 45 && rsi < 50) buyMomentum += 10;
+    if (price > ema20) buyMomentum += 7;
+
+    const buyVol = relVol !== null ? (relVol >= 1.5 ? 25 : relVol >= 1.15 ? 18 : relVol >= 0.9 ? 10 : 5) : 10;
+    let buyStruct = 0;
+    if (price >= prior10High * 0.992) buyStruct += 12;
+    if (last.close > last.open) buyStruct += 8;
+    const buyScore = buyTrend + buyMomentum + buyVol + buyStruct;
+
+    let sellTrend = 0;
+    if (ema20 < ema50) sellTrend += 15;
+    if (ema20 < ema20Prev) sellTrend += 8;
+    if (supertrend?.direction === -1) sellTrend += 7;
+
+    let sellMomentum = 0;
+    if (rsi !== null && rsi <= 50 && rsi >= 26) sellMomentum += 18;
+    else if (rsi !== null && rsi > 50 && rsi < 55) sellMomentum += 10;
+    if (price < ema20) sellMomentum += 7;
+
+    const sellVol = relVol !== null ? (relVol >= 1.5 ? 25 : relVol >= 1.15 ? 18 : relVol >= 0.9 ? 10 : 5) : 10;
+    let sellStruct = 0;
+    if (price <= prior10Low * 1.008) sellStruct += 12;
+    if (last.close < last.open) sellStruct += 8;
+    const sellScore = sellTrend + sellMomentum + sellVol + sellStruct;
+
+    const isBuy = buyScore >= sellScore;
+    const score = isBuy ? buyScore : sellScore;
+    if (score < 62) return null;
+
+    const stLabel = supertrend?.direction === 1 ? 'BULLISH' : supertrend?.direction === -1 ? 'BEARISH' : 'NEUTRAL';
+    const riskDist = Math.max(1.5 * atr, price * 0.005);
+    if (isBuy) {
+      const stopLoss = round2(price - riskDist);
+      const r = price - stopLoss;
+      const targets = [round2(price + 1.5 * r), round2(price + 2.2 * r), round2(price + 3.0 * r)];
+      return {
+        symbol,
+        direction: SetupDirection.BUY,
+        strategyType: 'EMA20/50 + Supertrend + RSI Momentum (Bullish)',
+        score,
+        scoreComponents: { trend: buyTrend, momentum: buyMomentum, volume: buyVol, structure: buyStruct },
+        entryZone: { min: round2(price - 0.25 * atr), max: round2(price + 0.15 * atr) },
+        stopLoss,
+        targets,
+        riskReward: 2.2,
+        rationale: [
+          `EMA20 (${round2(ema20)}) ${ema20 > ema50 ? 'above' : 'near'} EMA50 (${round2(ema50)}) with ${stLabel} Supertrend`,
+          `RSI(14) at ${rsi !== null ? round2(rsi) : 'N/A'}; ATR(14) = ₹${round2(atr)}`,
+          `Relative volume ${relVol !== null ? `${round2(relVol)}x` : 'N/A'} vs 20-day average`,
+        ],
+        invalidationCondition: `Daily close below ₹${stopLoss} invalidates bullish setup`,
+      };
+    }
+
+    const stopLoss = round2(price + riskDist);
+    const r = stopLoss - price;
+    const targets = [round2(price - 1.5 * r), round2(price - 2.2 * r), round2(price - 3.0 * r)];
+    return {
+      symbol,
+      direction: SetupDirection.SELL,
+      strategyType: 'EMA20/50 + Supertrend + RSI Breakdown (Bearish)',
+      score,
+      scoreComponents: { trend: sellTrend, momentum: sellMomentum, volume: sellVol, structure: sellStruct },
+      entryZone: { min: round2(price - 0.15 * atr), max: round2(price + 0.25 * atr) },
+      stopLoss,
+      targets,
+      riskReward: 2.2,
+      rationale: [
+        `EMA20 (${round2(ema20)}) ${ema20 < ema50 ? 'below' : 'near'} EMA50 (${round2(ema50)}) with ${stLabel} Supertrend`,
+        `RSI(14) at ${rsi !== null ? round2(rsi) : 'N/A'}; ATR(14) = ₹${round2(atr)}`,
+        `Relative volume ${relVol !== null ? `${round2(relVol)}x` : 'N/A'} vs 20-day average`,
+      ],
+      invalidationCondition: `Daily close above ₹${stopLoss} invalidates bearish setup`,
+    };
   }
 }

@@ -8,11 +8,15 @@ import { SetupsController } from './setups.controller';
 import { SetupsService } from './setups.service';
 import { TradesModule } from '../trades/trades.module';
 import { AuthModule } from '../auth/auth.module';
+import { MarketDataModule } from '../market-data/market-data.module';
+import { StrategyModule } from '../strategy/strategy.module';
 
 @Module({
   imports: [
     AuthModule,
     TradesModule,
+    MarketDataModule,
+    StrategyModule,
     MongooseModule.forFeature([
       { name: Setup.name, schema: SetupSchema },
       { name: SetupEvent.name, schema: SetupEventSchema },

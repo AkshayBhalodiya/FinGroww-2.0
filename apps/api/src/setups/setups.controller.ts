@@ -37,6 +37,14 @@ export class SetupsController {
     return this.setupsService.listSaved(req.user.sub);
   }
 
+  @Post('setups/scan-live')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Scan all F&O stocks using EMA/Supertrend/RSI/ATR strategy and publish top BUY & SELL setups' })
+  scanLive() {
+    return this.setupsService.scanLiveSetups();
+  }
+
   @Get('setups/:id')
   @ApiOperation({ summary: 'Get full setup details, rationale, levels, and validity' })
   getById(@Param('id') id: string) {

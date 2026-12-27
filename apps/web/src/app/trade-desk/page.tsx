@@ -27,6 +27,7 @@ export default function TradeDeskPage() {
   const [search, setSearch] = useState('');
   const [showSaved, setShowSaved] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SetupItem | null>(null);
   const [quantity, setQuantity] = useState(10);
@@ -62,6 +63,24 @@ export default function TradeDeskPage() {
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
   }, [category, showSaved]);
+
+  async function onScanLive() {
+    setScanning(true);
+    setError(null);
+    setApplyStatus(null);
+    try {
+      const res = await apiClient.scanLiveSetups();
+      const refreshed = await (showSaved ? apiClient.listSavedSetups() : apiClient.listSetups({ category }));
+      setSetups(refreshed.data);
+      setApplyStatus(
+        `Scanned ${res.data.scanned} F&O stocks: published ${res.data.found} live setups (${res.data.buyCount} BUY, ${res.data.sellCount} SELL).`,
+      );
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setScanning(false);
+    }
+  }
 
   async function onSave(id: string) {
     setError(null);
@@ -109,7 +128,7 @@ export default function TradeDeskPage() {
         title="AI Trade Desk"
         subtitle="Ranked, explainable setups with rationale, invalidation, and data freshness"
       >
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
           {categories.map((c) => {
             const active = c.saved ? showSaved : !showSaved && category === c.value;
             return (
@@ -133,6 +152,24 @@ export default function TradeDeskPage() {
               </button>
             );
           })}
+          <button
+            type="button"
+            disabled={scanning}
+            onClick={() => void onScanLive()}
+            style={{
+              marginLeft: 'auto',
+              padding: '8px 14px',
+              borderRadius: 8,
+              border: 'none',
+              backgroundColor: colors.bullish,
+              color: '#fff',
+              fontWeight: 700,
+              cursor: 'pointer',
+              fontSize: '0.85rem',
+            }}
+          >
+            {scanning ? 'Scanning 203 F&O stocks...' : 'Scan Live Stocks (All F&O)'}
+          </button>
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
