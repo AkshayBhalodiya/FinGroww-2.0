@@ -139,7 +139,7 @@ export default function SymbolChartPage() {
             </div>
           )}
           <Link
-            href="/paper-trading"
+            href={`/paper-trading?symbol=${encodeURIComponent(rawSymbol)}`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, backgroundColor: colors.brandPrimary, color: '#fff', textDecoration: 'none', fontSize: '0.84rem', fontWeight: 600 }}
           >
             <Wallet size={14} />

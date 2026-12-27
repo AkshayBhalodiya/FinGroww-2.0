@@ -1,24 +1,38 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { io } from 'socket.io-client';
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Download,
+  Plus,
+  RefreshCw,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { PaperAccountDto, PaperOrderDto, PaperPositionDto, SetupDirection } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { BarList, SplitBar } from '../../components/ui/Charts';
+import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
 
-const fieldStyle = {
-  padding: '9px 11px',
+const fieldStyle: React.CSSProperties = {
+  height: 36,
+  padding: '0 12px',
   borderRadius: 8,
-  backgroundColor: colors.bgElevated,
-  color: colors.textPrimary,
-  border: `1px solid ${colors.borderSubtle}`,
+  backgroundColor: 'var(--bg-elevated)',
+  color: 'var(--text-primary)',
+  border: '1px solid var(--border-subtle)',
+  fontSize: '0.875rem',
   minWidth: 120,
 };
 
 export default function PaperTradingPage() {
+  const { overview } = useLiveMarket();
   const [accounts, setAccounts] = useState<PaperAccountDto[]>([]);
   const [account, setAccount] = useState<PaperAccountDto | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
@@ -28,12 +42,49 @@ export default function PaperTradingPage() {
   const [sessionStream, setSessionStream] = useState<{ label: string; snapshotAt: string; enabled: boolean; symbols: string[] } | null>(null);
   const [quoteMeta, setQuoteMeta] = useState<string | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
+  const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
   const [quantity, setQuantity] = useState('10');
   const [price, setPrice] = useState('');
+  const [priceTouched, setPriceTouched] = useState(false);
+  const [showNewAccount, setShowNewAccount] = useState(false);
+  const [newAccName, setNewAccName] = useState('Intraday Desk');
+  const [newAccCapital, setNewAccCapital] = useState('100000');
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pendingOrderRequest = useRef<{ fingerprint: string; clientOrderId: string } | null>(null);
+
+  const livePriceMap = useMemo(() => {
+    const map = new Map<string, { price: number; changePercent: number }>();
+    for (const idx of overview?.indices ?? []) {
+      map.set(idx.symbol.toUpperCase(), { price: idx.lastPrice, changePercent: idx.changePercent });
+    }
+    for (const st of overview?.stocks ?? []) {
+      map.set(st.symbol.toUpperCase(), { price: st.lastPrice, changePercent: st.changePercent });
+    }
+    return map;
+  }, [overview]);
+
+  // Pre-fill symbol from ?symbol= query param if present
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const qSym = sp.get('symbol')?.trim().toUpperCase();
+    if (qSym) {
+      setSymbol(qSym);
+      setPriceTouched(false);
+    }
+  }, []);
+
+  // Auto-sync live reference price for MARKET orders when symbol changes
+  useEffect(() => {
+    if (orderType !== 'MARKET' || priceTouched) return;
+    const live = livePriceMap.get(symbol.trim().toUpperCase());
+    if (live && live.price > 0) {
+      setPrice(String(live.price));
+      setQuoteMeta(`Live WS (${overview?.freshness ?? 'DELAYED'})`);
+    }
+  }, [symbol, orderType, priceTouched, livePriceMap, overview?.freshness]);
 
   const loadAccountData = useCallback(async (accountId?: string) => {
     const accountResponse = await apiClient.listPaperAccounts();
@@ -43,6 +94,7 @@ export default function PaperTradingPage() {
       setAccount(null);
       setOrders([]);
       setPositions([]);
+      setFills([]);
       return;
     }
 
@@ -89,11 +141,12 @@ export default function PaperTradingPage() {
     };
   }, [account?.id]);
 
-  async function onCreateAccount() {
+  async function onCreateAccount(name = 'Virtual Desk', balance = 100000) {
     setWorking(true);
     setError(null);
     try {
-      const response = await apiClient.createPaperAccount('Virtual Desk', 100000);
+      const response = await apiClient.createPaperAccount(name, balance);
+      setShowNewAccount(false);
       await loadAccountData(response.data.id);
     } catch (err) {
       setError((err as Error).message);
@@ -107,7 +160,7 @@ export default function PaperTradingPage() {
     const parsedPrice = Number(price);
     if (!account) return;
     if (!symbol.trim() || !Number.isInteger(parsedQuantity) || parsedQuantity < 1 || !Number.isFinite(parsedPrice) || parsedPrice < 0.05) {
-      setError('Enter a symbol, a whole-number quantity, and a reference price of at least ₹0.05.');
+      setError('Enter a valid symbol, whole-number quantity (>= 1), and price (>= ₹0.05).');
       return;
     }
 
@@ -118,6 +171,7 @@ export default function PaperTradingPage() {
         account.id,
         symbol.trim().toUpperCase(),
         side,
+        orderType,
         parsedQuantity,
         parsedPrice,
       ]);
@@ -129,12 +183,26 @@ export default function PaperTradingPage() {
         accountId: account.id,
         symbol: symbol.trim().toUpperCase(),
         side,
-        orderType: 'MARKET',
+        orderType,
         quantity: parsedQuantity,
         requestedPrice: parsedPrice,
         clientOrderId: requestId,
       });
       pendingOrderRequest.current = null;
+      await loadAccountData(account.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function onCancelOrder(orderId: string) {
+    if (!account) return;
+    setWorking(true);
+    setError(null);
+    try {
+      await apiClient.cancelPaperOrder(orderId);
       await loadAccountData(account.id);
     } catch (err) {
       setError((err as Error).message);
@@ -183,6 +251,7 @@ export default function PaperTradingPage() {
     try {
       const res = await apiClient.getQuote(symbol.trim().toUpperCase());
       setPrice(String(res.data.price));
+      setPriceTouched(true);
       setQuoteMeta(`${res.data.source} (${res.data.label}) at ${new Date(res.data.asOf).toLocaleTimeString()}`);
     } catch (err) {
       setError((err as Error).message);
@@ -205,211 +274,653 @@ export default function PaperTradingPage() {
     }
   }
 
+  // Live unrealized MTM calculations
+  const positionSnapshots = useMemo(() => {
+    return positions.map((p) => {
+      const live = livePriceMap.get(p.symbol.toUpperCase());
+      const ltp = live?.price ?? p.averagePrice;
+      const unrealizedPnl = Math.round((ltp - p.averagePrice) * p.quantity * 100) / 100;
+      const marketValue = Math.round(ltp * p.quantity * 100) / 100;
+      const returnPct = p.averagePrice > 0 ? Math.round(((ltp - p.averagePrice) / p.averagePrice) * 10000) / 100 : 0;
+      return { ...p, ltp, unrealizedPnl, marketValue, returnPct };
+    });
+  }, [positions, livePriceMap]);
+
+  const totalUnrealizedPnl = useMemo(
+    () => Math.round(positionSnapshots.reduce((a, p) => a + p.unrealizedPnl, 0) * 100) / 100,
+    [positionSnapshots],
+  );
+  const totalMarketValue = useMemo(
+    () => Math.round(positionSnapshots.reduce((a, p) => a + p.marketValue, 0) * 100) / 100,
+    [positionSnapshots],
+  );
+  const totalEquity = account ? Math.round((account.cashBalance + totalMarketValue) * 100) / 100 : 0;
+
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      <Card
-        title="Paper Trading"
-        subtitle="Practice with virtual funds. Every order is simulated with slippage and charges; no broker order is placed."
+    <div style={{ display: 'grid', gap: 24 }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 16,
+        }}
       >
-        {error && <ErrorState message={error} />}
-        {loading ? (
-          <LoadingState label="Loading your virtual trading accounts..." />
-        ) : !account ? (
-          <div style={{ display: 'grid', gap: 12, justifyItems: 'start' }}>
-            <p style={{ margin: 0, color: colors.textSecondary }}>
-              Create a ₹1,00,000 virtual account to practice with simulated fills and costs.
-            </p>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500, lineHeight: 1.15, color: 'var(--text-primary)' }}>
+            Paper Trading
+          </h1>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+            Simulated execution with live market quotes, slippage, charges, and immutable cash ledger
+          </div>
+        </div>
+
+        {account && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
-              onClick={onCreateAccount}
-              disabled={working}
-              style={{ padding: '10px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 700 }}
+              type="button"
+              onClick={() => setShowNewAccount((v) => !v)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                height: 36,
+                padding: '0 12px',
+                borderRadius: 8,
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+              }}
             >
-              {working ? 'Creating account...' : 'Create virtual account'}
+              <Plus size={14} strokeWidth={1.5} />
+              New account
+            </button>
+            <button
+              type="button"
+              disabled={working}
+              onClick={() => void onReconcile()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                height: 36,
+                padding: '0 12px',
+                borderRadius: 8,
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'transparent',
+                color: 'var(--text-secondary)',
+                fontSize: '0.8125rem',
+              }}
+            >
+              <CheckCircle2 size={14} strokeWidth={1.5} />
+              Reconcile
+            </button>
+            <button
+              type="button"
+              disabled={working}
+              onClick={() => void onExportTradesCsv()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                height: 36,
+                padding: '0 12px',
+                borderRadius: 8,
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'transparent',
+                color: 'var(--text-secondary)',
+                fontSize: '0.8125rem',
+              }}
+            >
+              <Download size={14} strokeWidth={1.5} />
+              Export CSV
             </button>
           </div>
-        ) : (
-          <div style={{ display: 'grid', gap: 18 }}>
-            {accounts.length > 1 && (
-              <label style={{ display: 'grid', gap: 6, maxWidth: 320, color: colors.textSecondary, fontSize: '0.84rem' }}>
-                Trading account
-                <select
-                  value={account.id}
-                  onChange={(event) => {
-                    setLoading(true);
-                    setError(null);
-                    loadAccountData(event.target.value)
-                      .catch((err) => setError((err as Error).message))
-                      .finally(() => setLoading(false));
-                  }}
-                  style={fieldStyle}
-                >
-                  {accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
-            )}
+        )}
+      </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-              {[
-                ['Virtual cash', `₹${account.cashBalance.toLocaleString('en-IN')}`],
-                ['Realized P&L', `₹${account.realizedPnl.toLocaleString('en-IN')}`],
-                ['Charges paid', `₹${account.totalChargesPaid.toLocaleString('en-IN')}`],
-              ].map(([label, value]) => (
-                <div key={label} style={{ padding: 14, borderRadius: 10, backgroundColor: colors.bgElevated, border: `1px solid ${colors.borderSubtle}` }}>
-                  <div style={{ color: colors.textMuted, fontSize: '0.74rem', fontWeight: 700, textTransform: 'uppercase' }}>{label}</div>
-                  <div style={{ color: colors.textPrimary, fontSize: '1.15rem', fontWeight: 800, marginTop: 4 }}>{value}</div>
-                </div>
-              ))}
+      {error && <ErrorState message={error} />}
+
+      {showNewAccount && (
+        <Card title="Create virtual account" subtitle="Add a separate simulated desk with custom starting capital">
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              aria-label="Account name"
+              value={newAccName}
+              onChange={(e) => setNewAccName(e.target.value)}
+              placeholder="Account name"
+              style={fieldStyle}
+            />
+            <input
+              aria-label="Starting balance"
+              type="number"
+              min={1000}
+              value={newAccCapital}
+              onChange={(e) => setNewAccCapital(e.target.value)}
+              placeholder="Initial balance (₹)"
+              style={fieldStyle}
+            />
+            <button
+              type="button"
+              disabled={working}
+              onClick={() => void onCreateAccount(newAccName.trim() || 'Virtual Desk', Math.max(1000, Number(newAccCapital) || 100000))}
+              style={{
+                height: 36,
+                padding: '0 16px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: '#ededed',
+                color: '#141415',
+                fontWeight: 500,
+                fontSize: '0.875rem',
+              }}
+            >
+              Create
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {loading ? (
+        <Card>
+          <LoadingState label="Loading your virtual trading accounts" />
+        </Card>
+      ) : !account ? (
+        <Card title="Start Paper Trading" subtitle="Practice with ₹1,00,000 virtual capital">
+          <div style={{ display: 'grid', gap: 12, justifyItems: 'start' }}>
+            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
+              Create a virtual trading account to practice market &amp; limit orders with realistic slippage and charges.
+            </p>
+            <button
+              type="button"
+              onClick={() => void onCreateAccount('Virtual Desk', 100000)}
+              disabled={working}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                height: 36,
+                padding: '0 16px',
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: '#ededed',
+                color: '#141415',
+                fontWeight: 500,
+                fontSize: '0.875rem',
+              }}
+            >
+              <Wallet size={16} strokeWidth={1.5} />
+              {working ? 'Creating account...' : 'Create ₹1,00,000 virtual account'}
+            </button>
+          </div>
+        </Card>
+      ) : (
+        <>
+          {accounts.length > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Active account</span>
+              <select
+                value={account.id}
+                onChange={(event) => {
+                  setLoading(true);
+                  setError(null);
+                  loadAccountData(event.target.value)
+                    .catch((err) => setError((err as Error).message))
+                    .finally(() => setLoading(false));
+                }}
+                style={fieldStyle}
+              >
+                {accounts.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
             </div>
+          )}
 
+          <div
+            className="tabular-nums"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+              gap: 12,
+            }}
+          >
+            {[
+              ['Total equity (live)', `₹${totalEquity.toLocaleString('en-IN')}`, 'var(--text-primary)'],
+              ['Virtual cash', `₹${account.cashBalance.toLocaleString('en-IN')}`, 'var(--text-primary)'],
+              [
+                'Unrealized MTM P&L',
+                `${totalUnrealizedPnl >= 0 ? '+' : '−'}₹${Math.abs(totalUnrealizedPnl).toLocaleString('en-IN')}`,
+                totalUnrealizedPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)',
+              ],
+              [
+                'Realized P&L',
+                `${account.realizedPnl >= 0 ? '+' : '−'}₹${Math.abs(account.realizedPnl).toLocaleString('en-IN')}`,
+                account.realizedPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)',
+              ],
+              ['Charges paid', `₹${account.totalChargesPaid.toLocaleString('en-IN')}`, 'var(--text-secondary)'],
+            ].map(([label, value, clr]) => (
+              <div
+                key={label}
+                style={{
+                  padding: '12px 16px',
+                  borderRadius: 12,
+                  backgroundColor: 'var(--bg-surface)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'grid',
+                  gap: 4,
+                }}
+              >
+                <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>{label}</div>
+                <div style={{ color: clr, fontSize: '1.25rem', fontWeight: 500, lineHeight: 1.15 }}>{value}</div>
+              </div>
+            ))}
+          </div>
+
+          <Card title="Order ticket" subtitle="Simulate Market or Limit orders using live quotes">
             <form
               onSubmit={(event) => {
                 event.preventDefault();
                 void onSubmitOrder(SetupDirection.BUY);
               }}
-              style={{ display: 'grid', gap: 10 }}
+              style={{ display: 'grid', gap: 12 }}
             >
-              <div style={{ color: colors.textPrimary, fontWeight: 700 }}>Place a simulated market order</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <input aria-label="Symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} placeholder="Symbol" style={fieldStyle} />
-                <input aria-label="Quantity" type="number" min={1} step={1} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Quantity" style={fieldStyle} />
-                <input aria-label="Reference price" type="number" min={0.05} step="0.05" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Reference price (₹)" style={fieldStyle} />
-                <button type="button" disabled={working} onClick={() => void onFetchQuote()} style={{ padding: '9px 14px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, fontWeight: 600, cursor: 'pointer' }}>
-                  Fetch price
-                </button>
-                <button type="submit" disabled={working} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.bullish, color: '#fff', fontWeight: 700 }}>
-                  {working ? 'Submitting...' : 'Simulate buy'}
-                </button>
-                <button type="button" disabled={working} onClick={() => void onSubmitOrder(SetupDirection.SELL)} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.bearish, color: '#fff', fontWeight: 700 }}>
-                  Simulate sell
-                </button>
-              </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ color: colors.textMuted, fontSize: '0.78rem' }}>
-                {quoteMeta ? `Fetched from ${quoteMeta}.` : 'Use "Fetch price" (NSE/Yahoo) or enter a reference price yourself.'}
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  disabled={working}
-                  onClick={() => void onReconcile()}
-                  style={{ padding: '7px 12px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Reconcile ledger
-                </button>
-                <button
-                  type="button"
-                  disabled={working}
-                  onClick={() => void onExportTradesCsv()}
-                  style={{ padding: '7px 12px', borderRadius: 8, border: `1px solid ${colors.borderSubtle}`, backgroundColor: 'transparent', color: colors.textPrimary, fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Export trades (CSV)
-                </button>
-              </div>
-            </div>
-            {reconcileInfo && (
-              <div style={{ padding: '8px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.84rem', color: reconcileInfo.balanced ? colors.bullish : colors.bearish }}>
-                Ledger {reconcileInfo.balanced ? 'BALANCED' : 'MISMATCH'} · Expected ₹{reconcileInfo.expectedCash.toLocaleString('en-IN')} · Actual ₹{reconcileInfo.actualCash.toLocaleString('en-IN')}
-              </div>
-            )}
-            {sessionStream && (
-              <div style={{ padding: '8px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.82rem', color: colors.textSecondary }}>
-                <strong>Auto-session stream ({sessionStream.label})</strong> · {sessionStream.enabled ? 'ENABLED' : 'OFF'} · Symbols: {sessionStream.symbols.length ? sessionStream.symbols.join(', ') : 'None'} · Snapshot {new Date(sessionStream.snapshotAt).toLocaleTimeString()}
-              </div>
-            )}
-            </form>
-          </div>
-        )}
-      </Card>
+              <datalist id="fno-symbol-list">
+                {(overview?.stocks ?? []).map((st) => (
+                  <option key={st.symbol} value={st.symbol} />
+                ))}
+                {(overview?.indices ?? []).map((idx) => (
+                  <option key={idx.symbol} value={idx.symbol} />
+                ))}
+              </datalist>
 
-      {!loading && account && (
-        <>
-          <Card title="Account breakdown" subtitle="Where the virtual money sits, and realised results">
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {(['MARKET', 'LIMIT'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setOrderType(t);
+                      if (t === 'MARKET') setPriceTouched(false);
+                    }}
+                    style={{
+                      height: 32,
+                      padding: '0 12px',
+                      borderRadius: 6,
+                      border: `1px solid ${orderType === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                      backgroundColor: orderType === t ? 'var(--bg-elevated)' : 'transparent',
+                      color: orderType === t ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                    }}
+                  >
+                    {t}
+                  </button>
+                ))}
+                <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                  {['1', '10', '25', '50'].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => setQuantity(q)}
+                      style={{
+                        height: 28,
+                        padding: '0 8px',
+                        borderRadius: 6,
+                        border: '1px solid var(--border-subtle)',
+                        backgroundColor: quantity === q ? 'var(--bg-elevated)' : 'transparent',
+                        color: 'var(--text-secondary)',
+                        fontSize: '0.75rem',
+                      }}
+                    >
+                      Qty {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  aria-label="Symbol"
+                  list="fno-symbol-list"
+                  value={symbol}
+                  onChange={(event) => {
+                    setSymbol(event.target.value.toUpperCase());
+                    setPriceTouched(false);
+                  }}
+                  placeholder="Symbol"
+                  style={fieldStyle}
+                />
+                <input
+                  aria-label="Quantity"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                  placeholder="Quantity"
+                  style={{ ...fieldStyle, width: 110 }}
+                />
+                <input
+                  aria-label="Reference price"
+                  type="number"
+                  min={0.05}
+                  step="0.05"
+                  value={price}
+                  onChange={(event) => {
+                    setPrice(event.target.value);
+                    setPriceTouched(true);
+                  }}
+                  placeholder={orderType === 'LIMIT' ? 'Limit price (₹)' : 'Market price (₹)'}
+                  style={{ ...fieldStyle, width: 160 }}
+                />
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() => void onFetchQuote()}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    height: 36,
+                    padding: '0 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-subtle)',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.8125rem',
+                    fontWeight: 500,
+                  }}
+                >
+                  <RefreshCw size={14} strokeWidth={1.5} />
+                  Fetch quote
+                </button>
+                <button
+                  type="submit"
+                  disabled={working}
+                  style={{
+                    height: 36,
+                    padding: '0 16px',
+                    borderRadius: 8,
+                    border: 'none',
+                    backgroundColor: 'var(--bullish)',
+                    color: '#0f0f10',
+                    fontWeight: 500,
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  {working ? 'Submitting...' : `Buy (${orderType})`}
+                </button>
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() => void onSubmitOrder(SetupDirection.SELL)}
+                  style={{
+                    height: 36,
+                    padding: '0 16px',
+                    borderRadius: 8,
+                    border: 'none',
+                    backgroundColor: 'var(--bearish)',
+                    color: '#fff',
+                    fontWeight: 500,
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  {`Sell (${orderType})`}
+                </button>
+              </div>
+
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }} className="tabular-nums">
+                {quoteMeta ? `Quote: ${quoteMeta}` : 'Live price auto-fills for tracked stocks, or click Fetch quote'}
+                {Number(quantity) > 0 && Number(price) > 0
+                  ? ` · Est. order value ₹${Math.round(Number(quantity) * Number(price)).toLocaleString('en-IN')}`
+                  : ''}
+              </div>
+
+              {reconcileInfo && (
+                <div
+                  className="tabular-nums"
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-subtle)',
+                    fontSize: '0.8125rem',
+                    color: reconcileInfo.balanced ? 'var(--bullish)' : 'var(--bearish)',
+                  }}
+                >
+                  Ledger {reconcileInfo.balanced ? 'BALANCED' : 'MISMATCH'} · Expected ₹{reconcileInfo.expectedCash.toLocaleString('en-IN')} · Actual ₹{reconcileInfo.actualCash.toLocaleString('en-IN')}
+                </div>
+              )}
+              {sessionStream && (
+                <div
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    backgroundColor: 'var(--bg-elevated)',
+                    fontSize: '0.8125rem',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Auto-session stream ({sessionStream.label}) · {sessionStream.enabled ? 'ENABLED' : 'OFF'} · Symbols: {sessionStream.symbols.length ? sessionStream.symbols.join(', ') : 'None'} · {new Date(sessionStream.snapshotAt).toLocaleTimeString()}
+                </div>
+              )}
+            </form>
+          </Card>
+
+          <Card title="Open simulated positions" subtitle="Live MTM unrealized P&L, average entry, and realized P&L">
+            {positionSnapshots.length === 0 ? (
+              <EmptyState title="No positions yet" description="Simulate a buy order above to start your paper portfolio." />
+            ) : (
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+                {positionSnapshots.map((position) => (
+                  <div
+                    key={position.symbol}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                      padding: '12px 16px',
+                      borderRadius: 8,
+                      backgroundColor: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '0.8125rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'var(--text-primary)' }}>
+                        {position.symbol}
+                      </span>
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        Qty {position.quantity} · Avg ₹{position.averagePrice.toLocaleString('en-IN')} · LTP ₹{position.ltp.toLocaleString('en-IN')}
+                      </span>
+                      <span style={{ color: position.unrealizedPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
+                        MTM {position.unrealizedPnl >= 0 ? '+' : '−'}₹{Math.abs(position.unrealizedPnl).toLocaleString('en-IN')} ({position.returnPct >= 0 ? '+' : ''}{position.returnPct}%)
+                      </span>
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        Realized ₹{position.realizedPnl.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <Link
+                        href={`/chart/${encodeURIComponent(position.symbol)}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          height: 32,
+                          padding: '0 10px',
+                          borderRadius: 6,
+                          border: '1px solid var(--border-subtle)',
+                          color: 'var(--text-secondary)',
+                          textDecoration: 'none',
+                          fontSize: '0.75rem',
+                        }}
+                      >
+                        Chart
+                        <ArrowUpRight size={14} strokeWidth={1.5} />
+                      </Link>
+                      {position.quantity > 0 && (
+                        <button
+                          type="button"
+                          disabled={working}
+                          onClick={() => void onClosePosition(position.symbol)}
+                          style={{
+                            height: 32,
+                            padding: '0 12px',
+                            borderRadius: 6,
+                            border: 'none',
+                            backgroundColor: 'var(--bearish)',
+                            color: '#fff',
+                            fontWeight: 500,
+                            fontSize: '0.75rem',
+                          }}
+                        >
+                          Close at market
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card title="Recent simulated orders" subtitle="Filled and open limit orders in this virtual account">
+            {orders.length === 0 ? (
+              <EmptyState title="No orders yet" description="Your simulated orders will appear here." />
+            ) : (
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+                {orders.map((order) => (
+                  <div
+                    key={order.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                      padding: '10px 16px',
+                      borderRadius: 8,
+                      backgroundColor: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '0.8125rem',
+                    }}
+                  >
+                    <span style={{ color: order.side === SetupDirection.BUY ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
+                      {order.side} {order.quantity} {order.symbol} ({order.orderType})
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        Req ₹{order.requestedPrice.toLocaleString('en-IN')} · Fill ₹{order.fillPrice?.toLocaleString('en-IN') ?? '—'} · Charges ₹{order.charges.toLocaleString('en-IN')} · {order.status}
+                      </span>
+                      {(order.status === 'PENDING' || order.status === 'PARTIALLY_FILLED') && (
+                        <button
+                          type="button"
+                          disabled={working}
+                          onClick={() => void onCancelOrder(order.id)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            height: 28,
+                            padding: '0 8px',
+                            borderRadius: 6,
+                            border: '1px solid var(--border-subtle)',
+                            backgroundColor: 'transparent',
+                            color: 'var(--bearish)',
+                            fontSize: '0.75rem',
+                          }}
+                        >
+                          <X size={12} strokeWidth={1.5} />
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card title="Account breakdown" subtitle="Cash allocation, realized P&L by symbol, and equity">
             {(() => {
               const invested = positions.reduce((a, p) => a + p.quantity * p.averagePrice, 0);
               return (
-                <div style={{ display: 'grid', gap: 22 }}>
+                <div style={{ display: 'grid', gap: 20 }}>
                   <div>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Cash vs invested (at cost)</div>
-                    <SplitBar parts={[
-                      { label: 'Cash ₹' + Math.round(account.cashBalance).toLocaleString('en-IN'), value: Math.max(account.cashBalance, 0), color: colors.info },
-                      { label: 'Invested ₹' + Math.round(invested).toLocaleString('en-IN'), value: invested, color: colors.brandPrimary },
-                    ]} />
+                    <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                      Cash vs invested (at cost)
+                    </div>
+                    <SplitBar
+                      parts={[
+                        { label: 'Cash ₹' + Math.round(account.cashBalance).toLocaleString('en-IN'), value: Math.max(account.cashBalance, 0), color: colors.info },
+                        { label: 'Invested ₹' + Math.round(invested).toLocaleString('en-IN'), value: invested, color: colors.brandPrimary },
+                      ]}
+                    />
                   </div>
                   {positions.length > 0 && (
                     <div>
-                      <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Realised P&amp;L by symbol</div>
-                      <BarList diverging format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')} rows={positions.map((p) => ({ label: p.symbol, value: p.realizedPnl, sub: 'Qty ' + p.quantity }))} />
+                      <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                        Realized P&amp;L by symbol
+                      </div>
+                      <BarList
+                        diverging
+                        format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')}
+                        rows={positions.map((p) => ({ label: p.symbol, value: p.realizedPnl, sub: 'Qty ' + p.quantity }))}
+                      />
                     </div>
                   )}
                   <div>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Equity vs starting balance</div>
-                    <BarList format={(v) => '₹' + Math.round(v).toLocaleString('en-IN')} rows={[
-                      { label: 'Start', value: account.initialBalance },
-                      { label: 'Now', value: account.cashBalance + invested },
-                      { label: 'Charges', value: account.totalChargesPaid },
-                    ]} />
+                    <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                      Equity vs starting balance
+                    </div>
+                    <BarList
+                      format={(v) => '₹' + Math.round(v).toLocaleString('en-IN')}
+                      rows={[
+                        { label: 'Start', value: account.initialBalance },
+                        { label: 'Live equity', value: totalEquity },
+                        { label: 'Charges', value: account.totalChargesPaid },
+                      ]}
+                    />
                   </div>
                 </div>
               );
             })()}
           </Card>
 
-
-          <Card title="Open simulated positions" subtitle="Average entry and realized P&L from your virtual fills">
-            {positions.length === 0 ? (
-              <EmptyState title="No positions yet" description="Simulate a buy order to start your paper portfolio." />
-            ) : (
-              <div style={{ display: 'grid', gap: 8 }}>
-                {positions.map((position) => (
-                  <div key={position.symbol} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '11px 12px', borderRadius: 9, backgroundColor: colors.bgElevated }}>
-                    <div>
-                      <strong>{position.symbol}</strong>{' '}
-                      <span>Qty {position.quantity} · Avg ₹{position.averagePrice.toLocaleString('en-IN')} · Realized P&L ₹{position.realizedPnl.toLocaleString('en-IN')}</span>
-                    </div>
-                    {position.quantity > 0 && (
-                      <button
-                        type="button"
-                        disabled={working}
-                        onClick={() => void onClosePosition(position.symbol)}
-                        style={{ padding: '6px 12px', borderRadius: 7, border: 'none', backgroundColor: colors.bearish, color: '#fff', fontWeight: 600, cursor: 'pointer' }}
-                      >
-                        Close at market
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          <Card title="Recent simulated orders" subtitle="Latest fills in this virtual account">
-            {orders.length === 0 ? (
-              <EmptyState title="No orders yet" description="Your simulated fills will appear here." />
-            ) : (
-              <div style={{ display: 'grid', gap: 8 }}>
-                {orders.map((order) => (
-                  <div key={order.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '11px 12px', borderRadius: 9, backgroundColor: colors.bgElevated, fontSize: '0.86rem' }}>
-                    <strong style={{ color: order.side === SetupDirection.BUY ? colors.bullish : colors.bearish }}>
-                      {order.side} {order.quantity} {order.symbol}
-                    </strong>
-                    <span>Fill ₹{order.fillPrice?.toLocaleString('en-IN') ?? '—'} · Charges ₹{order.charges.toLocaleString('en-IN')} · {order.status}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
           <Card title="Ledger & fills" subtitle="Immutable cash ledger entries backing this virtual account">
             {fills.length === 0 ? (
               <EmptyState title="No ledger entries yet" description="Filled orders will record immutable cash deltas here." />
             ) : (
-              <div style={{ display: 'grid', gap: 6 }}>
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
                 {fills.slice(0, 20).map((f) => (
-                  <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '9px 12px', borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.84rem' }}>
-                    <strong style={{ color: f.cashDelta >= 0 ? colors.bullish : colors.bearish }}>
+                  <div
+                    key={f.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      backgroundColor: 'var(--bg-elevated)',
+                      fontSize: '0.8125rem',
+                    }}
+                  >
+                    <span style={{ color: f.cashDelta >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
                       {f.cashDelta >= 0 ? '+' : '−'}₹{Math.abs(f.cashDelta).toLocaleString('en-IN')}
-                    </strong>
-                    <span>Charges ₹{f.charges.toLocaleString('en-IN')} · Order {f.orderId.slice(-6)}</span>
+                    </span>
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      Charges ₹{f.charges.toLocaleString('en-IN')} · Order {f.orderId.slice(-6)}
+                    </span>
                   </div>
                 ))}
               </div>
