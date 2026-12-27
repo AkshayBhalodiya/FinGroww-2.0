@@ -34,7 +34,7 @@ export interface EntryPlanInput {
 }
 
 export type EntryPlan =
-  | { ok: true; quantity: number; stopLoss: number; target: number }
+  | { ok: true; quantity: number; stopLoss: number; target: number; trailTarget: number }
   | { ok: false; reason: string };
 
 export function planEntry({ ltp, setup, equity, availableCash, riskPercent }: EntryPlanInput): EntryPlan {
@@ -65,7 +65,38 @@ export function planEntry({ ltp, setup, equity, availableCash, riskPercent }: En
   const cost = 2 * FLAT_CHARGE + quantity * ltp * ROUND_TRIP_RATE;
   if (reward < MIN_REWARD_TO_COST * cost) return skip('Charges and slippage are too large for this trade size');
 
-  return { ok: true, quantity, stopLoss, target };
+  // Entry checks use T1. The position is booked at T2, while the stop still ratchets on progress to T1.
+  return { ok: true, quantity, stopLoss, target: setup.targets[1] ?? target, trailTarget: target };
+}
+
+export const TREND_SMA_DAYS = 200;
+const MAX_INDEX_BAR_AGE_DAYS = 10;
+const IST_OFFSET_MS = 5.5 * 60 * 60_000;
+
+function istDate(time: Date): string {
+  return new Date(time.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * New auto buys need NIFTY's last completed close above its 200-day average. Today's bar is still forming, so
+ * it is ignored. Missing or old data blocks buying: an unknown trend is not treated as an up trend.
+ */
+export function marketTrendGate(
+  bars: Array<{ time: Date; close: number }> | null,
+  now: Date,
+): { allowed: true } | { allowed: false; reason: string; dataMissing?: true } {
+  const today = istDate(now);
+  const closed = (bars ?? []).filter((b) => istDate(b.time) < today).sort((a, b) => a.time.getTime() - b.time.getTime());
+  const last = closed[closed.length - 1];
+  if (closed.length < TREND_SMA_DAYS || now.getTime() - last.time.getTime() > MAX_INDEX_BAR_AGE_DAYS * 86_400_000) {
+    return { allowed: false, reason: 'NIFTY history unavailable; new auto buys are paused', dataMissing: true };
+  }
+  const average = closed.slice(-TREND_SMA_DAYS).reduce((total, b) => total + b.close, 0) / TREND_SMA_DAYS;
+  if (last.close > average) return { allowed: true };
+  return {
+    allowed: false,
+    reason: `NIFTY ${round2(last.close)} is below its 200-day average ${round2(average)}; new auto buys are paused`,
+  };
 }
 
 /** Lowest reference price at which closing the whole position loses nothing after slippage and charges. */

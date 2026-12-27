@@ -24,6 +24,7 @@ export interface PaperOrderDto {
   charges: number;
   stopLoss?: number;
   targetPrice?: number;
+  trailTarget?: number;
   trailingSl?: boolean;
   exitReason?: string;
   status: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';

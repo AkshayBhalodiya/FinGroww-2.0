@@ -4,7 +4,7 @@ import { SetupDirection } from '@atp/types';
 import { PaperTradingService } from './paper-trading.service';
 
 describe('PaperTradingService', () => {
-  const mockMarketData = { getQuote: jest.fn() };
+  const mockMarketData = { getQuote: jest.fn(), getCandles: jest.fn() };
   const mockRisk = { getSettings: jest.fn() };
   const quoteAt = (secondsAgo: number) => ({
     symbol: 'RELIANCE',
@@ -23,7 +23,7 @@ describe('PaperTradingService', () => {
       startSession: jest.fn(async () => ({ withTransaction: async (fn: () => Promise<void>) => fn(), endSession: async () => undefined })),
     },
   };
-  const mockOrderModel = { create: jest.fn(), find: jest.fn(), findById: jest.fn(), findOne: jest.fn(), findOneAndUpdate: jest.fn() };
+  const mockOrderModel = { create: jest.fn(), find: jest.fn(), findById: jest.fn(), findOne: jest.fn(), findOneAndUpdate: jest.fn(), updateOne: jest.fn() };
   const mockLedgerModel = { create: jest.fn() };
 
   let service: PaperTradingService;
@@ -629,7 +629,22 @@ describe('PaperTradingService', () => {
       expect(mockOrderModel.create).not.toHaveBeenCalled();
     });
 
+    it('ratchets the stop on progress to T1 while the booking target is T2', async () => {
+      orders = [filled('RELIANCE', SetupDirection.BUY, 25, 1000, { stopLoss: 970, targetPrice: 1080, trailTarget: 1045, trailingSl: true })];
+      mockMarketData.getQuote.mockResolvedValue({ ...quoteAt(0), price: 1040 });
+
+      const res = await service.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+      // 89% of the way to T1: 70% of the running profit is locked. Against T2 it would be only 50%.
+      expect(res.updatedStops).toEqual([expect.objectContaining({ newSl: 1028, stage: 'LOCK_70_PCT_PROFIT' })]);
+      expect(res.closed).toEqual([]);
+    });
+
     describe('auto-trade cycle', () => {
+      const niftyBars = (close: (i: number) => number) =>
+        Array.from({ length: 210 }, (_, i) => ({ time: new Date(Date.now() - (210 - i) * 86_400_000), close: close(i) }));
+      beforeEach(() => mockMarketData.getCandles.mockResolvedValue(niftyBars((i) => 100 + i)));
+
       const setup = (id: string, symbol: string) => ({
         id, symbol, score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1045],
       });
@@ -653,6 +668,17 @@ describe('PaperTradingService', () => {
 
         expect(res.entered).toEqual([]);
         expect(res.skipped.map((s) => s.reason)).toEqual(['This setup was already traded', 'Already exited today']);
+      });
+
+      it('buys nothing while NIFTY is below its 200-day average', async () => {
+        orders = [];
+        mockMarketData.getCandles.mockResolvedValue(niftyBars((i) => 400 - i));
+
+        const res = await run([setup('s4', 'RELIANCE')]);
+
+        expect(res.entered).toEqual([]);
+        expect(res.skipped).toEqual([{ symbol: 'NIFTY', reason: expect.stringContaining('200-day average') }]);
+        expect(mockOrderModel.create).not.toHaveBeenCalled();
       });
 
       it('enters a passing setup with its stop and target', async () => {

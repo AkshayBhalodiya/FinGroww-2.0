@@ -1,4 +1,4 @@
-import { breakevenPrice, planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
+import { breakevenPrice, marketTrendGate, planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
 import { computeFill } from './paper-fill';
 import { SetupDirection } from '@atp/types';
 
@@ -6,8 +6,13 @@ const setup = { entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [104
 const base = { ltp: 1000, setup, equity: 100_000, availableCash: 100_000, riskPercent: 1 };
 
 describe('planEntry', () => {
-  it('sizes by the capital cap and keeps the setup stop and first target', () => {
-    expect(planEntry(base)).toEqual({ ok: true, quantity: 25, stopLoss: 970, target: 1045 });
+  it('sizes by the capital cap, books at T2 and trails against T1', () => {
+    const plan = planEntry({ ...base, setup: { ...setup, targets: [1045, 1080] } });
+    expect(plan).toEqual({ ok: true, quantity: 25, stopLoss: 970, target: 1080, trailTarget: 1045 });
+  });
+
+  it('books at T1 when a setup has only one target', () => {
+    expect(planEntry(base)).toMatchObject({ target: 1045, trailTarget: 1045 });
   });
 
   it('counts costs inside the risk budget', () => {
@@ -27,6 +32,32 @@ describe('planEntry', () => {
     ['no target', { setup: { ...setup, targets: [] } }],
   ])('skips when %s', (_label, override) => {
     expect(planEntry({ ...base, ...override }).ok).toBe(false);
+  });
+});
+
+describe('marketTrendGate', () => {
+  const now = new Date('2026-06-15T05:00:00Z');
+  /** Daily bars ending yesterday, oldest first. */
+  const series = (closes: number[]) =>
+    closes.map((close, i) => ({ time: new Date(now.getTime() - (closes.length - i) * 86_400_000), close }));
+  const rising = series(Array.from({ length: 210 }, (_, i) => 100 + i));
+
+  it('allows buys when the last close is above the 200-day average', () => {
+    expect(marketTrendGate(rising, now)).toEqual({ allowed: true });
+  });
+  it('blocks buys below the average', () => {
+    const falling = series(Array.from({ length: 210 }, (_, i) => 400 - i));
+    expect(marketTrendGate(falling, now)).toMatchObject({ allowed: false, reason: expect.stringContaining('below') });
+  });
+  it("ignores today's unfinished bar", () => {
+    expect(marketTrendGate([...rising, { time: now, close: 1 }], now)).toEqual({ allowed: true });
+  });
+  it.each([
+    ['no data', null],
+    ['fewer than 200 days', rising.slice(-150)],
+    ['data older than 10 days', rising.slice(0, -15)],
+  ])('blocks buys with %s', (_label, bars) => {
+    expect(marketTrendGate(bars, now)).toMatchObject({ allowed: false, dataMissing: true });
   });
 });
 

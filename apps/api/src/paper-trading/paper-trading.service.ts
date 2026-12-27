@@ -20,7 +20,7 @@ import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
 import { istDayStart, realisedLossToday } from './daily-risk';
-import { planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
+import { marketTrendGate, planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
@@ -67,6 +67,8 @@ export class PaperTradingService {
   private readonly runningExits = new Map<string, Promise<ExitEvaluation>>();
   private readonly runningCycles = new Map<string, Promise<AutoTradeCycleResult>>();
   private lastScan?: { at: number; result: Promise<number> };
+  /** NIFTY trend verdict for one IST day; it only depends on completed daily bars. */
+  private trendGate?: { day: number; verdict: ReturnType<typeof marketTrendGate> };
 
   getMarketStatus(): NseMarketSessionStatus {
     return getNseMarketSession();
@@ -129,6 +131,7 @@ export class PaperTradingService {
       charges: doc.charges,
       stopLoss: doc.stopLoss,
       targetPrice: doc.targetPrice,
+      trailTarget: doc.trailTarget,
       trailingSl: doc.trailingSl,
       exitReason: doc.exitReason,
       status: doc.status,
@@ -227,6 +230,8 @@ export class PaperTradingService {
       feedFreshness?: DataFreshness;
       stopLoss?: number;
       targetPrice?: number;
+      /** Price the trailing steps are measured against; defaults to targetPrice. */
+      trailTarget?: number;
       trailingSl?: boolean;
       exitReason?: string;
     },
@@ -341,6 +346,7 @@ export class PaperTradingService {
               charges: fill.charges,
               stopLoss: payload.stopLoss,
               targetPrice: payload.targetPrice,
+              trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
               exitReason: payload.exitReason,
               status: isMarket ? 'FILLED' : 'PENDING',
@@ -581,7 +587,8 @@ export class PaperTradingService {
 
   /**
    * AI-managed stop-loss, trailing stop and target booking across open positions on fresh quotes.
-   * The stop moves to cost-covering breakeven at +45% progress to target and locks 70% of profit at +75%.
+   * The stop moves to cost-covering breakeven at +45% progress to the trail target (T1 for auto trades)
+   * and locks 70% of profit at +75%.
    */
   async evaluateTrailingExits(userId: string, accountId: string): Promise<ExitEvaluation> {
     this.assertMarketOpen();
@@ -624,7 +631,7 @@ export class PaperTradingService {
         }
 
         if (!protector.trailingSl || !target) continue;
-        const move = planTrailingStop({ averagePrice: pos.averagePrice, quantity: pos.quantity, stopLoss: sl, target, ltp });
+        const move = planTrailingStop({ averagePrice: pos.averagePrice, quantity: pos.quantity, stopLoss: sl, target: protector.trailTarget ?? target, ltp });
         if (move) {
           await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss: move.stopLoss } });
           result.updatedStops.push({ symbol: pos.symbol, oldSl: sl ?? 0, newSl: move.stopLoss, stage: move.stage });
@@ -671,12 +678,26 @@ export class PaperTradingService {
     return this.lastScan.result;
   }
 
+  private async checkMarketTrend(): Promise<ReturnType<typeof marketTrendGate>> {
+    const now = new Date();
+    const day = istDayStart(now).getTime();
+    if (this.trendGate?.day === day) return this.trendGate.verdict;
+    // 400 calendar days hold comfortably more than 200 trading days.
+    const from = new Date(now.getTime() - 400 * 86_400_000);
+    const bars = await this.marketData.getCandles('NIFTY', '1d', from, now).catch(() => null);
+    const verdict = marketTrendGate(bars, now);
+    // A failed download is retried next cycle instead of pausing buys all day.
+    if (verdict.allowed || !verdict.dataMissing) this.trendGate = { day, verdict };
+    return verdict;
+  }
+
   /**
    * Autonomous AI Paper Trading Cycle:
    * 1) Enforces NSE market hours (Mon-Fri 09:15-15:30 IST, non-holiday)
    * 2) Evaluates trailing SL & target booking on open positions
    * 3) Optionally rescans, then enters the best BUY stock setups that pass planEntry. Each setup is traded
    *    once (clientOrderId `auto-<setupId>`), and a symbol sold today is not bought again today.
+   *    No new buys while NIFTY is below its 200-day average; exits are unaffected.
    */
   async runAiAutoTradeCycle(
     userId: string,
@@ -699,6 +720,12 @@ export class PaperTradingService {
     const entered: AutoTradeCycleResult['entered'] = [];
     const skipped: AutoTradeCycleResult['skipped'] = [];
     if (!this.setupsService) return { scanned, exits, entered, skipped };
+
+    const trend = await this.checkMarketTrend();
+    if (!trend.allowed) {
+      skipped.push({ symbol: 'NIFTY', reason: trend.reason });
+      return { scanned, exits, entered, skipped };
+    }
 
     const [riskSettings, positions, stockSetups, fills] = await Promise.all([
       this.risk.getSettings(userId),
@@ -767,6 +794,7 @@ export class PaperTradingService {
           clientOrderId: `auto-${setup.id}`,
           stopLoss: plan.stopLoss,
           targetPrice: plan.target,
+          trailTarget: plan.trailTarget,
           trailingSl: true,
         });
         openSymbols.add(sym);

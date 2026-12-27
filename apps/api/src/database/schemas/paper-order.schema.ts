@@ -45,6 +45,9 @@ export class PaperOrder {
   @Prop()
   targetPrice?: number;
 
+  @Prop()
+  trailTarget?: number;
+
   @Prop({ default: false })
   trailingSl?: boolean;
 
