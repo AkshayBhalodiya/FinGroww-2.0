@@ -4,10 +4,10 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, ShieldCheck, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
-import { CandleInterval, MarketCandleDto } from '@atp/types';
+import { CandleInterval, MarketCandleDto, SetupItem } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card } from '../../../components/ui/Primitives';
-import { CandlestickChart } from '../../../components/ui/CandlestickChart';
+import { CandlestickChart, ChartSetupOverlay } from '../../../components/ui/CandlestickChart';
 import { useLiveMarket } from '../../../components/AppShell';
 import { apiClient } from '../../../lib/api';
 
@@ -36,6 +36,34 @@ export default function SymbolChartPage() {
   const [candles, setCandles] = useState<MarketCandleDto[]>([]);
   const [meta, setMeta] = useState('Loading real OHLCV candles...');
   const [instrumentName, setInstrumentName] = useState<string>(rawSymbol);
+  const [activeSetup, setActiveSetup] = useState<SetupItem | null>(null);
+  const [showSetupLines, setShowSetupLines] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .listSetups()
+      .then((res) => {
+        if (cancelled) return;
+        const found = res.data.find((s) => s.symbol.split(' ')[0].toUpperCase() === rawSymbol) ?? null;
+        setActiveSetup(found);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [rawSymbol]);
+
+  const setupOverlay: ChartSetupOverlay | null =
+    activeSetup && showSetupLines
+      ? {
+          direction: activeSetup.direction as 'BUY' | 'SELL',
+          entryMin: activeSetup.entryZone.min,
+          entryMax: activeSetup.entryZone.max,
+          stopLoss: activeSetup.stopLoss,
+          targets: activeSetup.targets,
+        }
+      : null;
 
   const liveIndex = overview?.indices.find((i) => i.symbol === rawSymbol);
   const liveStock = overview?.stocks?.find((s) => s.symbol === rawSymbol);
@@ -128,28 +156,78 @@ export default function SymbolChartPage() {
       </div>
 
       <Card title={`${rawSymbol} OHLCV`} subtitle={meta}>
-        <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
-          {[CandleInterval.M1, CandleInterval.M5, CandleInterval.M15, CandleInterval.H1, CandleInterval.D1].map((tf) => (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {[CandleInterval.M1, CandleInterval.M5, CandleInterval.M15, CandleInterval.H1, CandleInterval.D1].map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setInterval(tf)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: `1px solid ${interval === tf ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                  backgroundColor: interval === tf ? 'var(--bg-elevated)' : 'transparent',
+                  color: interval === tf ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontSize: '0.8rem',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+
+          {activeSetup && (
             <button
-              key={tf}
               type="button"
-              onClick={() => setInterval(tf)}
+              onClick={() => setShowSetupLines((v) => !v)}
               style={{
                 padding: '6px 12px',
                 borderRadius: 6,
-                border: `1px solid ${interval === tf ? colors.brandPrimary : colors.borderSubtle}`,
-                backgroundColor: interval === tf ? colors.brandPrimary : 'transparent',
-                color: interval === tf ? '#fff' : colors.textPrimary,
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                cursor: 'pointer',
+                border: `1px solid ${showSetupLines ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                backgroundColor: showSetupLines ? 'var(--bg-elevated)' : 'transparent',
+                color: 'var(--text-primary)',
+                fontSize: '0.75rem',
+                fontWeight: 500,
               }}
             >
-              {tf}
+              {showSetupLines ? 'Hide setup levels' : 'Show setup levels'}
             </button>
-          ))}
+          )}
         </div>
-        <CandlestickChart candles={candles} height={460} />
+
+        {activeSetup && showSetupLines && (
+          <div
+            className="tabular-nums"
+            style={{
+              display: 'flex',
+              gap: 16,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              padding: '8px 12px',
+              marginBottom: 12,
+              borderRadius: 8,
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: '0.8125rem',
+            }}
+          >
+            <span style={{ color: activeSetup.direction === 'BUY' ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
+              {activeSetup.direction} Setup ({activeSetup.score}/100)
+            </span>
+            <span style={{ color: '#60a5fa' }}>
+              Entry ₹{activeSetup.entryZone.min.toLocaleString('en-IN')}–₹{activeSetup.entryZone.max.toLocaleString('en-IN')}
+            </span>
+            <span style={{ color: 'var(--bearish)' }}>SL ₹{activeSetup.stopLoss.toLocaleString('en-IN')}</span>
+            <span style={{ color: 'var(--bullish)' }}>
+              Targets {activeSetup.targets.map((t) => `₹${t.toLocaleString('en-IN')}`).join(' / ')}
+            </span>
+          </div>
+        )}
+
+        <CandlestickChart candles={candles} height={460} setupOverlay={setupOverlay} />
       </Card>
     </div>
   );

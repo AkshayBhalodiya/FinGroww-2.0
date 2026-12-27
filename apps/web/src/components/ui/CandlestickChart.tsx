@@ -1,16 +1,26 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { CandlestickSeries, ColorType, HistogramSeries, UTCTimestamp, createChart } from 'lightweight-charts';
+import { CandlestickSeries, ColorType, HistogramSeries, LineStyle, UTCTimestamp, createChart } from 'lightweight-charts';
 import { MarketCandleDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
+
+export interface ChartSetupOverlay {
+  direction: 'BUY' | 'SELL';
+  entryMin: number;
+  entryMax: number;
+  stopLoss: number;
+  targets: number[];
+}
 
 export function CandlestickChart({
   candles,
   height = 340,
+  setupOverlay = null,
 }: {
   candles: MarketCandleDto[];
   height?: number;
+  setupOverlay?: ChartSetupOverlay | null;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -75,9 +85,39 @@ export function CandlestickChart({
       sorted.map(([time, c]) => ({
         time: time as UTCTimestamp,
         value: c.volume,
-        color: c.close >= c.open ? 'rgba(45, 212, 160, 0.32)' : 'rgba(248, 113, 113, 0.32)',
+        color: c.close >= c.open ? 'rgba(76, 195, 138, 0.32)' : 'rgba(229, 72, 77, 0.32)',
       })),
     );
+
+    if (setupOverlay) {
+      const entryMid = Math.round(((setupOverlay.entryMin + setupOverlay.entryMax) / 2) * 100) / 100;
+      candleSeries.createPriceLine({
+        price: entryMid,
+        color: '#3b82f6',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: `${setupOverlay.direction} Entry`,
+      });
+      candleSeries.createPriceLine({
+        price: setupOverlay.stopLoss,
+        color: '#e5484d',
+        lineWidth: 1,
+        lineStyle: LineStyle.Solid,
+        axisLabelVisible: true,
+        title: 'SL',
+      });
+      setupOverlay.targets.slice(0, 3).forEach((t, idx) => {
+        candleSeries.createPriceLine({
+          price: t,
+          color: '#4cc38a',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: `T${idx + 1}`,
+        });
+      });
+    }
 
     chart.timeScale().fitContent();
 
@@ -90,7 +130,7 @@ export function CandlestickChart({
       ro.disconnect();
       chart.remove();
     };
-  }, [candles, height]);
+  }, [candles, height, setupOverlay]);
 
   if (candles.length === 0) {
     return (

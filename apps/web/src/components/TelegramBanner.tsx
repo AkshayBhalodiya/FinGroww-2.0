@@ -20,52 +20,51 @@ export function TelegramBanner() {
       style={{
         position: 'relative',
         padding: '16px 20px',
-        borderRadius: 14,
-        border: '1px solid rgba(245, 158, 11, 0.35)',
-        background: 'linear-gradient(120deg, rgba(245, 158, 11, 0.08), rgba(13, 20, 36, 0.9))',
-        backdropFilter: 'blur(10px)',
+        borderRadius: 12,
+        border: '1px solid var(--border-subtle)',
+        backgroundColor: 'var(--bg-surface)',
         display: 'flex',
-        gap: 14,
+        gap: 16,
         alignItems: 'center',
         flexWrap: 'wrap',
       }}
     >
       <div
         style={{
-          width: 38,
-          height: 38,
-          borderRadius: 10,
-          backgroundColor: 'rgba(245, 158, 11, 0.16)',
-          color: 'var(--warning)',
+          width: 36,
+          height: 36,
+          borderRadius: 8,
+          backgroundColor: 'var(--bg-elevated)',
+          border: '1px solid var(--border-subtle)',
+          color: 'var(--text-secondary)',
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
           flexShrink: 0,
         }}
       >
-        <Send size={18} />
+        <Send size={16} strokeWidth={1.5} />
       </div>
       <div style={{ flex: 1, minWidth: 220 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+          <span style={{ fontSize: '0.9375rem', fontWeight: 500, color: 'var(--text-primary)' }}>
             Get signals on Telegram
           </span>
           <span
             style={{
               padding: '2px 8px',
-              borderRadius: 999,
-              backgroundColor: 'rgba(245, 158, 11, 0.16)',
-              color: 'var(--warning)',
-              fontSize: '0.66rem',
-              fontWeight: 700,
-              letterSpacing: '0.06em',
+              borderRadius: 4,
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-secondary)',
+              fontSize: '0.75rem',
+              fontWeight: 400,
             }}
           >
-            LIVE ALERTS
+            Telegram channel
           </span>
         </div>
-        <div style={{ color: 'var(--text-secondary)', fontSize: '0.84rem', marginTop: 2 }}>
-          Trade signals and market updates are shared on our Telegram channel.
+        <div style={{ color: 'var(--text-secondary)', fontSize: '0.8125rem', marginTop: 4 }}>
+          Trade signals and market updates are shared on our Telegram channel
         </div>
       </div>
       {url ? (
@@ -75,11 +74,12 @@ export function TelegramBanner() {
           rel="noopener noreferrer"
           style={{
             padding: '8px 16px',
-            borderRadius: 9,
-            backgroundColor: 'var(--warning)',
-            color: '#04141A',
-            fontWeight: 700,
-            fontSize: '0.84rem',
+            borderRadius: 8,
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-subtle)',
+            color: 'var(--text-primary)',
+            fontWeight: 500,
+            fontSize: '0.8125rem',
             textDecoration: 'none',
           }}
         >
@@ -89,13 +89,13 @@ export function TelegramBanner() {
         <span
           title="Set NEXT_PUBLIC_TELEGRAM_URL to enable"
           style={{
-            padding: '8px 14px',
-            borderRadius: 9,
+            padding: '8px 12px',
+            borderRadius: 8,
             border: '1px solid var(--border-subtle)',
             backgroundColor: 'var(--bg-elevated)',
             color: 'var(--text-muted)',
-            fontWeight: 600,
-            fontSize: '0.8rem',
+            fontWeight: 400,
+            fontSize: '0.75rem',
           }}
         >
           Link coming soon
@@ -117,7 +117,7 @@ export function TelegramBanner() {
           justifyContent: 'center',
         }}
       >
-        <X size={16} />
+        <X size={16} strokeWidth={1.5} />
       </button>
     </section>
   );

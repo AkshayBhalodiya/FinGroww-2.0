@@ -183,14 +183,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             href="/"
             style={{
               textDecoration: 'none',
-              color: colors.textPrimary,
-              fontWeight: 800,
-              fontSize: '1.02rem',
-              letterSpacing: '-0.02em',
-              padding: '6px 10px',
+              color: 'var(--text-primary)',
+              fontWeight: 500,
+              fontSize: '1rem',
+              padding: '4px 12px',
               display: 'flex',
               alignItems: 'center',
-              gap: 10,
+              gap: 8,
             }}
           >
             <span
@@ -198,14 +197,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 width: 28,
                 height: 28,
                 borderRadius: 8,
-                background: 'linear-gradient(135deg, #3B82F6, #10B981)',
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-subtle)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#fff',
+                color: 'var(--text-primary)',
+                flexShrink: 0,
               }}
             >
-              <Zap size={16} />
+              <Zap size={16} strokeWidth={1.5} />
             </span>
             <span>AI Trading Desk</span>
           </Link>
@@ -213,7 +214,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {navGroups.map((group) => (
             <div key={group.label}>
               <div className="nav-group-label">{group.label}</div>
-              <div style={{ display: 'grid', gap: 2 }}>
+              <div style={{ display: 'grid', gap: 4 }}>
                 {group.items.map((item) => {
                   const active = pathname === item.href;
                   const Icon = item.icon;
@@ -223,7 +224,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       href={item.href}
                       className={`nav-item ${active ? 'nav-item-active' : ''}`}
                     >
-                      <Icon size={15} />
+                      <Icon size={16} strokeWidth={1.5} />
                       <span>{item.label}</span>
                     </Link>
                   );
@@ -241,23 +242,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 textAlign: 'left',
                 background: 'transparent',
                 border: 'none',
-                color: colors.textMuted,
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.06em',
-                padding: '6px 10px',
+                color: 'var(--text-muted)',
+                fontSize: '0.75rem',
+                fontWeight: 500,
+                padding: '8px 12px',
                 cursor: 'pointer',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
               }}
             >
-              <span>More Tools</span>
+              <span>More tools</span>
               <span>{showMoreTools ? '−' : '+'}</span>
             </button>
             {showMoreTools && (
-              <div style={{ display: 'grid', gap: 2 }}>
+              <div style={{ display: 'grid', gap: 4 }}>
                 {moreToolItems.map((item) => {
                   const active = pathname === item.href;
                   const Icon = item.icon;
@@ -267,7 +266,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       href={item.href}
                       className={`nav-item ${active ? 'nav-item-active' : ''}`}
                     >
-                      <Icon size={15} />
+                      <Icon size={16} strokeWidth={1.5} />
                       <span>{item.label}</span>
                     </Link>
                   );
@@ -354,18 +353,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 const up = idx.change >= 0;
                 return (
                   <div key={idx.symbol} className="ticker-pill tabular-nums">
-                    <span style={{ color: colors.textSecondary, fontWeight: 600 }}>{idx.symbol}</span>
-                    <span style={{ fontWeight: 700 }}>{idx.lastPrice.toLocaleString('en-IN')}</span>
+                    <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>{idx.symbol}</span>
+                    <span style={{ fontWeight: 500 }}>{idx.lastPrice.toLocaleString('en-IN')}</span>
                     <span
                       style={{
-                        color: up ? colors.bullish : colors.bearish,
-                        fontWeight: 600,
+                        color: up ? 'var(--bullish)' : 'var(--bearish)',
+                        fontWeight: 500,
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: 3,
+                        gap: 4,
                       }}
                     >
-                      {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
                       {up ? '+' : ''}
                       {idx.changePercent}%
                     </span>
@@ -374,7 +372,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               })}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'nowrap', flexShrink: 0 }}>
               <div style={{ position: 'relative' }}>
                 <Search
                   size={14}
@@ -384,15 +382,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <input
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="Search symbol..."
+                  placeholder="Search symbol"
                   style={{
-                    padding: '6px 10px 6px 30px',
+                    height: 32,
+                    padding: '0 12px 0 32px',
                     borderRadius: 8,
-                    border: `1px solid ${colors.borderSubtle}`,
-                    backgroundColor: colors.bgElevated,
-                    color: colors.textPrimary,
-                    fontSize: '0.78rem',
-                    width: 200,
+                    border: '1px solid var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.8125rem',
+                    width: 156,
                   }}
                 />
                 {searchResults.length > 0 && (
@@ -436,7 +435,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: colors.textSecondary }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', flexShrink: 0 }}>
                 <span
                   className="live-dot"
                   style={{ backgroundColor: connected ? colors.bullish : colors.warning }}
@@ -470,7 +469,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          <main style={{ padding: '24px', maxWidth: 1240, width: '100%', margin: '0 auto' }}>
+          <main style={{ padding: '24px 32px', maxWidth: 1440, width: '100%', margin: '0 auto' }}>
             {children}
           </main>
         </div>

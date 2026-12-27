@@ -15,20 +15,19 @@ export function Card({
   return (
     <section
       style={{
-        background: 'linear-gradient(180deg, rgba(16, 24, 42, 0.95) 0%, rgba(13, 20, 36, 0.98) 100%)',
-        border: '1px solid rgba(148, 163, 184, 0.14)',
-        borderRadius: radii.lg,
-        padding: spacing.xl,
-        boxShadow: '0 10px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04)',
+        backgroundColor: 'var(--bg-surface)',
+        border: '1px solid var(--border-subtle)',
+        borderRadius: 12,
+        padding: 20,
       }}
     >
       {title && (
-        <header style={{ marginBottom: spacing.md }}>
-          <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, letterSpacing: '-0.01em', color: colors.textPrimary }}>
+        <header style={{ marginBottom: 16 }}>
+          <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 500, color: 'var(--text-primary)' }}>
             {title}
           </h2>
           {subtitle && (
-            <p style={{ margin: '4px 0 0', fontSize: '0.83rem', color: colors.textSecondary }}>{subtitle}</p>
+            <p style={{ margin: '4px 0 0', fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>{subtitle}</p>
           )}
         </header>
       )}

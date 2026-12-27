@@ -13,14 +13,19 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { FNO_UNIVERSE } from '../market-overview/fno-universe';
 import { BreakoutStrategyService } from '../strategy/breakout-strategy.service';
 import {
+  AccuracyBucket,
   ApplySetupRequest,
   ApplySetupResponse,
   DataFreshness,
   InstrumentType,
+  IntradayBacktestTrade,
   OptionType,
   SetupCategory,
   SetupDirection,
   SetupItem,
+  SetupOutcomeItem,
+  SetupOutcomeStatus,
+  SetupPerformanceReportDto,
   SetupStatus,
   TradeItem,
   TradeStatus,
@@ -513,5 +518,234 @@ export class SetupsService implements OnModuleInit {
     const buyCount = combined.filter((c) => c.direction === SetupDirection.BUY).length;
     const sellCount = combined.filter((c) => c.direction === SetupDirection.SELL).length;
     return { scanned, found: combined.length, buyCount, sellCount, swingCount: topSwings.length };
+  }
+
+  async getPerformanceReport(): Promise<SetupPerformanceReportDto> {
+    const docs = await this.setupModel
+      .find({ status: { $in: [SetupStatus.ACTIVE, SetupStatus.EXPIRED] } })
+      .sort({ publishedAt: -1 })
+      .limit(80);
+
+    const to = new Date();
+    const fromDaily = new Date(to.getTime() - 30 * 24 * 60 * 60_000);
+    const uniqueSymbols = [...new Set(docs.map((d) => d.symbol.split(' ')[0].toUpperCase()))].slice(0, 25);
+    const dailyBarsMap = new Map<string, Array<{ time: Date; open: number; high: number; low: number; close: number; volume: number }>>();
+
+    if (this.marketData) {
+      for (let i = 0; i < uniqueSymbols.length; i += 15) {
+        const batch = uniqueSymbols.slice(i, i + 15);
+        const res = await Promise.all(batch.map((sym) => this.marketData!.getCandles(sym, '1d', fromDaily, to).catch(() => null)));
+        batch.forEach((sym, idx) => {
+          const bars = res[idx];
+          if (bars && bars.length > 0) dailyBarsMap.set(sym, bars);
+        });
+      }
+    }
+
+    const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const outcomes: SetupOutcomeItem[] = docs.map((doc) => {
+      const baseSym = doc.symbol.split(' ')[0].toUpperCase();
+      const entryPrice = r2((doc.entryZone.min + doc.entryZone.max) / 2);
+      const t1 = doc.targets[0] ?? entryPrice;
+      const bars = dailyBarsMap.get(baseSym) ?? [];
+      const pubTime = doc.publishedAt ? doc.publishedAt.getTime() : to.getTime();
+      const afterBars = bars.filter((b) => b.time.getTime() >= pubTime - 24 * 60 * 60_000);
+      const currentPrice = bars.length > 0 ? r2(bars[bars.length - 1].close) : entryPrice;
+
+      let outcome: SetupOutcomeStatus = 'IN_PROGRESS';
+      let highestTargetHit = 0;
+
+      for (const b of afterBars) {
+        if (doc.direction === SetupDirection.BUY) {
+          if (b.low <= doc.stopLoss) {
+            outcome = 'STOP_HIT';
+            break;
+          }
+          if (b.high >= t1) {
+            outcome = 'TARGET_HIT';
+            highestTargetHit = doc.targets.filter((t) => b.high >= t).length;
+            break;
+          }
+        } else {
+          if (b.high >= doc.stopLoss) {
+            outcome = 'STOP_HIT';
+            break;
+          }
+          if (b.low <= t1) {
+            outcome = 'TARGET_HIT';
+            highestTargetHit = doc.targets.filter((t) => b.low <= t).length;
+            break;
+          }
+        }
+      }
+
+      const exitRef =
+        outcome === 'TARGET_HIT'
+          ? t1
+          : outcome === 'STOP_HIT'
+            ? doc.stopLoss
+            : currentPrice;
+      const rawRet = doc.direction === SetupDirection.BUY
+        ? ((exitRef - entryPrice) / Math.max(0.01, entryPrice)) * 100
+        : ((entryPrice - exitRef) / Math.max(0.01, entryPrice)) * 100;
+
+      return {
+        setupId: doc._id.toString(),
+        symbol: doc.symbol,
+        category: doc.category,
+        direction: doc.direction,
+        timeframe: doc.timeframe,
+        strategyType: doc.strategyType,
+        score: doc.score,
+        entryPrice,
+        stopLoss: doc.stopLoss,
+        target1: t1,
+        currentPrice,
+        outcome,
+        highestTargetHit,
+        returnPercent: r2(rawRet),
+        evaluatedBars: afterBars.length,
+        publishedAt: (doc.publishedAt ?? to).toISOString(),
+      };
+    });
+
+    const buildBucket = (label: string, list: SetupOutcomeItem[]): AccuracyBucket => {
+      const wins = list.filter((x) => x.outcome === 'TARGET_HIT').length;
+      const losses = list.filter((x) => x.outcome === 'STOP_HIT').length;
+      const pending = list.filter((x) => x.outcome === 'IN_PROGRESS').length;
+      const resolved = wins + losses;
+      const winRatePercent = resolved > 0 ? r2((wins / resolved) * 100) : 0;
+      const avgReturnPercent = list.length > 0 ? r2(list.reduce((a, b) => a + b.returnPercent, 0) / list.length) : 0;
+      return { label, totalSignals: list.length, resolvedSignals: resolved, wins, losses, pending, winRatePercent, avgReturnPercent };
+    };
+
+    const intradayItems = outcomes.filter(
+      (o) =>
+        o.category === SetupCategory.STOCKS ||
+        o.category === SetupCategory.INDEX_OPTIONS ||
+        o.category === SetupCategory.STOCK_OPTIONS ||
+        /^(1m|5m|15m|1h|1d)$/i.test(o.timeframe),
+    );
+    const swingItems = outcomes.filter(
+      (o) => o.category === SetupCategory.SWING || o.category === SetupCategory.POSITIONAL,
+    );
+
+    const byCategory: AccuracyBucket[] = [
+      SetupCategory.STOCKS,
+      SetupCategory.INDEX_OPTIONS,
+      SetupCategory.STOCK_OPTIONS,
+      SetupCategory.SWING,
+      SetupCategory.POSITIONAL,
+    ]
+      .map((cat) => buildBucket(cat.replace('_', ' '), outcomes.filter((o) => o.category === cat)))
+      .filter((b) => b.totalSignals > 0);
+
+    // Intraday 15m rolling backtest across top liquid F&O stocks using real OHLCV bars
+    const intradayTrades: IntradayBacktestTrade[] = [];
+    const testSymbols = [...new Set([...uniqueSymbols, ...FNO_UNIVERSE.map((s) => s.symbol)])].slice(0, 20);
+
+    if (this.marketData && this.strategy) {
+      const from15d = new Date(to.getTime() - 15 * 24 * 60 * 60_000);
+      const bars15mList = await Promise.all(
+        testSymbols.map((sym) => this.marketData!.getCandles(sym, '15m', from15d, to).catch(() => null)),
+      );
+      testSymbols.forEach((sym, sIdx) => {
+        const bars = bars15mList[sIdx];
+        if (!bars || bars.length < 60) return;
+        const mapped = bars.map((b) => ({
+          openTime: b.time.toISOString(),
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume,
+          isClosed: true,
+        }));
+        for (let i = 52; i < mapped.length - 4; i += 2) {
+          const sig = this.strategy!.evaluateDirectionalSetup(mapped.slice(0, i + 1), sym);
+          if (!sig) continue;
+          const entryPrice = r2((sig.entryZone.min + sig.entryZone.max) / 2);
+          const sl = sig.stopLoss;
+          const t1 = sig.targets[0] ?? entryPrice;
+          let outcome: 'TARGET_HIT' | 'STOP_HIT' | 'OPEN' = 'OPEN';
+          const endIdx = Math.min(mapped.length - 1, i + 30);
+          let exitPrice = r2(mapped[endIdx].close);
+
+          for (let j = i + 1; j <= endIdx; j += 1) {
+            const b = mapped[j];
+            if (sig.direction === SetupDirection.BUY) {
+              if (b.low <= sl) {
+                outcome = 'STOP_HIT';
+                exitPrice = sl;
+                break;
+              }
+              if (b.high >= t1) {
+                outcome = 'TARGET_HIT';
+                exitPrice = t1;
+                break;
+              }
+            } else {
+              if (b.high >= sl) {
+                outcome = 'STOP_HIT';
+                exitPrice = sl;
+                break;
+              }
+              if (b.low <= t1) {
+                outcome = 'TARGET_HIT';
+                exitPrice = t1;
+                break;
+              }
+            }
+          }
+
+          const ret =
+            sig.direction === SetupDirection.BUY
+              ? ((exitPrice - entryPrice) / Math.max(0.01, entryPrice)) * 100
+              : ((entryPrice - exitPrice) / Math.max(0.01, entryPrice)) * 100;
+
+          intradayTrades.push({
+            symbol: sym,
+            direction: sig.direction,
+            entryTime: mapped[i].openTime,
+            entryPrice,
+            exitPrice: r2(exitPrice),
+            stopLoss: sl,
+            target1: t1,
+            outcome,
+            returnPercent: r2(ret),
+          });
+        }
+      });
+    }
+
+    const btWins = intradayTrades.filter((t) => t.outcome === 'TARGET_HIT').length;
+    const btLosses = intradayTrades.filter((t) => t.outcome === 'STOP_HIT').length;
+    const btOpen = intradayTrades.filter((t) => t.outcome === 'OPEN').length;
+    const btResolved = btWins + btLosses;
+    const btWinRate = btResolved > 0 ? r2((btWins / btResolved) * 100) : 0;
+    const btAvgRet = intradayTrades.length > 0
+      ? r2(intradayTrades.reduce((a, b) => a + b.returnPercent, 0) / intradayTrades.length)
+      : 0;
+
+    return {
+      evaluatedAt: to.toISOString(),
+      overall: buildBucket('All Setups', outcomes),
+      intraday: buildBucket('Intraday', intradayItems),
+      swing: buildBucket('Swing & Positional', swingItems),
+      byCategory,
+      outcomes: outcomes.slice(0, 40),
+      intradayBacktest: {
+        symbolsTested: testSymbols.length,
+        timeframe: '15m',
+        lookbackDays: 15,
+        totalSignals: intradayTrades.length,
+        wins: btWins,
+        losses: btLosses,
+        open: btOpen,
+        winRatePercent: btWinRate,
+        avgReturnPercent: btAvgRet,
+        recentTrades: intradayTrades.sort((a, b) => b.entryTime.localeCompare(a.entryTime)).slice(0, 25),
+      },
+    };
   }
 }

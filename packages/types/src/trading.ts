@@ -189,6 +189,71 @@ export interface ApplySetupResponse {
   status: TradeStatus;
 }
 
+export type SetupOutcomeStatus = 'TARGET_HIT' | 'STOP_HIT' | 'IN_PROGRESS';
+
+export interface SetupOutcomeItem {
+  setupId: string;
+  symbol: string;
+  category: SetupCategory;
+  direction: SetupDirection;
+  timeframe: string;
+  strategyType: string;
+  score: number;
+  entryPrice: number;
+  stopLoss: number;
+  target1: number;
+  currentPrice: number;
+  outcome: SetupOutcomeStatus;
+  highestTargetHit: number;
+  returnPercent: number;
+  evaluatedBars: number;
+  publishedAt: string;
+}
+
+export interface AccuracyBucket {
+  label: string;
+  totalSignals: number;
+  resolvedSignals: number;
+  wins: number;
+  losses: number;
+  pending: number;
+  winRatePercent: number;
+  avgReturnPercent: number;
+}
+
+export interface IntradayBacktestTrade {
+  symbol: string;
+  direction: SetupDirection;
+  entryTime: string;
+  entryPrice: number;
+  exitPrice: number;
+  stopLoss: number;
+  target1: number;
+  outcome: 'TARGET_HIT' | 'STOP_HIT' | 'OPEN';
+  returnPercent: number;
+}
+
+export interface SetupPerformanceReportDto {
+  evaluatedAt: string;
+  overall: AccuracyBucket;
+  intraday: AccuracyBucket;
+  swing: AccuracyBucket;
+  byCategory: AccuracyBucket[];
+  outcomes: SetupOutcomeItem[];
+  intradayBacktest: {
+    symbolsTested: number;
+    timeframe: string;
+    lookbackDays: number;
+    totalSignals: number;
+    wins: number;
+    losses: number;
+    open: number;
+    winRatePercent: number;
+    avgReturnPercent: number;
+    recentTrades: IntradayBacktestTrade[];
+  };
+}
+
 export interface RiskSettings {
   capital: number;
   riskPerTradePercent: number;

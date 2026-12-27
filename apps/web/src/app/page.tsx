@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import {
+  ArrowUpRight,
   Layers,
   TrendingDown,
   TrendingUp,
@@ -24,43 +25,45 @@ export default function HomePage() {
   const advPct = overview ? Math.round((overview.breadth.advances / totalBreadth) * 100) : 50;
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
+    <div style={{ display: 'grid', gap: 24 }}>
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: 12,
+          gap: 16,
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.5rem', letterSpacing: '-0.02em' }}>Market Overview</h1>
-          <div style={{ fontSize: '0.84rem', color: colors.textSecondary, marginTop: 4 }}>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500, lineHeight: 1.15, color: 'var(--text-primary)' }}>
+            Market Overview
+          </h1>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }} className="tabular-nums">
             {overview
-              ? `Connection: ${connected ? 'WebSocket' : 'API'} • Feed: ${overview.source} (${overview.freshness}) • Updated ${new Date(overview.timestamp).toLocaleTimeString()}`
-              : 'Waiting for a market data snapshot...'}
+              ? `${connected ? 'WebSocket' : 'API'} · ${overview.source} (${overview.freshness}) · Updated ${new Date(overview.timestamp).toLocaleTimeString()}`
+              : 'Waiting for a market data snapshot'}
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 8 }}>
           <Link
             href="/trade-desk"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 7,
-              background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
-              color: '#fff',
-              padding: '9px 16px',
-              borderRadius: 10,
+              gap: 8,
+              height: 36,
+              backgroundColor: '#ededed',
+              color: '#141415',
+              padding: '0 16px',
+              borderRadius: 8,
               textDecoration: 'none',
-              fontWeight: 600,
-              fontSize: '0.85rem',
-              boxShadow: '0 4px 14px rgba(59, 130, 246, 0.3)',
+              fontWeight: 500,
+              fontSize: '0.875rem',
             }}
           >
-            <Zap size={15} />
+            <Zap size={16} strokeWidth={1.5} />
             Open AI Trade Desk
           </Link>
           <Link
@@ -68,18 +71,19 @@ export default function HomePage() {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 7,
+              gap: 8,
+              height: 36,
               border: '1px solid var(--border-subtle)',
-              backgroundColor: 'rgba(13, 20, 36, 0.85)',
+              backgroundColor: 'var(--bg-elevated)',
               color: 'var(--text-primary)',
-              padding: '9px 16px',
-              borderRadius: 10,
+              padding: '0 16px',
+              borderRadius: 8,
               textDecoration: 'none',
-              fontWeight: 600,
-              fontSize: '0.85rem',
+              fontWeight: 500,
+              fontSize: '0.875rem',
             }}
           >
-            <Layers size={15} />
+            <Layers size={16} strokeWidth={1.5} />
             Options Chain
           </Link>
         </div>
@@ -91,17 +95,16 @@ export default function HomePage() {
 
       {!overview ? (
         <Card>
-          <LoadingState label="Waiting for a market data snapshot..." />
+          <LoadingState label="Waiting for a market data snapshot" />
         </Card>
       ) : (
         <>
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(6, minmax(150px, 1fr))',
-              gap: 10,
+              gridTemplateColumns: 'repeat(6, minmax(144px, 1fr))',
+              gap: 12,
               overflowX: 'auto',
-              paddingBottom: 4,
             }}
           >
             {overview.indices.map((idx) => {
@@ -110,64 +113,51 @@ export default function HomePage() {
                 <Link
                   key={idx.symbol}
                   href={`/chart/${encodeURIComponent(idx.symbol)}`}
-                  className="tabular-nums"
-                  style={{
-                    padding: '13px 14px',
-                    borderRadius: 12,
-                    background: 'rgba(13, 20, 36, 0.85)',
-                    backdropFilter: 'blur(12px)',
-                    border: '1px solid var(--border-subtle)',
-                    display: 'grid',
-                    gap: 6,
-                    textDecoration: 'none',
-                    color: 'inherit',
-                    transition: 'border-color 0.15s ease, transform 0.12s ease',
-                  }}
+                  className="index-card tabular-nums"
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 700, letterSpacing: '0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {idx.name}
-                    </span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <span
+                      title={idx.name}
                       style={{
-                        fontSize: '0.6rem',
-                        fontWeight: 700,
-                        padding: '2px 6px',
-                        borderRadius: 999,
-                        backgroundColor: 'rgba(59, 130, 246, 0.16)',
-                        color: '#60a5fa',
-                        flexShrink: 0,
+                        fontSize: '0.75rem',
+                        color: 'var(--text-secondary)',
+                        fontWeight: 500,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
                       }}
                     >
-                      {idx.freshness}
+                      {idx.name}
                     </span>
+                    <ArrowUpRight size={14} strokeWidth={1.5} color="var(--text-muted)" style={{ flexShrink: 0 }} />
                   </div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 800, letterSpacing: '-0.03em' }}>
-                    {idx.lastPrice.toLocaleString('en-IN')}
+                  <div style={{ fontSize: '1.375rem', fontWeight: 500, lineHeight: 1.15 }}>
+                    {idx.lastPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                   <div
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: 4,
-                      fontSize: '0.78rem',
-                      fontWeight: 600,
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
                       color: up ? 'var(--bullish)' : 'var(--bearish)',
+                      whiteSpace: 'nowrap',
                     }}
                   >
-                    {up ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
+                    {up ? <TrendingUp size={14} strokeWidth={1.5} /> : <TrendingDown size={14} strokeWidth={1.5} />}
                     {up ? '+' : ''}
-                    {idx.change} ({up ? '+' : ''}
-                    {idx.changePercent}%)
+                    {idx.change.toFixed(2)} ({up ? '+' : ''}
+                    {idx.changePercent.toFixed(2)}%)
                   </div>
                 </Link>
               );
             })}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 14 }}>
-            <Card title="Top Gainers" subtitle={`Top Buy • ${overview.freshness}`}>
-              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
+            <Card title="Top gainers" subtitle={`Top buy · ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
                 {overview.gainers.map((g) => (
                   <Link
                     key={g.symbol}
@@ -175,18 +165,20 @@ export default function HomePage() {
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
-                      padding: '8px 10px',
+                      alignItems: 'center',
+                      height: 36,
+                      padding: '0 12px',
                       borderRadius: 8,
-                      backgroundColor: colors.bgElevated,
-                      color: colors.textPrimary,
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-primary)',
                       textDecoration: 'none',
-                      fontSize: '0.84rem',
+                      fontSize: '0.875rem',
                     }}
                   >
-                    <strong>{g.symbol}</strong>
+                    <span style={{ fontWeight: 500 }}>{g.symbol}</span>
                     <span>
                       ₹{g.lastPrice.toLocaleString('en-IN')}{' '}
-                      <span style={{ color: colors.bullish, fontWeight: 700 }}>
+                      <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>
                         {g.changePercent >= 0 ? '+' : ''}
                         {g.changePercent}%
                       </span>
@@ -196,8 +188,8 @@ export default function HomePage() {
               </div>
             </Card>
 
-            <Card title="Top Losers" subtitle={`Top Loss • ${overview.freshness}`}>
-              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
+            <Card title="Top losers" subtitle={`Top loss · ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
                 {overview.losers.map((l) => (
                   <Link
                     key={l.symbol}
@@ -205,18 +197,20 @@ export default function HomePage() {
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
-                      padding: '8px 10px',
+                      alignItems: 'center',
+                      height: 36,
+                      padding: '0 12px',
                       borderRadius: 8,
-                      backgroundColor: colors.bgElevated,
-                      color: colors.textPrimary,
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-primary)',
                       textDecoration: 'none',
-                      fontSize: '0.84rem',
+                      fontSize: '0.875rem',
                     }}
                   >
-                    <strong>{l.symbol}</strong>
+                    <span style={{ fontWeight: 500 }}>{l.symbol}</span>
                     <span>
                       ₹{l.lastPrice.toLocaleString('en-IN')}{' '}
-                      <span style={{ color: colors.bearish, fontWeight: 700 }}>
+                      <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>
                         {l.changePercent >= 0 ? '+' : ''}
                         {l.changePercent}%
                       </span>
@@ -226,8 +220,8 @@ export default function HomePage() {
               </div>
             </Card>
 
-            <Card title="Top Volume" subtitle={`Most Active • ${overview.freshness}`}>
-              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
+            <Card title="Top volume" subtitle={`Most active · ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
                 {(overview.topVolume ?? []).map((v) => {
                   const volLabel = v.volume >= 1_000_000 ? `${(v.volume / 1_000_000).toFixed(2)}M` : `${Math.round(v.volume / 1_000)}K`;
                   return (
@@ -237,18 +231,20 @@ export default function HomePage() {
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
-                        padding: '8px 10px',
+                        alignItems: 'center',
+                        height: 36,
+                        padding: '0 12px',
                         borderRadius: 8,
-                        backgroundColor: colors.bgElevated,
-                        color: colors.textPrimary,
+                        backgroundColor: 'var(--bg-elevated)',
+                        color: 'var(--text-primary)',
                         textDecoration: 'none',
-                        fontSize: '0.84rem',
+                        fontSize: '0.875rem',
                       }}
                     >
-                      <strong>{v.symbol}</strong>
+                      <span style={{ fontWeight: 500 }}>{v.symbol}</span>
                       <span>
-                        <span style={{ color: colors.brandPrimary, fontWeight: 700 }}>{volLabel}</span>{' '}
-                        <span style={{ color: v.changePercent >= 0 ? colors.bullish : colors.bearish, fontSize: '0.78rem' }}>
+                        <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{volLabel}</span>{' '}
+                        <span style={{ color: v.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.8125rem' }}>
                           ({v.changePercent >= 0 ? '+' : ''}{v.changePercent}%)
                         </span>
                       </span>
@@ -258,25 +254,27 @@ export default function HomePage() {
               </div>
             </Card>
 
-            <Card title="Top Sectors" subtitle={`Sector avg change • ${overview.freshness}`}>
-              <div style={{ display: 'grid', gap: 7 }} className="tabular-nums">
+            <Card title="Top sectors" subtitle={`Sector average change · ${overview.freshness}`}>
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
                 {(overview.topSectors ?? []).map((sec) => (
                   <div
                     key={sec.sector}
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
-                      padding: '8px 10px',
+                      alignItems: 'center',
+                      height: 36,
+                      padding: '0 12px',
                       borderRadius: 8,
-                      backgroundColor: colors.bgElevated,
-                      fontSize: '0.84rem',
+                      backgroundColor: 'var(--bg-elevated)',
+                      fontSize: '0.875rem',
                     }}
                   >
                     <span>
-                      <strong>{sec.sector}</strong>{' '}
-                      <span style={{ color: colors.textMuted, fontSize: '0.74rem' }}>({sec.stockCount})</span>
+                      <span style={{ fontWeight: 500 }}>{sec.sector}</span>{' '}
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>({sec.stockCount})</span>
                     </span>
-                    <span style={{ color: sec.avgChangePercent >= 0 ? colors.bullish : colors.bearish, fontWeight: 700 }}>
+                    <span style={{ color: sec.avgChangePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
                       {sec.avgChangePercent >= 0 ? '+' : ''}
                       {sec.avgChangePercent}%
                     </span>
@@ -286,22 +284,22 @@ export default function HomePage() {
             </Card>
           </div>
 
-          <Card title="Market Breadth" subtitle={`Advance / Decline across ${totalBreadth} tracked stocks`}>
-            <div style={{ display: 'grid', gap: 10 }}>
-              <div style={{ height: 10, borderRadius: 999, backgroundColor: colors.bearish, overflow: 'hidden' }}>
-                <div style={{ width: `${advPct}%`, height: '100%', backgroundColor: colors.bullish }} />
+          <Card title="Market breadth" subtitle={`Advance / decline across ${totalBreadth} tracked stocks`}>
+            <div style={{ display: 'grid', gap: 12 }}>
+              <div style={{ height: 8, borderRadius: 4, backgroundColor: 'var(--bearish)', overflow: 'hidden' }}>
+                <div style={{ width: `${advPct}%`, height: '100%', backgroundColor: 'var(--bullish)' }} />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem' }}>
-                <span style={{ color: colors.bullish, fontWeight: 600 }}>Advances: {overview.breadth.advances}</span>
-                <span style={{ color: colors.bearish, fontWeight: 600 }}>Declines: {overview.breadth.declines}</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }} className="tabular-nums">
+                <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>Advances: {overview.breadth.advances}</span>
+                <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>Declines: {overview.breadth.declines}</span>
               </div>
             </div>
           </Card>
 
           {overview.stocks && overview.stocks.length > 0 && (
             <Card
-              title={`Index & F&O Constituents (${overview.stocks.length} Live Stocks)`}
-              subtitle={`Heatmap by % change • Click any tile to open its Candlestick Chart (${overview.freshness})`}
+              title={`Index & F&O constituents (${overview.stocks.length} stocks)`}
+              subtitle={`Heatmap by % change · Click any tile to open its candlestick chart`}
             >
               <MarketHeatmap stocks={overview.stocks} />
             </Card>

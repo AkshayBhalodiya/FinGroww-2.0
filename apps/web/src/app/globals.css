@@ -1,18 +1,18 @@
 :root {
-  --bg-primary: #060a13;
-  --bg-surface: #0d1424;
-  --bg-elevated: #131c31;
-  --bg-hover: #1a2540;
-  --border-subtle: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(59, 130, 246, 0.38);
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --bg-deep: #0f0f10;
+  --bg-primary: #141415;
+  --bg-surface: #19191b;
+  --bg-elevated: #232325;
+  --bg-hover: #2a2a2d;
+  --border-subtle: rgba(237, 237, 237, 0.08);
+  --border-strong: rgba(237, 237, 237, 0.16);
+  --text-primary: #ededed;
+  --text-secondary: #a1a1a6;
+  --text-muted: #85858b;
   --brand: #3b82f6;
-  --brand-glow: rgba(59, 130, 246, 0.25);
-  --bullish: #10b981;
-  --bearish: #ef4444;
-  --warning: #f59e0b;
+  --bullish: #4cc38a;
+  --bearish: #e5484d;
+  --warning: #d97706;
 }
 
 * {
@@ -24,9 +24,6 @@ body {
   margin: 0;
   padding: 0;
   background-color: var(--bg-primary);
-  background-image:
-    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(59, 130, 246, 0.1), transparent),
-    radial-gradient(ellipse 60% 40% at 85% 0%, rgba(16, 185, 129, 0.06), transparent);
   color: var(--text-primary);
   font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -55,20 +52,19 @@ select,
 textarea {
   font-family: inherit;
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 input:focus,
 select:focus,
 textarea:focus {
-  border-color: var(--brand) !important;
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  border-color: var(--border-strong) !important;
 }
 
 button {
   font-family: inherit;
   cursor: pointer;
-  transition: opacity 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button:hover:not(:disabled) {
@@ -76,7 +72,7 @@ button:hover:not(:disabled) {
 }
 
 button:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.98);
 }
 
 button:disabled {
@@ -110,28 +106,27 @@ button:disabled {
 }
 
 .live-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 9999px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background-color: var(--bullish);
   display: inline-block;
-  animation: pulseDot 1.2s ease-in-out infinite;
+  flex-shrink: 0;
 }
 
 .app-shell {
   display: grid;
-  grid-template-columns: 252px 1fr;
+  grid-template-columns: 256px 1fr;
   min-height: 100vh;
 }
 
 .sidebar {
-  background: rgba(13, 20, 36, 0.88);
-  backdrop-filter: blur(14px);
+  background-color: var(--bg-deep);
   border-right: 1px solid var(--border-subtle);
-  padding: 18px 14px;
+  padding: 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   position: sticky;
   top: 0;
   height: 100vh;
@@ -139,96 +134,105 @@ button:disabled {
 }
 
 .nav-group-label {
-  font-size: 0.67rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 500;
   color: var(--text-muted);
-  padding: 0 10px;
-  margin-bottom: 6px;
+  padding: 0 12px;
+  margin-bottom: 8px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border-radius: 9px;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
   color: var(--text-secondary);
   text-decoration: none;
-  font-size: 0.84rem;
-  font-weight: 500;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  font-size: 0.875rem;
+  font-weight: 400;
+  border: 1px solid transparent;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav-item:hover {
-  background-color: var(--bg-hover);
+  background-color: var(--bg-surface);
   color: var(--text-primary);
 }
 
 .nav-item-active {
-  background: linear-gradient(90deg, rgba(59, 130, 246, 0.2), rgba(59, 130, 246, 0.06));
-  border: 1px solid rgba(59, 130, 246, 0.28);
-  color: #60a5fa;
-  font-weight: 600;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-weight: 500;
 }
 
 .ticker-bar {
   position: sticky;
   top: 0;
   z-index: 20;
-  background-color: rgba(10, 15, 29, 0.86);
-  backdrop-filter: blur(14px);
+  background-color: var(--bg-primary);
   border-bottom: 1px solid var(--border-subtle);
-  padding: 10px 24px;
+  padding: 8px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 12px;
+  flex-wrap: nowrap;
 }
 
 .ticker-strip {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ticker-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .ticker-pill {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 11px;
-  border-radius: 9px;
-  background-color: rgba(19, 28, 49, 0.9);
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  font-size: 0.79rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dashboard-shortcuts {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
 }
 
 .dashboard-shortcut {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 13px 15px;
+  padding: 16px;
   border-radius: 12px;
-  background: rgba(13, 20, 36, 0.85);
-  backdrop-filter: blur(10px);
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   text-decoration: none;
   color: var(--text-primary);
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+  transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dashboard-shortcut strong {
-  font-size: 0.86rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 500;
   color: var(--text-primary);
 }
 
@@ -238,9 +242,45 @@ button:disabled {
 }
 
 .dashboard-shortcut:hover {
-  background: var(--bg-hover);
+  background-color: var(--bg-elevated);
   border-color: var(--border-strong);
-  transform: translateY(-1px);
+}
+
+.priority-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  text-decoration: none;
+  color: var(--text-primary);
+  transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.priority-tile:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.index-card {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 8px;
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+  transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.index-card:hover {
+  background-color: var(--bg-elevated);
+  border-color: var(--border-strong);
 }
 
 @media (max-width: 900px) {

@@ -37,6 +37,13 @@ export class SetupsController {
     return this.setupsService.listSaved(req.user.sub);
   }
 
+  @Get('setups/performance')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Evaluate published setup outcomes and 15m intraday strategy accuracy on real OHLCV bars' })
+  getPerformance() {
+    return this.setupsService.getPerformanceReport();
+  }
+
   @Post('setups/scan-live')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Scan all F&O stocks using EMA/Supertrend/RSI/ATR strategy and publish top BUY & SELL setups' })
