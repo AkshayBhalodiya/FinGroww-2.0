@@ -13,6 +13,6 @@
     "android": {
       "package": "com.aitrading.intelligence"
     },
-    "plugins": ["expo-router", "expo-secure-store"]
+    "plugins": ["expo-router", "expo-secure-store", "expo-notifications"]
   }
 }

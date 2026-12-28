@@ -7,6 +7,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, tints } from '@atp/ui-tokens';
 import { atpPaperTheme } from '../src/theme/paperTheme';
 import { AlertBanner } from '../src/components/AlertBanner';
+import { showPushWhileOpen } from '../src/lib/push';
+
+showPushWhileOpen();
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
