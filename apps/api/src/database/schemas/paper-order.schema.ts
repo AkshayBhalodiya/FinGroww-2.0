@@ -54,6 +54,10 @@ export class PaperOrder {
   @Prop()
   exitReason?: string;
 
+  /** Strategy lab id on a BUY whose exit follows that strategy's rule instead of a target. */
+  @Prop()
+  labStrategy?: string;
+
   /** Cash reserved (BUY LIMIT) or units reserved (SELL LIMIT); undefined on orders created before Task 5. */
   @Prop()
   reservedAmount?: number;

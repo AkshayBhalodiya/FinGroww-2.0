@@ -35,6 +35,7 @@ const groups: Array<{ title: string; items: Item[] }> = [
   {
     title: 'Practice & review',
     items: [
+      { label: 'Strategy Lab', icon: 'stats-chart-outline', route: '/strategy-lab' },
       { label: 'Backtest', icon: 'flask-outline', route: '/workspace?section=backtest' },
       { label: 'Replay', icon: 'play-circle-outline', route: '/workspace?section=replay' },
       { label: 'Journal', icon: 'book-outline', route: '/workspace?section=journal' },

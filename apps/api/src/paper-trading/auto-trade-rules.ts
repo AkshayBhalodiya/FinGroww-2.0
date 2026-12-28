@@ -72,6 +72,37 @@ export function planEntry({ ltp, setup, equity, availableCash, riskPercent, sizi
   return { ok: true, quantity, stopLoss, target: setup.targets[1] ?? target, trailTarget: target };
 }
 
+/** A signal is skipped once price has run this far above the close it was measured on. */
+const MAX_LAB_CHASE = 0.03;
+
+/**
+ * Sizing for a strategy lab signal. It has a stop and no target: the strategy's own rule closes it.
+ */
+export function planLabEntry(input: {
+  ltp: number;
+  signal: { close: number; stop: number };
+  equity: number;
+  availableCash: number;
+  riskPercent: number;
+  sizing?: 'BALANCE' | 'RISK';
+}): { ok: true; quantity: number; stopLoss: number } | { ok: false; reason: string } {
+  const { ltp, signal, equity, availableCash, riskPercent, sizing = 'RISK' } = input;
+  if (ltp <= signal.stop) return { ok: false, reason: `LTP ₹${ltp} is already at or below stop ₹${round2(signal.stop)}` };
+  if (ltp > signal.close * (1 + MAX_LAB_CHASE)) {
+    return { ok: false, reason: `LTP ₹${ltp} has run too far above the signal close ₹${signal.close}` };
+  }
+  const riskPerUnit = ltp - signal.stop;
+  const byRisk =
+    sizing === 'BALANCE'
+      ? Infinity
+      : Math.floor(((equity * riskPercent) / 100 - 2 * FLAT_CHARGE) / (riskPerUnit + ltp * ROUND_TRIP_RATE));
+  const byCap = Math.floor((equity * MAX_POSITION_FRACTION) / ltp);
+  const byCash = Math.floor((availableCash - FLAT_CHARGE) / (ltp * (1 + SLIPPAGE_RATE) * (1 + CHARGE_RATE)));
+  const quantity = Math.min(byRisk, byCap, byCash);
+  if (quantity < 1) return { ok: false, reason: 'Not enough capital, cash or risk budget for one share' };
+  return { ok: true, quantity, stopLoss: round2(signal.stop) };
+}
+
 export const TREND_SMA_DAYS = 200;
 const MAX_INDEX_BAR_AGE_DAYS = 10;
 const IST_OFFSET_MS = 5.5 * 60 * 60_000;

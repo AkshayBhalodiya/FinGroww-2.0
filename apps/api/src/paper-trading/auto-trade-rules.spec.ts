@@ -1,4 +1,5 @@
 import { breakevenPrice, marketTrendGate, planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
+import { planLabEntry } from './auto-trade-rules';
 import { computeFill } from './paper-fill';
 import { SetupDirection } from '@atp/types';
 
@@ -105,5 +106,22 @@ describe('protectiveOrder', () => {
   });
   it('keeps the earlier stop when a later add has none', () => {
     expect(protectiveOrder([buy(900), buy()])).toMatchObject({ stopLoss: 900 });
+  });
+});
+
+describe('planLabEntry', () => {
+  const base = { signal: { close: 100, stop: 90 }, equity: 100_000, availableCash: 100_000, riskPercent: 1 };
+
+  it('sizes by the risk budget and carries the strategy stop with no target', () => {
+    const plan = planLabEntry({ ...base, ltp: 101 });
+    expect(plan).toEqual({ ok: true, quantity: 86, stopLoss: 90 });
+  });
+
+  it('does not chase a price that ran more than 3% above the signal close', () => {
+    expect(planLabEntry({ ...base, ltp: 103.5 }).ok).toBe(false);
+  });
+
+  it('skips when price is already at the stop', () => {
+    expect(planLabEntry({ ...base, ltp: 90 }).ok).toBe(false);
   });
 });

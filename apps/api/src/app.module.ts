@@ -42,6 +42,7 @@ import { IpoModule } from './ipo/ipo.module';
 import { ResultsModule } from './results/results.module';
 import { AcademyModule } from './academy/academy.module';
 import { BriefingModule } from './messaging/briefing.module';
+import { StrategyLabModule } from './strategy/lab/lab.module';
 import { HomeModule } from './home/home.module';
 
 @Module({
@@ -111,6 +112,7 @@ import { HomeModule } from './home/home.module';
     AcademyModule,
     HomeModule,
     BriefingModule,
+    StrategyLabModule,
     StrategyModule,
   ],
   providers: [

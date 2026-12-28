@@ -81,6 +81,7 @@ const navGroups = [
       { href: '/my-trades', label: 'My Trades', icon: Briefcase },
       { href: '/portfolio', label: 'Portfolio Health', icon: HeartPulse },
       { href: '/backtesting', label: 'Backtesting', icon: FlaskConical },
+      { href: '/strategy-lab', label: 'Strategy Lab', icon: FlaskConical },
     ],
   },
   {

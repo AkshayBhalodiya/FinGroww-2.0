@@ -20,7 +20,7 @@ import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
 import { istDayStart, realisedLossToday } from './daily-risk';
-import { marketTrendGate, planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
+import { marketTrendGate, planEntry, planLabEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
@@ -44,6 +44,8 @@ import {
 } from './derivatives';
 import { toTradesCsv, TradeCsvRow } from './paper-csv';
 import { MessagingService } from '../messaging/messaging.service';
+import { StrategyLabService } from '../strategy/lab/lab.service';
+import { LAB_STRATEGIES } from '../strategy/lab/strategies';
 import { summarisePerformance } from './paper-performance';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
 
@@ -83,6 +85,7 @@ export class PaperTradingService {
     @Optional() private readonly setupsService?: SetupsService,
     @Optional() @InjectModel(Setup.name) private readonly setupModel?: Model<SetupDocument>,
     @Optional() private readonly messaging?: MessagingService,
+    @Optional() private readonly lab?: StrategyLabService,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -336,6 +339,7 @@ export class PaperTradingService {
       trailTarget?: number;
       trailingSl?: boolean;
       exitReason?: string;
+      labStrategy?: string;
     },
   ): Promise<PaperOrderDto> {
     this.assertMarketOpen();
@@ -479,6 +483,7 @@ export class PaperTradingService {
               trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
               exitReason: payload.exitReason,
+              labStrategy: payload.labStrategy,
               status: isMarket ? 'FILLED' : 'PENDING',
               reservedAmount: isMarket ? 0 : reservedCash || reservedUnits,
             },
@@ -747,6 +752,10 @@ export class PaperTradingService {
         const expiring = contract !== null && dueForExpiryExit(contract, new Date());
         if (!protector && !expiring) continue;
 
+        const ruleExit = protector?.labStrategy
+          ? Boolean(await this.lab?.exitDue(protector.labStrategy, pos.symbol, protector.createdAt))
+          : false;
+
         const quote = await this.quote(pos.symbol);
         if (!quote || quote.price <= 0 || this.isStale(quote)) {
           result.errors.push({ symbol: pos.symbol, reason: 'No fresh quote' });
@@ -759,6 +768,12 @@ export class PaperTradingService {
         if (expiring) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `expiry-${Date.now()}`, 'EXPIRY_SQUARE_OFF');
           result.closed.push({ symbol: pos.symbol, reason: 'EXPIRY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp });
+          continue;
+        }
+
+        if (ruleExit) {
+          const order = await this.closePosition(userId, accountId, pos.symbol, `rule-${Date.now()}`, 'STRATEGY_EXIT');
+          result.closed.push({ symbol: pos.symbol, reason: 'STRATEGY_EXIT', exitPrice: order.fillPrice ?? ltp });
           continue;
         }
 
@@ -854,7 +869,7 @@ export class PaperTradingService {
     return this.singleFlight(this.runningCycles, accountId, async () => {
       const result = await this.runCycle(userId, accountId, options);
       for (const entry of result.entered) {
-        void this.messaging?.notify(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, target ₹${entry.targetPrice}`);
+        void this.messaging?.notify(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, ${entry.targetPrice ? `target ₹${entry.targetPrice}` : 'exit by strategy rule'}`);
       }
       return result;
     });
@@ -965,6 +980,53 @@ export class PaperTradingService {
           targetPrice: plan.target,
           score: setup.score,
         });
+      } catch (err) {
+        skip((err as Error).message);
+      }
+    }
+
+    const signals = (await this.lab?.tradableSignals()) ?? [];
+    for (const signal of signals) {
+      if (entered.length >= maxEntries || availableSlots <= 0) break;
+      const sym = signal.symbol.toUpperCase();
+      const clientOrderId = `auto-lab-${signal.strategyId}-${sym}-${signal.barDate}`;
+      const skip = (reason: string) => skipped.push({ symbol: sym, reason });
+      if (openSymbols.has(sym) || usedOrderIds.has(clientOrderId) || soldToday.has(sym)) continue;
+
+      const quote = await this.marketData.getQuote(sym).catch(() => null);
+      if (!quote || quote.price <= 0 || this.isStale(quote)) {
+        skip('No fresh quote');
+        continue;
+      }
+      const ltp = round2(quote.price);
+      const account = await this.getOwnedAccount(userId, accountId);
+      const plan = planLabEntry({
+        ltp,
+        signal,
+        equity: account.cashBalance + invested,
+        availableCash: account.cashBalance - (account.reservedCash ?? 0),
+        riskPercent: riskSettings.riskPerTradePercent || 1,
+        sizing: account.autoSizing ?? 'BALANCE',
+      });
+      if (!plan.ok) {
+        skip(plan.reason);
+        continue;
+      }
+      try {
+        const order = await this.submitOrder(userId, {
+          accountId,
+          symbol: sym,
+          side: SetupDirection.BUY,
+          orderType: 'MARKET',
+          quantity: plan.quantity,
+          requestedPrice: ltp,
+          clientOrderId,
+          stopLoss: plan.stopLoss,
+          labStrategy: signal.strategyId,
+        });
+        openSymbols.add(sym);
+        availableSlots -= 1;
+        entered.push({ symbol: sym, quantity: plan.quantity, fillPrice: order.fillPrice ?? ltp, stopLoss: plan.stopLoss, targetPrice: 0, score: 0 });
       } catch (err) {
         skip((err as Error).message);
       }
@@ -1140,7 +1202,7 @@ export class PaperTradingService {
         filledAt: ((o as unknown as { updatedAt?: Date }).updatedAt ?? o.createdAt).toISOString(),
         exitReason: o.exitReason,
         origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
-        strategy: strategies.get(setupIdOf(o.clientOrderId) ?? ''),
+        strategy: LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ?? strategies.get(setupIdOf(o.clientOrderId) ?? ''),
       })),
       account.initialBalance,
     );

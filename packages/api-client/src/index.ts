@@ -57,6 +57,7 @@ import {
   PaperOrderDto,
   PaperPerformanceDto,
   BriefingDto,
+  StrategyLabDto,
   ChannelStatusDto,
   PaperPositionDto,
   PayoffLegInput,
@@ -535,6 +536,13 @@ export class AtpApiClient {
   }
   async getPaperPerformance(accountId: string): Promise<ApiSuccessResponse<PaperPerformanceDto>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/performance`);
+  }
+
+  getStrategyLab(): Promise<ApiSuccessResponse<StrategyLabDto>> {
+    return this.request('/api/v1/strategy-lab');
+  }
+  runStrategyLab(): Promise<ApiSuccessResponse<StrategyLabDto>> {
+    return this.request('/api/v1/strategy-lab/run', { method: 'POST' });
   }
 
   getBriefing(): Promise<ApiSuccessResponse<BriefingDto>> {

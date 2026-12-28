@@ -4,6 +4,7 @@ import { PaperAccount, PaperAccountSchema } from '../database/schemas/paper-acco
 import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
 import { Setup, SetupSchema } from '../database/schemas/setup.schema';
+import { StrategyLabModule } from '../strategy/lab/lab.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { PaperExitMonitor } from './paper-exit-monitor';
 import { PaperTradingController } from './paper-trading.controller';
@@ -20,6 +21,7 @@ import { SetupsModule } from '../setups/setups.module';
     RiskModule,
     SetupsModule,
     MessagingModule,
+    StrategyLabModule,
     MongooseModule.forFeature([
       { name: PaperAccount.name, schema: PaperAccountSchema },
       { name: PaperOrder.name, schema: PaperOrderSchema },

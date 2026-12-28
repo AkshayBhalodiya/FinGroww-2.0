@@ -43,3 +43,46 @@ export function buildStrategy(
   }
   return legs;
 }
+
+export interface LabStatsDto {
+  trades: number;
+  winRate: number;
+  /** Average net profit per trade, as a multiple of the money risked. */
+  avgR: number;
+  profitFactor: number | null;
+  maxDrawdownR: number;
+}
+
+export interface LabStrategyResultDto {
+  id: string;
+  name: string;
+  horizon: 'INTRADAY' | 'SWING' | 'LONG_TERM';
+  rules: string;
+  /** Trades from this date form the newer period. */
+  splitDate: string;
+  passed: boolean;
+  /** Passed and used by auto-trade. */
+  tradable: boolean;
+  reasons: string[];
+  all: LabStatsDto;
+  older: LabStatsDto;
+  newer: LabStatsDto;
+}
+
+export interface LabSignalDto {
+  strategyId: string;
+  strategyName: string;
+  symbol: string;
+  close: number;
+  stop: number;
+  barDate: string;
+}
+
+export interface StrategyLabDto {
+  running: boolean;
+  error?: string;
+  ranAt?: string;
+  symbols: number;
+  results: LabStrategyResultDto[];
+  signals: LabSignalDto[];
+}

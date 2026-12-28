@@ -38,6 +38,7 @@ const EXIT_LABELS: Record<string, string> = {
   AI_TARGET_BOOKED: 'Target booked',
   AI_TRAILING_SL_HIT: 'Trailing stop',
   AI_STOP_LOSS_HIT: 'Stop loss',
+  STRATEGY_EXIT: 'Strategy exit',
   EXPIRY_SQUARE_OFF: 'Expiry square-off',
   MANUAL_CLOSE: 'Closed by you',
 };

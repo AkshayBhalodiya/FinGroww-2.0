@@ -30,6 +30,7 @@ const tabIcon =
 const HIDDEN: Array<[name: string, title: string]> = [
   ['trade-desk', 'AI Trade Desk'],
   ['paper-trading', 'Paper trading'],
+  ['strategy-lab', 'Strategy Lab'],
   ['my-trades', 'My trades'],
   ['options', 'Options chain'],
   ['chart', 'Chart'],
