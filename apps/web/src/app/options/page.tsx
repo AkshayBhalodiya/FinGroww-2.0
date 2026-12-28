@@ -1,17 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { OptionChainSnapshotDto, OptionType, SetupDirection, StrategyPayoffResponse } from '@atp/types';
+import { OptionChainSnapshotDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { OiChart } from '../../components/ui/Charts';
-import { LiveAreaChart } from '../../components/ui/LiveChart';
 import { apiClient } from '../../lib/api';
+import { StrategyBuilder } from '../../components/StrategyBuilder';
 
 export default function OptionsPage() {
   const [underlying, setUnderlying] = useState('NIFTY');
   const [chain, setChain] = useState<OptionChainSnapshotDto | null>(null);
-  const [payoff, setPayoff] = useState<StrategyPayoffResponse | null>(null);
   const [expiries, setExpiries] = useState<string[]>([]);
   const [expiry, setExpiry] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -35,22 +34,6 @@ export default function OptionsPage() {
       .then((res) => setChain(res.data))
       .catch((err) => setError((err as Error).message));
   }, [underlying, expiry]);
-
-  async function onTestPayoff() {
-    if (!chain) return;
-    const atmStrike = chain.strikes.reduce((b, r) => (Math.abs(r.strike - chain.spotPrice) < Math.abs(b - chain.spotPrice) ? r.strike : b), chain.strikes[0].strike);
-    try {
-      const res = await apiClient.calculatePayoff(
-        [
-          { optionType: OptionType.CE, side: SetupDirection.BUY, strike: atmStrike, premium: 125, lots: 1, lotSize: 75 },
-        ],
-        chain.spotPrice,
-      );
-      setPayoff(res.data);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
@@ -84,9 +67,7 @@ export default function OptionsPage() {
               <option key={x} value={x}>Expiry {x}</option>
             ))}
           </select>
-          <button onClick={onTestPayoff} style={{ padding: '6px 14px', borderRadius: 6, border: 'none', backgroundColor: colors.bullish, color: '#fff', cursor: 'pointer' }}>
-            Calculate ATM Call Payoff
-          </button>
+          
         </div>
         {chain?.source === 'CURATED_MVP_FEED' && (
           <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'rgba(251, 191, 36, 0.12)', border: `1px solid ${colors.warning}`, color: colors.textSecondary, marginBottom: 14 }}>
@@ -182,25 +163,7 @@ export default function OptionsPage() {
         )}
       </Card>
 
-      {payoff && (
-        <Card title="Strategy Payoff Curve" subtitle="ATM Long Call (1 Lot)">
-          <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', marginBottom: 14 }}>
-            <div>Breakevens: <strong>{payoff.breakevens.join(', ') || 'None'}</strong></div>
-            <div>Max Profit: <strong style={{ color: colors.bullish }}>₹{payoff.maxProfit}</strong></div>
-            <div>Max Loss: <strong style={{ color: colors.bearish }}>₹{payoff.maxLoss}</strong></div>
-            <div>Net Premium: <strong>₹{payoff.netPremium}</strong></div>
-          </div>
-          {payoff.warnings?.map((w, i) => (
-            <div key={i} style={{ color: colors.warning, fontSize: '0.82rem', marginBottom: 6 }}>⚠ {w}</div>
-          ))}
-          <LiveAreaChart
-            points={payoff.points.map((p) => ({ label: String(p.spot), value: p.pnl }))}
-            color={colors.bullish}
-            height={170}
-            zeroLine
-          />
-        </Card>
-      )}
+      {chain && <StrategyBuilder chain={chain} />}
     </div>
   );
 }

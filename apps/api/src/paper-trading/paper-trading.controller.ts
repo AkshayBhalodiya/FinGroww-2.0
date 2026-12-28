@@ -91,6 +91,12 @@ export class PaperTradingController {
     return this.paperService.reconcile(req.user.sub, id);
   }
 
+  @Get('accounts/:id/performance')
+  @ApiOperation({ summary: 'Win rate, net P&L and drawdown of closed simulated trades' })
+  getPerformance(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.getPerformance(req.user.sub, id);
+  }
+
   @Get('orders')
   @ApiOperation({ summary: 'List simulated orders' })
   listOrders(@Req() req: { user: AuthenticatedUser }, @Query('accountId') accountId?: string) {

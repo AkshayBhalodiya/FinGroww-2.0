@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { LogicalOperator, ScannerCondition } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { ScannersService } from './scanners.service';
@@ -16,6 +16,7 @@ class UpdateScannerDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(60) name?: string;
   @IsOptional() @IsEnum(LogicalOperator) operator?: LogicalOperator;
   @IsOptional() @IsArray() conditions?: ScannerCondition[];
+  @IsOptional() @IsBoolean() alertEnabled?: boolean;
 }
 
 @ApiTags('Scanners')

@@ -106,3 +106,23 @@ describe('ScannersService', () => {
     await expect(service.runPreset('nope', UserRole.PRO)).rejects.toThrow();
   });
 });
+
+describe('ScannersService custom scanner rows', () => {
+  const bars = Array.from({ length: 30 }, (_, i) => ({
+    time: new Date(Date.UTC(2026, 0, i + 1)),
+    open: 100 + i,
+    high: 101 + i,
+    low: 99 + i,
+    close: 100 + i,
+    volume: i === 29 ? 2000 : 1000,
+  }));
+
+  it('come from stored daily bars, not from a fixed sample', async () => {
+    const daily = { getDailyBars: jest.fn().mockResolvedValue({ bars, source: 'YAHOO_DEV', label: 'DEVELOPMENT' }) };
+    const service = new ScannersService({} as never, {} as never, daily as never);
+    const { rows, source } = await service.marketRows();
+    expect(source).toBe('YAHOO_DEV');
+    expect(rows).toHaveLength(UNIVERSE.length);
+    expect(rows[0]).toEqual({ symbol: UNIVERSE[0], lastPrice: 129, changePercent: 0.78, rsi14: 100, volumeRatio: 2 });
+  });
+});

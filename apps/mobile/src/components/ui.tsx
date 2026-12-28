@@ -26,6 +26,8 @@ export const pnlColor = (n: number) => (n >= 0 ? colors.bullish : colors.bearish
 const sourceNames: Record<string, string> = {
   YAHOO_NSE_FEED: 'Yahoo (NSE)',
   YAHOO_DEV: 'Yahoo (development)',
+  NSE_AND_YAHOO: 'NSE and Yahoo',
+  NSE_CHARTING: 'NSE charting',
   YAHOO_SPOT_VIX_BS: 'Estimated from Yahoo spot + VIX',
   BLACK_SCHOLES_MODEL: 'Estimated (model)',
   LIVE_STRATEGY_SCANNER: 'Live scanner',

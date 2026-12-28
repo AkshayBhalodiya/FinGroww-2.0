@@ -43,6 +43,9 @@ import {
   Underlying,
 } from './derivatives';
 import { toTradesCsv, TradeCsvRow } from './paper-csv';
+import { MessagingService } from '../messaging/messaging.service';
+import { summarisePerformance } from './paper-performance';
+import { Setup, SetupDocument } from '../database/schemas/setup.schema';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -78,6 +81,8 @@ export class PaperTradingService {
     private readonly risk: RiskService,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly setupsService?: SetupsService,
+    @Optional() @InjectModel(Setup.name) private readonly setupModel?: Model<SetupDocument>,
+    @Optional() private readonly messaging?: MessagingService,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -718,7 +723,13 @@ export class PaperTradingService {
   async evaluateTrailingExits(userId: string, accountId: string): Promise<ExitEvaluation> {
     this.assertMarketOpen();
     await this.getOwnedAccount(userId, accountId);
-    return this.singleFlight(this.runningExits, accountId, () => this.runExitEvaluation(userId, accountId));
+    return this.singleFlight(this.runningExits, accountId, async () => {
+      const result = await this.runExitEvaluation(userId, accountId);
+      for (const exit of result.closed) {
+        void this.messaging?.notify(userId, 'Paper position closed', `${exit.symbol} at ₹${exit.exitPrice} (${exit.reason})`);
+      }
+      return result;
+    });
   }
 
   private async runExitEvaluation(userId: string, accountId: string): Promise<ExitEvaluation> {
@@ -840,7 +851,13 @@ export class PaperTradingService {
   ): Promise<AutoTradeCycleResult> {
     this.assertMarketOpen();
     await this.getOwnedAccount(userId, accountId);
-    return this.singleFlight(this.runningCycles, accountId, () => this.runCycle(userId, accountId, options));
+    return this.singleFlight(this.runningCycles, accountId, async () => {
+      const result = await this.runCycle(userId, accountId, options);
+      for (const entry of result.entered) {
+        void this.messaging?.notify(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, target ₹${entry.targetPrice}`);
+      }
+      return result;
+    });
   }
 
   private async runCycle(
@@ -1100,6 +1117,33 @@ export class PaperTradingService {
       filledAt: ((order as unknown as { updatedAt?: Date }).updatedAt ?? order.createdAt).toISOString(),
     }));
     return toTradesCsv(rows);
+  }
+
+  async getPerformance(userId: string, accountId: string) {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const orders = await this.orderModel
+      .find({ accountId: new Types.ObjectId(accountId), status: 'FILLED' })
+      .sort({ createdAt: 1 });
+    // Auto orders carry the setup id at the end of their clientOrderId: auto-<id> or auto-<kind>-<id>.
+    const setupIdOf = (clientOrderId?: string) =>
+      clientOrderId?.startsWith('auto-') ? clientOrderId.split('-').pop() : undefined;
+    const ids = orders.map((o) => setupIdOf(o.clientOrderId)).filter((id): id is string => Boolean(id && Types.ObjectId.isValid(id)));
+    const setups = ids.length && this.setupModel ? await this.setupModel.find({ _id: { $in: ids } }, { strategyType: 1 }) : [];
+    const strategies = new Map(setups.map((s) => [String(s._id), s.strategyType]));
+    return summarisePerformance(
+      orders.map((o) => ({
+        symbol: o.symbol,
+        side: o.side === SetupDirection.BUY ? 'BUY' : 'SELL',
+        quantity: o.quantity,
+        price: o.fillPrice ?? o.requestedPrice,
+        charges: o.charges,
+        filledAt: ((o as unknown as { updatedAt?: Date }).updatedAt ?? o.createdAt).toISOString(),
+        exitReason: o.exitReason,
+        origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
+        strategy: strategies.get(setupIdOf(o.clientOrderId) ?? ''),
+      })),
+      account.initialBalance,
+    );
   }
 
   async listFills(userId: string, accountId: string) {

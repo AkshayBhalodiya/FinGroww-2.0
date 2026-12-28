@@ -3,6 +3,8 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { PaperAccount, PaperAccountSchema } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
+import { Setup, SetupSchema } from '../database/schemas/setup.schema';
+import { MessagingModule } from '../messaging/messaging.module';
 import { PaperExitMonitor } from './paper-exit-monitor';
 import { PaperTradingController } from './paper-trading.controller';
 import { PaperTradingService } from './paper-trading.service';
@@ -17,10 +19,12 @@ import { SetupsModule } from '../setups/setups.module';
     MarketDataModule,
     RiskModule,
     SetupsModule,
+    MessagingModule,
     MongooseModule.forFeature([
       { name: PaperAccount.name, schema: PaperAccountSchema },
       { name: PaperOrder.name, schema: PaperOrderSchema },
       { name: PaperLedgerEntry.name, schema: PaperLedgerEntrySchema },
+      { name: Setup.name, schema: SetupSchema },
     ]),
   ],
   controllers: [PaperTradingController],

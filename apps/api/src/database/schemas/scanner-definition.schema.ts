@@ -23,6 +23,16 @@ export class ScannerDefinition {
 
   @Prop({ default: 1 })
   version!: number;
+
+  @Prop({ type: Boolean, default: false })
+  alertEnabled?: boolean;
+
+  /** Symbols that matched at the last alert check, so only new ones are reported. */
+  @Prop({ type: [String], default: [] })
+  lastMatches!: string[];
+
+  @Prop({ type: String })
+  lastAlertDay?: string;
 }
 
 export const ScannerDefinitionSchema = SchemaFactory.createForClass(ScannerDefinition);

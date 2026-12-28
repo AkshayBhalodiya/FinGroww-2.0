@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
-import { CandlestickSeries, ColorType, HistogramSeries, LineStyle, UTCTimestamp, createChart } from 'lightweight-charts';
-import { MarketCandleDto } from '@atp/types';
+import React, { useEffect, useRef, useState } from 'react';
+import { CandlestickSeries, ColorType, HistogramSeries, LineSeries, LineStyle, UTCTimestamp, createChart } from 'lightweight-charts';
+import { MarketCandleDto, ema, rsi, supertrend, vwap } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 
 export interface ChartSetupOverlay {
@@ -12,6 +12,9 @@ export interface ChartSetupOverlay {
   stopLoss: number;
   targets: number[];
 }
+
+const INDICATORS = ['EMA 20', 'EMA 50', 'VWAP', 'Supertrend', 'RSI'] as const;
+type Indicator = (typeof INDICATORS)[number];
 
 export function CandlestickChart({
   candles,
@@ -23,6 +26,9 @@ export function CandlestickChart({
   setupOverlay?: ChartSetupOverlay | null;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [active, setActive] = useState<Indicator[]>([]);
+  // VWAP restarts every session, so it only means something on intraday bars.
+  const intraday = candles.length > 1 && Date.parse(candles[1].openTime) - Date.parse(candles[0].openTime) < 20 * 60 * 60_000;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -89,6 +95,27 @@ export function CandlestickChart({
       })),
     );
 
+    const bars = sorted.map(([, c]) => c);
+    const times = sorted.map(([time]) => time as UTCTimestamp);
+    const line = (values: Array<number | null>, color: string, title: string, pane = 0) => {
+      const series = chart.addSeries(LineSeries, { color, lineWidth: 1, title, priceLineVisible: false, lastValueVisible: false }, pane);
+      series.setData(values.flatMap((value, i) => (value === null ? [] : [{ time: times[i], value }])));
+      return series;
+    };
+    const closes = bars.map((c) => c.close);
+    if (active.includes('EMA 20')) line(ema(closes, 20), '#f5b942', 'EMA 20');
+    if (active.includes('EMA 50')) line(ema(closes, 50), '#a78bfa', 'EMA 50');
+    if (active.includes('VWAP') && intraday) line(vwap(bars), '#38bdf8', 'VWAP');
+    if (active.includes('Supertrend')) {
+      const trend = supertrend(bars);
+      const series = chart.addSeries(LineSeries, { lineWidth: 2, title: 'Supertrend', priceLineVisible: false, lastValueVisible: false });
+      series.setData(trend.flatMap((p, i) => (p ? [{ time: times[i], value: p.value, color: p.up ? colors.bullish : colors.bearish }] : [])));
+    }
+    if (active.includes('RSI')) {
+      const series = line(rsi(closes), '#e879f9', 'RSI 14', 1);
+      for (const level of [30, 70]) series.createPriceLine({ price: level, color: 'rgba(148, 163, 184, 0.5)', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: '' });
+    }
+
     if (setupOverlay) {
       const entryMid = Math.round(((setupOverlay.entryMin + setupOverlay.entryMax) / 2) * 100) / 100;
       candleSeries.createPriceLine({
@@ -130,7 +157,7 @@ export function CandlestickChart({
       ro.disconnect();
       chart.remove();
     };
-  }, [candles, height, setupOverlay]);
+  }, [candles, height, setupOverlay, active, intraday]);
 
   if (candles.length === 0) {
     return (
@@ -149,5 +176,33 @@ export function CandlestickChart({
     );
   }
 
-  return <div ref={containerRef} style={{ width: '100%', height }} />;
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Chart indicators">
+        {INDICATORS.filter((name) => name !== 'VWAP' || intraday).map((name) => {
+          const on = active.includes(name);
+          return (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setActive((all) => (on ? all.filter((x) => x !== name) : [...all, name]))}
+              style={{
+                height: 28,
+                padding: '0 10px',
+                borderRadius: 999,
+                fontSize: '0.75rem',
+                border: '1px solid ' + (on ? colors.brandPrimary : colors.borderSubtle),
+                backgroundColor: on ? 'var(--bg-elevated)' : 'transparent',
+                color: on ? colors.textPrimary : colors.textSecondary,
+              }}
+            >
+              {name}
+            </button>
+          );
+        })}
+      </div>
+      <div ref={containerRef} style={{ width: '100%', height }} />
+    </div>
+  );
 }

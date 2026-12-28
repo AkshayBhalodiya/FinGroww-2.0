@@ -13,6 +13,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Server, Socket } from 'socket.io';
 import { MarketOverviewService } from './market-overview.service';
 import { AlertsService } from '../alerts/alerts.service';
+import { MessagingService } from '../messaging/messaging.service';
 import { quoteRoom, RealtimeService, SETUPS_ROOM, userRoom } from '../realtime/realtime.service';
 
 @WebSocketGateway({
@@ -40,6 +41,7 @@ export class MarketGateway
     private readonly alertsService: AlertsService,
     private readonly jwtService: JwtService,
     private readonly realtime: RealtimeService,
+    private readonly messaging: MessagingService,
   ) {}
 
   afterInit(server: Server): void {
@@ -122,6 +124,8 @@ export class MarketGateway
       for (const idx of overview.indices) priceMap[idx.symbol] = idx.lastPrice;
       for (const g of overview.gainers) priceMap[g.symbol] = g.lastPrice;
       for (const l of overview.losers) priceMap[l.symbol] = l.lastPrice;
+      // Without this, an alert on any stock outside the gainers and losers could never fire.
+      for (const s of overview.stocks ?? []) priceMap[s.symbol] = s.lastPrice;
 
       for (const [symbol, price] of Object.entries(priceMap)) {
         this.realtime.emitToRoom(quoteRoom(symbol), 'market.quote.updated', {
@@ -136,6 +140,7 @@ export class MarketGateway
       const triggered = await this.alertsService.evaluateLivePrices(priceMap);
       for (const item of triggered) {
         const room = `user:${item.userId}`;
+        void this.messaging.notify(item.userId, `Alert Triggered: ${item.symbol}`, `${item.symbol} reached ₹${item.price}`);
         this.server.to(room).emit('alert.triggered', { alertId: item.alertId, symbol: item.symbol, price: item.price });
         this.server.to(room).emit('notification.created', {
           title: `Alert Triggered: ${item.symbol}`,

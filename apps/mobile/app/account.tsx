@@ -6,6 +6,7 @@ import { clearTokens, mobileApiClient } from '../src/lib/secure-api';
 import { shareTextFile } from '../src/lib/share';
 import { MobileErrorBanner } from '../src/components/MobilePrimitives';
 import { Button, Card, Field, ListRow, Muted, Notice, Row2, Screen, SignInGate, Strong, Toggle, dateTime, useAction, useSession } from '../src/components/ui';
+import { AlertChannels } from '../src/components/AlertChannels';
 
 type Consents = Record<string, { granted: boolean; version: string; at: string }>;
 type LoginEvent = { id: string; outcome: string; ipAddress?: string; createdAt: string };
@@ -157,6 +158,8 @@ export default function AccountScreen() {
             />
           ))}
         </Card>
+
+        <AlertChannels />
 
         <Card title="Delete account" subtitle="Staff process the request after retention checks; you can cancel until then.">
           <Field label="Confirm with password" value={password} onChangeText={setPassword} secureTextEntry />

@@ -4,6 +4,9 @@ import { ScannerDefinition, ScannerDefinitionSchema } from '../database/schemas/
 import { ScannerRun, ScannerRunSchema } from '../database/schemas/scanner-run.schema';
 import { ScannersController } from './scanners.controller';
 import { ScannersService } from './scanners.service';
+import { Notification, NotificationSchema } from '../database/schemas/notification.schema';
+import { MessagingModule } from '../messaging/messaging.module';
+import { ScannerAlertScheduler } from './scanner-alerts';
 import { AuthModule } from '../auth/auth.module';
 import { MarketDataModule } from '../market-data/market-data.module';
 
@@ -11,12 +14,14 @@ import { MarketDataModule } from '../market-data/market-data.module';
   imports: [
     AuthModule,
     MarketDataModule,
+    MessagingModule,
     MongooseModule.forFeature([
       { name: ScannerDefinition.name, schema: ScannerDefinitionSchema },
       { name: ScannerRun.name, schema: ScannerRunSchema },
+      { name: Notification.name, schema: NotificationSchema },
     ]),
   ],
   controllers: [ScannersController],
-  providers: [ScannersService],
+  providers: [ScannersService, ScannerAlertScheduler],
 })
 export class ScannersModule {}

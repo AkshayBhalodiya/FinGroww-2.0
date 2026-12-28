@@ -19,6 +19,7 @@ import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/
 import { BarList, SplitBar } from '../../components/ui/Charts';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
+import { PaperPerformance } from '../../components/PaperPerformance';
 
 const fieldStyle: React.CSSProperties = {
   height: 36,
@@ -1389,6 +1390,8 @@ export default function PaperTradingPage() {
               </div>
             )}
           </Card>
+
+          <PaperPerformance accountId={account.id} version={fills.length} />
         </>
       )}
     </div>

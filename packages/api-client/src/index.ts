@@ -55,6 +55,9 @@ import {
   PaperAccountDto,
   PaperInstrument,
   PaperOrderDto,
+  PaperPerformanceDto,
+  BriefingDto,
+  ChannelStatusDto,
   PaperPositionDto,
   PayoffLegInput,
   PortfolioDto,
@@ -388,6 +391,10 @@ export class AtpApiClient {
   createScanner(payload: { name: string; universe?: string; operator: LogicalOperator; conditions: ScannerCondition[] }): Promise<ApiSuccessResponse<ScannerDefinitionDto>> {
     return this.request('/api/v1/scanners', { method: 'POST', body: JSON.stringify(payload) });
   }
+  setScannerAlert(id: string, alertEnabled: boolean): Promise<ApiSuccessResponse<ScannerDefinitionDto>> {
+    return this.request(`/api/v1/scanners/${id}`, { method: 'PATCH', body: JSON.stringify({ alertEnabled }) });
+  }
+
   runScanner(id: string): Promise<ApiSuccessResponse<ScannerRunDto>> {
     return this.request(`/api/v1/scanners/${id}/run`, { method: 'POST' });
   }
@@ -526,6 +533,32 @@ export class AtpApiClient {
   listPaperFills(accountId: string): Promise<ApiSuccessResponse<Array<{ id: string; orderId: string; cashDelta: number; charges: number; createdAt?: string }>>> {
     return this.request(`/api/v1/paper/fills?accountId=${encodeURIComponent(accountId)}`);
   }
+  async getPaperPerformance(accountId: string): Promise<ApiSuccessResponse<PaperPerformanceDto>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/performance`);
+  }
+
+  getBriefing(): Promise<ApiSuccessResponse<BriefingDto>> {
+    return this.request('/api/v1/briefing');
+  }
+  getChannelStatus(): Promise<ApiSuccessResponse<ChannelStatusDto>> {
+    return this.request('/api/v1/messaging/status');
+  }
+  createTelegramLink(): Promise<ApiSuccessResponse<{ url: string; expiresInMinutes: number }>> {
+    return this.request('/api/v1/messaging/telegram/link', { method: 'POST' });
+  }
+  unlinkTelegram(): Promise<ApiSuccessResponse<ChannelStatusDto>> {
+    return this.request('/api/v1/messaging/telegram', { method: 'DELETE' });
+  }
+  addPushToken(token: string): Promise<ApiSuccessResponse<ChannelStatusDto>> {
+    return this.request('/api/v1/messaging/push-token', { method: 'POST', body: JSON.stringify({ token }) });
+  }
+  removePushToken(token: string): Promise<ApiSuccessResponse<ChannelStatusDto>> {
+    return this.request('/api/v1/messaging/push-token', { method: 'DELETE', body: JSON.stringify({ token }) });
+  }
+  setMorningBriefing(enabled: boolean): Promise<ApiSuccessResponse<ChannelStatusDto>> {
+    return this.request('/api/v1/messaging/morning-briefing', { method: 'PATCH', body: JSON.stringify({ enabled }) });
+  }
+
   async exportPaperTradesCsv(accountId: string): Promise<string> {
     const headers: Record<string, string> = {};
     if (this.getAccessToken) {

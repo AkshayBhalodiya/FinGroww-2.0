@@ -6,6 +6,7 @@ import { AuthSessionSummary } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 import { colors } from '@atp/ui-tokens';
+import { AlertChannels } from '../../components/AlertChannels';
 
 type Consents = Record<string, { granted: boolean; version: string; at: string }>;
 
@@ -260,6 +261,8 @@ export default function AccountPage() {
           </div>
         )}
       </Card>
+
+      <AlertChannels />
 
       <Card title="Delete account" subtitle="Confirm with your password. Staff process the request after checking retention rules; you can cancel until then.">
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

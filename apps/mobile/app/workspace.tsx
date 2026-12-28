@@ -34,6 +34,7 @@ import { colors, radii, spacing, tints } from '@atp/ui-tokens';
 import { getAccessToken, mobileApiClient } from '../src/lib/secure-api';
 import { BarList, SplitBar } from '../src/components/MobileCharts';
 import { MobileEmptyState, MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
+import { Toggle, sourceName } from '../src/components/ui';
 
 type Section = 'watchlists' | 'portfolio' | 'journal' | 'news' | 'scanners' | 'backtest' | 'replay' | 'coach';
 
@@ -417,6 +418,13 @@ export default function WorkspaceScreen() {
       setScanners((current) => [result.data, ...current]);
       setScannerName('');
       setScannerConditions([]);
+    });
+  }
+
+  async function onScannerAlert(scannerId: string, enabled: boolean) {
+    await runAction(async () => {
+      const result = await mobileApiClient.setScannerAlert(scannerId, enabled);
+      setScanners((current) => current.map((item) => (item.id === scannerId ? result.data : item)));
     });
   }
 
@@ -825,6 +833,7 @@ export default function WorkspaceScreen() {
                         {scannerFields.find((field) => field.value === condition.field)?.label} {scannerOperators.find((op) => op.value === condition.op)?.label} {condition.value}
                       </Text>
                     ))}
+                    <Toggle label="Alert me" hint="New matches after 16:00 IST on trading days" value={Boolean(scanner.alertEnabled)} onChange={(on) => void onScannerAlert(scanner.id, on)} />
                   </View>
                 ))}
                 {scannerRun && (
@@ -833,7 +842,7 @@ export default function WorkspaceScreen() {
                       <Text style={styles.cardTitle}>Latest scan</Text>
                       <StatusBadge label={scannerRun.freshness} tone="info" />
                     </View>
-                    <Text style={styles.secondary}>Source: {scannerRun.source} · {new Date(scannerRun.executedAt).toLocaleString()}</Text>
+                    <Text style={styles.secondary}>Source: {sourceName(scannerRun.source)} · {new Date(scannerRun.executedAt).toLocaleString()}</Text>
                     {scannerRun.results.length === 0 ? (
                       <Text style={styles.secondary}>No symbols matched these rules in this snapshot.</Text>
                     ) : scannerRun.results.map((item) => (

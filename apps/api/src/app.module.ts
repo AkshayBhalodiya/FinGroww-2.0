@@ -41,6 +41,7 @@ import { MutualFundsModule } from './mutual-funds/mutual-funds.module';
 import { IpoModule } from './ipo/ipo.module';
 import { ResultsModule } from './results/results.module';
 import { AcademyModule } from './academy/academy.module';
+import { BriefingModule } from './messaging/briefing.module';
 import { HomeModule } from './home/home.module';
 
 @Module({
@@ -109,6 +110,7 @@ import { HomeModule } from './home/home.module';
     ResultsModule,
     AcademyModule,
     HomeModule,
+    BriefingModule,
     StrategyModule,
   ],
   providers: [

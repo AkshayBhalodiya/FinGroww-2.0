@@ -15,6 +15,7 @@ import { MarketHeatmap } from '../components/ui/MarketHeatmap';
 import { useLiveMarket } from '../components/AppShell';
 import { TelegramBanner } from '../components/TelegramBanner';
 import { HomeSummary } from '../components/HomeSummary';
+import { MorningBriefing } from '../components/MorningBriefing';
 
 export default function HomePage() {
   const { overview, connected } = useLiveMarket();
@@ -89,6 +90,7 @@ export default function HomePage() {
         </div>
       </div>
 
+      <MorningBriefing />
       <HomeSummary />
 
       <TelegramBanner />

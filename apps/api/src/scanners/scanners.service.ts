@@ -12,6 +12,7 @@ import {
   ScannerDefinitionDto,
   ScannerResultItem,
   ScannerRunDto,
+  rsi,
 } from '@atp/types';
 import { ScannerDefinition, ScannerDefinitionDocument } from '../database/schemas/scanner-definition.schema';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -19,15 +20,6 @@ import { PRESETS, PresetDefinition, UNIVERSE, toRow } from './preset-screeners';
 import { computeRow, EodRow } from './eod-screener';
 import { DailyCandlesService } from '../market-data/daily-candles.service';
 import { ScannerRun, ScannerRunDocument } from '../database/schemas/scanner-run.schema';
-
-const CURATED_SNAPSHOT: ScannerResultItem[] = [
-  { symbol: 'RELIANCE', lastPrice: 1298.5, changePercent: 2.15, rsi14: 61.4, volumeRatio: 1.85 },
-  { symbol: 'ICICIBANK', lastPrice: 1312.4, changePercent: 1.64, rsi14: 64.2, volumeRatio: 1.42 },
-  { symbol: 'TCS', lastPrice: 4185.0, changePercent: 1.22, rsi14: 58.9, volumeRatio: 1.31 },
-  { symbol: 'HDFCBANK', lastPrice: 1742.8, changePercent: -0.94, rsi14: 43.2, volumeRatio: 1.15 },
-  { symbol: 'SBIN', lastPrice: 824.15, changePercent: -0.68, rsi14: 46.5, volumeRatio: 0.92 },
-  { symbol: 'INFY', lastPrice: 1889.3, changePercent: -0.41, rsi14: 49.1, volumeRatio: 1.05 },
-];
 
 @Injectable()
 export class ScannersService {
@@ -46,6 +38,7 @@ export class ScannersService {
       operator: doc.operator,
       conditions: doc.conditions,
       version: doc.version,
+      alertEnabled: Boolean(doc.alertEnabled),
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
   }
@@ -158,6 +151,33 @@ export class ScannersService {
     };
   }
 
+  /** One row per F&O stock from stored daily bars. Symbols with too little or suspect history are left out. */
+  async marketRows(): Promise<{ rows: ScannerResultItem[]; source: string; label?: string }> {
+    const rows: ScannerResultItem[] = [];
+    let source = 'NONE';
+    let label: string | undefined;
+    for (let i = 0; i < UNIVERSE.length; i += 25) {
+      const batch = UNIVERSE.slice(i, i + 25);
+      const dailies = await Promise.all(batch.map((symbol) => this.daily.getDailyBars(symbol, 300)));
+      batch.forEach((symbol, idx) => {
+        const daily = dailies[idx];
+        source = daily.source;
+        label = daily.label;
+        const row = computeRow(symbol, daily.bars);
+        const strength = rsi(daily.bars.map((bar) => bar.close)).at(-1);
+        if ('skipped' in row || row.volumeRatio === null || strength === null || strength === undefined) return;
+        rows.push({
+          symbol: row.symbol,
+          lastPrice: row.close,
+          changePercent: row.changePercent,
+          rsi14: Math.round(strength * 100) / 100,
+          volumeRatio: Math.round(row.volumeRatio * 100) / 100,
+        });
+      });
+    }
+    return { rows, source, label };
+  }
+
   async list(userId: string): Promise<ScannerDefinitionDto[]> {
     const docs = await this.defModel.find({ userId: new Types.ObjectId(userId) }).sort({ createdAt: -1 });
     return docs.map((d) => this.toDefDto(d));
@@ -185,12 +205,15 @@ export class ScannersService {
   async update(
     userId: string,
     id: string,
-    updates: { name?: string; operator?: LogicalOperator; conditions?: ScannerCondition[] },
+    updates: { name?: string; operator?: LogicalOperator; conditions?: ScannerCondition[]; alertEnabled?: boolean },
   ): Promise<ScannerDefinitionDto> {
     const doc = await this.getOwnedDef(userId, id);
     if (updates.name !== undefined) doc.name = updates.name.trim();
     if (updates.operator !== undefined) doc.operator = updates.operator;
     if (updates.conditions !== undefined) doc.conditions = updates.conditions;
+    if (updates.alertEnabled !== undefined) doc.alertEnabled = updates.alertEnabled;
+    // New conditions start a fresh comparison, so their first matches are reported.
+    if (updates.conditions !== undefined || updates.operator !== undefined) doc.lastMatches = [];
     doc.version += 1;
     await doc.save();
     return this.toDefDto(doc);
@@ -205,15 +228,16 @@ export class ScannersService {
   async run(userId: string, id: string): Promise<ScannerRunDto> {
     const def = await this.getOwnedDef(userId, id);
     this.realtime?.emitToUser(userId, 'scanner.run.progress', { scannerId: id, status: 'RUNNING', progress: 0 });
-    const results = this.evaluateConditions(CURATED_SNAPSHOT, def.operator, def.conditions);
+    const market = await this.marketRows();
+    const results = this.evaluateConditions(market.rows, def.operator, def.conditions);
 
     const run = await this.runModel.create({
       scannerId: def._id,
       userId: def.userId,
       status: 'COMPLETED',
-      freshness: DataFreshness.SIMULATED,
-      label: 'SIMULATED',
-      source: 'CURATED_MVP_FEED',
+      freshness: DataFreshness.HISTORICAL,
+      label: market.label,
+      source: market.source,
       results,
     });
 

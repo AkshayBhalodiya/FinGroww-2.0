@@ -126,3 +126,51 @@ export function safeTelegramUrl(raw: string | undefined | null): string | null {
     return null;
   }
 }
+
+export interface PaperPerformanceSummaryDto {
+  trades: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  netPnl: number;
+  avgWin: number;
+  avgLoss: number;
+  /** null when there is no losing trade yet. */
+  profitFactor: number | null;
+  expectancy: number;
+  charges: number;
+}
+
+export interface PaperPerformanceGroupDto extends PaperPerformanceSummaryDto {
+  key: string;
+}
+
+export interface PaperPerformanceDto {
+  label: 'SIMULATED';
+  overall: PaperPerformanceSummaryDto;
+  maxDrawdown: number;
+  maxDrawdownPercent: number;
+  equityCurve: Array<{ at: string; netPnl: number }>;
+  byStrategy: PaperPerformanceGroupDto[];
+  byOrigin: PaperPerformanceGroupDto[];
+  byInstrument: PaperPerformanceGroupDto[];
+  byExit: PaperPerformanceGroupDto[];
+}
+export * from './indicators';
+
+export interface BriefingDto {
+  date: string;
+  mood: string;
+  moodReason: string;
+  setups: Array<{ symbol: string; direction: string; score: number; entryMin: number; entryMax: number; stopLoss: number }>;
+  positions: Array<{ symbol: string; quantity: number; averagePrice: number }>;
+  activeAlerts: number;
+}
+
+export interface ChannelStatusDto {
+  telegramAvailable: boolean;
+  telegramLinked: boolean;
+  pushDevices: number;
+  morningBriefing: boolean;
+}
+export * from './strategies';

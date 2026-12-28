@@ -6,6 +6,7 @@ import { PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, Setu
 import { createClientOrderId } from '@atp/api-client';
 import { colors, spacing } from '@atp/ui-tokens';
 import { apiBaseUrl, getAccessToken, mobileApiClient, storage } from '../src/lib/secure-api';
+import { PaperReport } from '../src/components/PaperReport';
 import { useLiveMarket } from '../src/lib/live';
 import { shareTextFile } from '../src/lib/share';
 import { BarList, SplitBar } from '../src/components/MobileCharts';
@@ -15,7 +16,7 @@ import {
   dateTime, inr, pnlColor, signedInr, useAction, useSession, sourceName } from '../src/components/ui';
 
 type Segment = 'STOCK' | 'OPTION' | 'FUTURE';
-type View_ = 'TRADE' | 'POSITIONS' | 'HISTORY';
+type View_ = 'TRADE' | 'POSITIONS' | 'HISTORY' | 'REPORT';
 type MarketStatus = { open: boolean; sessionLabel: string; reason: string };
 type Contracts = { atmStrike: number; strikeStep: number; lotSize: number; optionExpiries: string[]; futureExpiries: string[] };
 type Fill = { id: string; orderId: string; cashDelta: number; charges: number };
@@ -415,6 +416,7 @@ export default function PaperTradingScreen() {
                 { value: 'TRADE', label: 'Trade' },
                 { value: 'POSITIONS', label: `Positions (${openCount})` },
                 { value: 'HISTORY', label: 'History' },
+                { value: 'REPORT', label: 'Report' },
               ]}
             />
 
@@ -628,6 +630,8 @@ export default function PaperTradingScreen() {
                 </Card>
               </>
             )}
+
+            {view === 'REPORT' && <PaperReport key={account.id} accountId={account.id} />}
 
             {view === 'HISTORY' && (
               <>

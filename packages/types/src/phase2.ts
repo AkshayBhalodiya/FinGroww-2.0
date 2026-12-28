@@ -18,6 +18,8 @@ export interface ScannerDefinitionDto {
   operator: LogicalOperator;
   conditions: ScannerCondition[];
   version: number;
+  /** Notify after the close when a new symbol starts matching. */
+  alertEnabled?: boolean;
   createdAt: string;
 }
 

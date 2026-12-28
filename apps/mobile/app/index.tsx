@@ -10,6 +10,7 @@ import { BarList } from '../src/components/MobileCharts';
 import { HomeSummary } from '../src/components/HomeSummary';
 import { MobileErrorBanner, MobileLoader, SectionHeader, StatusBadge, SurfaceCard, SymbolAvatar } from '../src/components/MobilePrimitives';
 import { sourceName } from '../src/components/ui';
+import { BriefingCard } from '../src/components/BriefingCard';
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -147,6 +148,7 @@ export default function HomeScreen() {
               ))}
             </View>
 
+            <BriefingCard />
             <TelegramBanner />
 
             {otherIndices.length > 0 && (

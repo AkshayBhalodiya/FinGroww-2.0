@@ -7,6 +7,7 @@ import { mobileApiClient } from '../src/lib/secure-api';
 import { MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
 import { BarList, OiBars } from '../src/components/MobileCharts';
 import { Button, Choices, Field, Metrics, Muted, Row2, inr, sourceName } from '../src/components/ui';
+import { StrategyBuilder } from '../src/components/StrategyBuilder';
 
 export default function OptionsScreen() {
   const [underlying, setUnderlying] = useState<'NIFTY' | 'BANKNIFTY'>('NIFTY');
@@ -182,6 +183,8 @@ export default function OptionsScreen() {
                 ))}
               </View>
             )}
+
+            <StrategyBuilder chain={chain} />
 
             <View style={[styles.card, { gap: spacing.md }]}>
               <Text style={styles.summaryVal}>Payoff calculator</Text>

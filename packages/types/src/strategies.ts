@@ -1,0 +1,45 @@
+import type { OptionStrikeRow, PayoffLegInput } from './phase2';
+import { OptionType, SetupDirection } from './trading';
+
+export type StrategyTemplate =
+  | 'LONG_CALL' | 'LONG_PUT' | 'BULL_CALL_SPREAD' | 'BEAR_PUT_SPREAD'
+  | 'LONG_STRADDLE' | 'SHORT_STRANGLE' | 'IRON_CONDOR';
+
+type Leg = [side: 'BUY' | 'SELL', type: 'CE' | 'PE', strikesFromAtm: number];
+
+export const STRATEGY_TEMPLATES: Array<{ value: StrategyTemplate; label: string; view: string; legs: Leg[] }> = [
+  { value: 'LONG_CALL', label: 'Long call', view: 'Expect a rise', legs: [['BUY', 'CE', 0]] },
+  { value: 'LONG_PUT', label: 'Long put', view: 'Expect a fall', legs: [['BUY', 'PE', 0]] },
+  { value: 'BULL_CALL_SPREAD', label: 'Bull call spread', view: 'Expect a moderate rise', legs: [['BUY', 'CE', 0], ['SELL', 'CE', 2]] },
+  { value: 'BEAR_PUT_SPREAD', label: 'Bear put spread', view: 'Expect a moderate fall', legs: [['BUY', 'PE', 0], ['SELL', 'PE', -2]] },
+  { value: 'LONG_STRADDLE', label: 'Long straddle', view: 'Expect a big move either way', legs: [['BUY', 'CE', 0], ['BUY', 'PE', 0]] },
+  { value: 'SHORT_STRANGLE', label: 'Short strangle', view: 'Expect a range; loss can be unlimited', legs: [['SELL', 'CE', 2], ['SELL', 'PE', -2]] },
+  { value: 'IRON_CONDOR', label: 'Iron condor', view: 'Expect a range, with limited loss', legs: [['SELL', 'CE', 2], ['BUY', 'CE', 4], ['SELL', 'PE', -2], ['BUY', 'PE', -4]] },
+];
+
+/** Legs priced from the chain. null when the chain lacks a needed strike or premium. */
+export function buildStrategy(
+  template: StrategyTemplate,
+  strikes: OptionStrikeRow[],
+  spot: number,
+  lotSize: number,
+  lots: number,
+): PayoffLegInput[] | null {
+  const rows = [...strikes].sort((a, b) => a.strike - b.strike);
+  const atm = rows.reduce((best, row, i) => (Math.abs(row.strike - spot) < Math.abs(rows[best].strike - spot) ? i : best), 0);
+  const legs: PayoffLegInput[] = [];
+  for (const [side, type, offset] of STRATEGY_TEMPLATES.find((t) => t.value === template)!.legs) {
+    const row = rows[atm + offset];
+    const premium = type === 'CE' ? row?.ce?.ltp : row?.pe?.ltp;
+    if (!row || premium === undefined) return null;
+    legs.push({
+      optionType: type === 'CE' ? OptionType.CE : OptionType.PE,
+      side: side === 'BUY' ? SetupDirection.BUY : SetupDirection.SELL,
+      strike: row.strike,
+      premium,
+      lots,
+      lotSize,
+    });
+  }
+  return legs;
+}
