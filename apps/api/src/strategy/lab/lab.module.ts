@@ -3,6 +3,8 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthModule } from '../../auth/auth.module';
 import { JwtAuthGuard } from '../../common/guards/auth.guards';
+import { Notification, NotificationSchema } from '../../database/schemas/notification.schema';
+import { MessagingModule } from '../../messaging/messaging.module';
 import { StrategyLabReport, StrategyLabReportSchema } from '../../database/schemas/strategy-lab-report.schema';
 import { MarketDataModule } from '../../market-data/market-data.module';
 import { StrategyLabService } from './lab.service';
@@ -28,7 +30,15 @@ export class StrategyLabController {
 }
 
 @Module({
-  imports: [AuthModule, MarketDataModule, MongooseModule.forFeature([{ name: StrategyLabReport.name, schema: StrategyLabReportSchema }])],
+  imports: [
+    AuthModule,
+    MarketDataModule,
+    MessagingModule,
+    MongooseModule.forFeature([
+      { name: StrategyLabReport.name, schema: StrategyLabReportSchema },
+      { name: Notification.name, schema: NotificationSchema },
+    ]),
+  ],
   controllers: [StrategyLabController],
   providers: [StrategyLabService],
   exports: [StrategyLabService],

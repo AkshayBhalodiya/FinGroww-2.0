@@ -6,6 +6,16 @@ export const istDate = (time: number) => new Date(time + IST_MS).toISOString().s
 
 interface Candle { time: Date; open: number; high: number; low: number; close: number; volume: number }
 
+/** 16:00 IST on the latest trading day that has reached it: the data a current report must include. */
+export function lastSessionClose(now: Date, isTradingDay: (time: Date) => boolean): Date | null {
+  for (let back = 0; back < 15; back++) {
+    const day = istDate(now.getTime() - back * 86_400_000);
+    const close = new Date(Date.parse(`${day}T16:00:00+05:30`));
+    if (close <= now && isTradingDay(close)) return close;
+  }
+  return null;
+}
+
 /** Completed bars only: a forming day or 15-minute bar is dropped. */
 export function closedBars(candles: Candle[], interval: '15m' | '1d', now: Date): OhlcvBar[] {
   const today = istDate(now.getTime());

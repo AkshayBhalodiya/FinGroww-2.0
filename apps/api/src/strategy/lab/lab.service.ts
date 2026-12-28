@@ -1,14 +1,19 @@
-import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { LabSignalDto, StrategyLabDto } from '@atp/types';
+import { LabSignalDto, LabStrategyResultDto, StrategyLabDto } from '@atp/types';
+import { Notification, NotificationDocument } from '../../database/schemas/notification.schema';
+import { UserChannel, UserChannelDocument } from '../../database/schemas/user-channel.schema';
+import { MessagingService } from '../../messaging/messaging.service';
 import { StrategyLabReport, StrategyLabReportDocument } from '../../database/schemas/strategy-lab-report.schema';
 import { FNO_UNIVERSE } from '../../market-overview/fno-universe';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../../market-data/market-data.provider';
 import { getNseMarketSession } from '../../market-data/nse-market-hours';
 import { OhlcvBar } from '../indicators';
 import { judge, LabTrade, simulate } from './engine';
-import { closedBars, latestSignal, marketFilter, ruleExitDue } from './live';
+import { closedBars, istDate, lastSessionClose, latestSignal, marketFilter, ruleExitDue } from './live';
+import { beatsNifty, byYear, simulatePortfolio } from './portfolio';
+import { labNews } from './news';
 import { LAB_STRATEGIES } from './strategies';
 
 const DAY_MS = 86_400_000;
@@ -19,12 +24,15 @@ const DAILY_SPLIT = Date.UTC(2024, 0, 1);
 /** A report older than this has no signal worth trading (covers a long weekend). */
 const SIGNAL_MAX_AGE_MS = 4 * DAY_MS;
 const BATCH = 6;
+/** Lets the server finish starting before a catch-up run. */
+const STARTUP_DELAY_MS = 60_000;
 
 /** Backtests the lab strategies on real history, and offers today's signals from the ones that pass. */
 @Injectable()
 export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StrategyLabService.name);
   private timer?: NodeJS.Timeout;
+  private startup?: NodeJS.Timeout;
   private running = false;
   private lastError?: string;
   private readonly exitBars = new Map<string, { day: string; bars: OhlcvBar[] }>();
@@ -32,14 +40,19 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectModel(StrategyLabReport.name) private readonly reports: Model<StrategyLabReportDocument>,
     @Inject(MARKET_DATA_PROVIDER) private readonly marketData: MarketDataProvider,
+    @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
+    @Optional() @InjectModel(UserChannel.name) private readonly channels?: Model<UserChannelDocument>,
+    @Optional() private readonly messaging?: MessagingService,
   ) {}
 
   onModuleInit(): void {
     this.timer = setInterval(() => void this.runDue(), CHECK_MS);
+    this.startup = setTimeout(() => void this.runDue(), STARTUP_DELAY_MS);
   }
 
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.startup) clearTimeout(this.startup);
   }
 
   async report(): Promise<StrategyLabDto> {
@@ -60,14 +73,13 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
     return this.report();
   }
 
-  /** Once per trading day, after 16:00 IST. */
+  /** Runs when the report is older than the last finished session: on schedule, or after downtime. */
   async runDue(now = new Date()): Promise<void> {
-    const session = getNseMarketSession(now);
-    if (session.sessionLabel === 'WEEKEND' || session.sessionLabel === 'HOLIDAY') return;
-    const minutes = (now.getUTCHours() * 60 + now.getUTCMinutes() + 330) % 1440;
-    if (this.running || minutes < 16 * 60) return;
+    if (this.running) return;
+    const close = lastSessionClose(now, (time) => !['WEEKEND', 'HOLIDAY'].includes(getNseMarketSession(time).sessionLabel));
+    if (!close) return;
     const doc = await this.reports.findOne({ key: 'latest' });
-    if (doc && getNseMarketSession(doc.ranAt).istDate === session.istDate && doc.ranAt.getUTCHours() * 60 + doc.ranAt.getUTCMinutes() + 330 >= 16 * 60) return;
+    if (doc && doc.ranAt >= close) return;
     await this.run(now).catch(() => undefined);
   }
 
@@ -83,6 +95,8 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
       const signals: LabSignalDto[] = [];
       const lastIndexDay = latestSignalDay(index);
       let symbols = 0;
+      /** Daily closes by symbol and day, to value open positions in the portfolio replay. */
+      const closes = new Map<string, Map<string, number>>();
 
       for (let i = 0; i < FNO_UNIVERSE.length; i += BATCH) {
         await Promise.all(
@@ -93,6 +107,7 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
             ]);
             if (daily.length === 0) return;
             symbols += 1;
+            closes.set(symbol, new Map(daily.map((b) => [istDate(Date.parse(b.openTime)), b.close])));
             for (const strategy of LAB_STRATEGIES) {
               const isDaily = strategy.interval === '1d';
               const bars = isDaily ? daily : intraday;
@@ -114,11 +129,20 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
         throw new ServiceUnavailableException(`Only ${symbols} of ${FNO_UNIVERSE.length} symbols returned history`);
       }
 
-      const results = LAB_STRATEGIES.map((strategy) => {
+      const results: LabStrategyResultDto[] = LAB_STRATEGIES.map((strategy) => {
         const all = trades.get(strategy.id)!;
         const times = all.map((t) => t.entryTime).sort((a, b) => a - b);
         const split = strategy.interval === '1d' ? DAILY_SPLIT : (times[Math.floor(times.length / 2)] ?? now.getTime());
         const verdict = judge(all, split);
+        const isDaily = strategy.interval === '1d';
+        // The intraday history is too short for a portfolio replay to mean anything.
+        const portfolio = isDaily
+          ? simulatePortfolio(all, (symbol, day) => closes.get(symbol)?.get(day), index)
+          : null;
+        if (isDaily && !beatsNifty(portfolio)) {
+          verdict.passed = false;
+          verdict.reasons.push('Did not beat simply holding NIFTY with the same money');
+        }
         return {
           id: strategy.id,
           name: strategy.name,
@@ -126,16 +150,21 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
           rules: strategy.rules,
           splitDate: new Date(split).toISOString().slice(0, 10),
           // Only daily strategies are wired to auto-trade.
-          tradable: verdict.passed && strategy.interval === '1d',
+          tradable: verdict.passed && isDaily,
           ...verdict,
+          years: byYear(all),
+          portfolio,
         };
       });
       const tradable = new Set(results.filter((r) => r.tradable).map((r) => r.id));
+      const current = signals.filter((s) => tradable.has(s.strategyId));
+      const previous = await this.reports.findOne({ key: 'latest' });
       await this.reports.updateOne(
         { key: 'latest' },
-        { $set: { ranAt: now, symbols, results, signals: signals.filter((s) => tradable.has(s.strategyId)) } },
+        { $set: { ranAt: now, symbols, results, signals: current } },
         { upsert: true },
       );
+      if (previous) await this.announce(labNews(previous, { results, signals: current }));
     } catch (err) {
       this.lastError = (err as Error).message;
       this.logger.warn(`Strategy lab run failed: ${this.lastError}`);
@@ -145,10 +174,29 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Tells everyone who has set up alerts, in the app and on their channels. */
+  private async announce(news: Array<{ title: string; message: string }>): Promise<void> {
+    if (news.length === 0 || !this.channels) return;
+    try {
+      const listeners = await this.channels.find({}, { userId: 1 });
+      for (const { userId } of listeners) {
+        for (const item of news) {
+          await this.notifications?.create({ userId, ...item, read: false });
+          await this.messaging?.notify(String(userId), item.title, item.message);
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`Strategy lab alerts failed: ${(err as Error).message}`);
+    }
+  }
+
   /** Recent signals from passed strategies, for auto-trade. */
   async tradableSignals(now = new Date()): Promise<LabSignalDto[]> {
     const doc = await this.reports.findOne({ key: 'latest' });
-    return doc && now.getTime() - doc.ranAt.getTime() <= SIGNAL_MAX_AGE_MS ? doc.signals : [];
+    if (!doc || now.getTime() - doc.ranAt.getTime() > SIGNAL_MAX_AGE_MS) return [];
+    // Checked again here so a report saved under older rules cannot keep trading.
+    const allowed = new Set(doc.results.filter((r) => r.tradable && beatsNifty(r.portfolio)).map((r) => r.id));
+    return doc.signals.filter((s) => allowed.has(s.strategyId));
   }
 
   /** Whether the strategy's own rule says to sell a position now. */

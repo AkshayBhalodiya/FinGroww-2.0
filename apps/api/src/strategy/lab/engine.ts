@@ -19,6 +19,7 @@ export interface LabTrade {
   exitTime: number;
   entry: number;
   exit: number;
+  stop: number;
   /** Net profit after slippage and charges, as a multiple of the money risked. */
   r: number;
   reason: ExitReason;
@@ -85,6 +86,7 @@ export function simulate(
       exitTime: times[exit.index],
       entry,
       exit: exit.price,
+      stop: signal.stop,
       r: netR(entry, exit.price, signal.stop),
       reason: exit.reason,
     });

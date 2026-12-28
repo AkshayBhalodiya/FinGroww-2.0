@@ -53,6 +53,19 @@ export interface LabStatsDto {
   maxDrawdownR: number;
 }
 
+export interface LabPortfolioDto {
+  from: string;
+  capital: number;
+  finalValue: number;
+  cagrPercent: number;
+  maxDrawdownPercent: number;
+  tradesTaken: number;
+  /** The same money left in NIFTY over the same days, without charges or dividends. */
+  niftyFinalValue: number;
+  niftyCagrPercent: number;
+  niftyMaxDrawdownPercent: number;
+}
+
 export interface LabStrategyResultDto {
   id: string;
   name: string;
@@ -67,6 +80,9 @@ export interface LabStrategyResultDto {
   all: LabStatsDto;
   older: LabStatsDto;
   newer: LabStatsDto;
+  years?: Array<{ year: number; trades: number; avgR: number }>;
+  /** Daily strategies only. */
+  portfolio?: LabPortfolioDto | null;
 }
 
 export interface LabSignalDto {

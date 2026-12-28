@@ -1,5 +1,5 @@
 import { OhlcvBar } from '../indicators';
-import { closedBars, latestSignal, marketFilter, ruleExitDue } from './live';
+import { closedBars, lastSessionClose, latestSignal, marketFilter, ruleExitDue } from './live';
 import { LabStrategy } from './strategies';
 
 const DAY = 86_400_000;
@@ -21,6 +21,13 @@ describe('lab live rules', () => {
   it('signals from the last bar with its date', () => {
     expect(latestSignal(belowHundred, [bar(0, 100), bar(1, 120)])).toEqual({ close: 120, stop: 110, barDate: '2026-01-06' });
     expect(latestSignal(belowHundred, [bar(0, 100)])).toBeNull();
+  });
+
+  it('finds the last finished session across a weekend', () => {
+    const weekday = (t: Date) => t.getUTCDay() !== 0 && t.getUTCDay() !== 6;
+    // Monday 2026-01-12 morning: the latest close is Friday's.
+    expect(lastSessionClose(new Date('2026-01-12T04:00:00Z'), weekday)?.toISOString()).toBe('2026-01-09T10:30:00.000Z');
+    expect(lastSessionClose(new Date('2026-01-12T11:00:00Z'), weekday)?.toISOString()).toBe('2026-01-12T10:30:00.000Z');
   });
 
   it('exits on the rule only for bars since entry', () => {

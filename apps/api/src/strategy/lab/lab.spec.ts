@@ -55,7 +55,7 @@ describe('lab judge', () => {
   const trades = (n: number, r: number, year: number): LabTrade[] =>
     Array.from({ length: n }, (_, i) => ({
       symbol: 'X', entryTime: Date.UTC(year, 0, 1) + i * DAY, exitTime: Date.UTC(year, 0, 2) + i * DAY,
-      entry: 100, exit: 100, r, reason: 'TIME' as const,
+      entry: 100, exit: 100, stop: 90, r, reason: 'TIME' as const,
     }));
   const split = Date.UTC(2024, 0, 1);
   const mixed = (year: number, n: number) => [...trades(n, 1.5, year), ...trades(n, -1, year)];

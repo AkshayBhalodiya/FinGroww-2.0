@@ -203,4 +203,50 @@ describe('PaperTradingService ledger (replica set)', () => {
     const pending = await orderModel.find({ accountId: new Types.ObjectId(account.id), status: 'PENDING' }).lean();
     expect(stored?.reservedCash).toBe(round2(pending.reduce((t, o) => t + (o.reservedAmount ?? 0), 0)));
   });
+
+  /** A strategy lab position is bought with a stop and no target, and sold by the strategy's own rule. */
+  it('auto-trade buys a lab signal and sells it when the strategy rule says so', async () => {
+    let exit = false;
+    let price = 1000;
+    const rising = Array.from({ length: 260 }, (_, i) => ({ time: new Date(Date.now() - (261 - i) * 86_400_000), close: 100 + i }));
+    const market = {
+      getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }),
+      getCandles: async () => rising,
+    };
+    const lab = {
+      tradableSignals: async () => [{ strategyId: 'MOMENTUM_6M', strategyName: '6-Month Momentum', symbol: 'RELIANCE', close: 1000, stop: 900, barDate: '2026-01-05' }],
+      exitDue: async () => exit,
+    };
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      market as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5, riskPerTradePercent: 1 }) } as never,
+      undefined,
+      { list: async () => [] } as never,
+      undefined,
+      undefined,
+      lab as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Lab', 100000);
+
+    const first = await bot.runAiAutoTradeCycle(userId, account.id);
+    expect(first.entered).toEqual([expect.objectContaining({ symbol: 'RELIANCE', stopLoss: 900 })]);
+    const buyOrder = await orderModel.findOne({ accountId: new Types.ObjectId(account.id), side: 'BUY' }).lean();
+    expect(buyOrder).toMatchObject({ labStrategy: 'MOMENTUM_6M', stopLoss: 900 });
+
+    // No target: a large rise alone does not sell.
+    price = 1300;
+    expect((await bot.evaluateTrailingExits(userId, account.id)).closed).toEqual([]);
+
+    exit = true;
+    const out = await bot.evaluateTrailingExits(userId, account.id);
+    expect(out.closed).toEqual([expect.objectContaining({ symbol: 'RELIANCE', reason: 'STRATEGY_EXIT' })]);
+
+    // The same signal is not bought twice.
+    exit = false;
+    expect((await bot.runAiAutoTradeCycle(userId, account.id)).entered).toEqual([]);
+  });
 });

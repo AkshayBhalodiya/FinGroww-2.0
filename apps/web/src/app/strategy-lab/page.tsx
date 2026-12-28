@@ -13,6 +13,7 @@ const HORIZONS: Array<[LabStrategyResultDto['horizon'], string]> = [
 const muted = { fontSize: '0.8125rem', color: 'var(--text-secondary)' };
 /** Net result per trade when each trade risks ₹1,000. */
 const perTrade = (r: number) => `${r < 0 ? '−' : '+'}₹${Math.abs(Math.round(r * 1000)).toLocaleString('en-IN')}`;
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 const tone = (r: number) => (r > 0 ? 'var(--bullish)' : 'var(--bearish)');
 
 export default function StrategyLabPage() {
@@ -52,8 +53,8 @@ export default function StrategyLabPage() {
       <div>
         <h1 style={{ marginBottom: 4 }}>Strategy Lab</h1>
         <div style={muted}>
-          Well-known strategies replayed on real prices after charges. Only those that made money in both the older and
-          the newer period are used by auto-trade. Past results do not promise future profit.
+          Well-known strategies replayed on real prices after charges. Auto-trade uses only those that made money in both
+          the older and the newer period and also beat simply holding NIFTY. Past results do not promise future profit.
         </div>
       </div>
       {error && <ErrorState message={error} />}
@@ -119,6 +120,25 @@ export default function StrategyLabPage() {
                           <span>{r.all.trades} trades</span>
                         </div>
                         {!r.passed && <div style={muted}>{r.reasons.join('. ')}</div>}
+                        {r.portfolio && (
+                          <div style={{ fontSize: '0.875rem' }}>
+                            ₹1,00,000 since {r.portfolio.from}: <strong>{rupees(r.portfolio.finalValue)}</strong> ({r.portfolio.cagrPercent}% a
+                            year, worst fall {r.portfolio.maxDrawdownPercent}%) · NIFTY held: {rupees(r.portfolio.niftyFinalValue)} (
+                            {r.portfolio.niftyCagrPercent}% a year, worst fall {r.portfolio.niftyMaxDrawdownPercent}%)
+                          </div>
+                        )}
+                        {r.portfolio && r.portfolio.finalValue < r.portfolio.niftyFinalValue && (
+                          <div style={{ fontSize: '0.8125rem', color: 'var(--bearish)' }}>Made less than simply holding NIFTY.</div>
+                        )}
+                        {r.years && r.years.length > 1 && (
+                          <div style={{ fontSize: '0.8125rem', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                            {r.years.map((y) => (
+                              <span key={y.year} style={{ color: tone(y.avgR) }} title={`${y.trades} trades`}>
+                                {y.year}: {perTrade(y.avgR)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                 </div>
@@ -127,7 +147,8 @@ export default function StrategyLabPage() {
           <div style={muted}>
             Limits of this test: it uses today&apos;s F&amp;O stocks, so companies that fell out are missing and long-term
             results look better than they would have been. It replays one stock at a time and assumes there was cash for
-            every trade.
+            every trade. The ₹1,00,000 figure does limit cash: at most 5 positions, 1% risked per trade, taken in symbol
+            order when there are more signals than room.
           </div>
         </>
       )}

@@ -9,6 +9,7 @@ type Horizon = LabStrategyResultDto['horizon'];
 
 /** Net result per trade when each trade risks ₹1,000. */
 const perTrade = (r: number) => `${r < 0 ? '−' : '+'}₹${Math.abs(Math.round(r * 1000)).toLocaleString('en-IN')}`;
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 const tone = (r: number) => (r > 0 ? colors.bullish : colors.bearish);
 
 export default function StrategyLabScreen() {
@@ -49,7 +50,7 @@ export default function StrategyLabScreen() {
   return (
     <Screen onRefresh={load}>
       <SignInGate signedIn={signedIn} what="the Strategy Lab">
-        <Card title="Strategy Lab" subtitle="Real prices, after charges. Only strategies that made money in both periods are auto-traded. Past results do not promise future profit.">
+        <Card title="Strategy Lab" subtitle="Real prices, after charges. Auto-trade uses only those that made money in both periods and beat holding NIFTY. Past results do not promise future profit.">
           {error ? <Notice tone="error">{error}</Notice> : null}
           {data?.error ? <Notice tone="error">{data.error}</Notice> : null}
           <Muted>{data?.ranAt ? `Last run ${dateTime(data.ranAt)} on ${data.symbols} stocks` : 'Not run yet. It takes a few minutes.'}</Muted>
@@ -93,6 +94,25 @@ export default function StrategyLabScreen() {
                     ]}
                   />
                   {!r.passed ? <Muted>{r.reasons.join('. ')}</Muted> : null}
+                  {r.portfolio ? (
+                    <>
+                      <Strong>₹1,00,000 since {r.portfolio.from}</Strong>
+                      <Metrics
+                        items={[
+                          { label: 'This strategy', value: rupees(r.portfolio.finalValue) },
+                          { label: 'NIFTY held', value: rupees(r.portfolio.niftyFinalValue) },
+                          { label: 'Worst fall', value: `${r.portfolio.maxDrawdownPercent}%` },
+                          { label: 'NIFTY worst', value: `${r.portfolio.niftyMaxDrawdownPercent}%` },
+                        ]}
+                      />
+                    </>
+                  ) : null}
+                  {r.portfolio && r.portfolio.finalValue < r.portfolio.niftyFinalValue ? (
+                    <Muted color={colors.bearish}>Made less than simply holding NIFTY.</Muted>
+                  ) : null}
+                  {r.years && r.years.length > 1 ? (
+                    <Muted>{r.years.map((y) => `${y.year} ${perTrade(y.avgR)}`).join('  ·  ')}</Muted>
+                  ) : null}
                 </Card>
               ))}
             <Muted>
