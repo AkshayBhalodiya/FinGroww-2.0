@@ -84,6 +84,7 @@ export default function StrategyLabScreen() {
                 <Card key={r.id} title={r.name} subtitle={r.rules}>
                   <Strong color={r.passed ? colors.bullish : colors.bearish}>
                     {r.tradable ? 'Passed · in auto-trade' : r.passed ? 'Passed' : 'Not proven'}
+                    {r.id === 'AI_SCANNER' ? ' · auto-trade still uses it' : ''}
                   </Strong>
                   <Metrics
                     items={[

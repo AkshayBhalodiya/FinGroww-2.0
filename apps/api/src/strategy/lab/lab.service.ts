@@ -14,6 +14,8 @@ import { judge, LabTrade, simulate } from './engine';
 import { closedBars, istDate, lastSessionClose, latestSignal, marketFilter, ruleExitDue } from './live';
 import { beatsNifty, byYear, simulatePortfolio } from './portfolio';
 import { labNews } from './news';
+import { indexRegimes, replayScanner, SCANNER_ROW } from './scanner-replay';
+import { BreakoutStrategyService } from '../breakout-strategy.service';
 import { LAB_STRATEGIES } from './strategies';
 
 const DAY_MS = 86_400_000;
@@ -43,6 +45,7 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
     @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
     @Optional() @InjectModel(UserChannel.name) private readonly channels?: Model<UserChannelDocument>,
     @Optional() private readonly messaging?: MessagingService,
+    @Optional() private readonly scanner?: BreakoutStrategyService,
   ) {}
 
   onModuleInit(): void {
@@ -93,6 +96,8 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
       const allow = marketFilter(index);
       const trades = new Map<string, LabTrade[]>(LAB_STRATEGIES.map((s) => [s.id, []]));
       const signals: LabSignalDto[] = [];
+      const regimes = indexRegimes(index);
+      if (this.scanner) trades.set(SCANNER_ROW.id, []);
       const lastIndexDay = latestSignalDay(index);
       let symbols = 0;
       /** Daily closes by symbol and day, to value open positions in the portfolio replay. */
@@ -108,6 +113,9 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
             if (daily.length === 0) return;
             symbols += 1;
             closes.set(symbol, new Map(daily.map((b) => [istDate(Date.parse(b.openTime)), b.close])));
+            // The replay is CPU work: let API requests in between symbols.
+            await new Promise((resolve) => setImmediate(resolve));
+            if (this.scanner) trades.get(SCANNER_ROW.id)!.push(...replayScanner(this.scanner, daily, symbol, regimes, allow));
             for (const strategy of LAB_STRATEGIES) {
               const isDaily = strategy.interval === '1d';
               const bars = isDaily ? daily : intraday;
@@ -129,7 +137,8 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
         throw new ServiceUnavailableException(`Only ${symbols} of ${FNO_UNIVERSE.length} symbols returned history`);
       }
 
-      const results: LabStrategyResultDto[] = LAB_STRATEGIES.map((strategy) => {
+      const rows = [...LAB_STRATEGIES, ...(this.scanner ? [{ ...SCANNER_ROW, interval: '1d' as const }] : [])];
+      const results: LabStrategyResultDto[] = rows.map((strategy) => {
         const all = trades.get(strategy.id)!;
         const times = all.map((t) => t.entryTime).sort((a, b) => a - b);
         const split = strategy.interval === '1d' ? DAILY_SPLIT : (times[Math.floor(times.length / 2)] ?? now.getTime());
@@ -150,7 +159,8 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
           rules: strategy.rules,
           splitDate: new Date(split).toISOString().slice(0, 10),
           // Only daily strategies are wired to auto-trade.
-          tradable: verdict.passed && isDaily,
+          // The scanner row is a report card: auto-trade takes its setups from the trade desk, not from here.
+          tradable: verdict.passed && isDaily && strategy.id !== SCANNER_ROW.id,
           ...verdict,
           years: byYear(all),
           portfolio,

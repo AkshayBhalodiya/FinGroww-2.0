@@ -32,7 +32,7 @@ export function simulatePortfolio(
   index: OhlcvBar[],
 ): LabPortfolioDto | null {
   if (trades.length === 0) return null;
-  const queue = [...trades].sort((a, b) => a.entryTime - b.entryTime || a.symbol.localeCompare(b.symbol));
+  const queue = [...trades].sort((a, b) => a.entryTime - b.entryTime || (b.priority ?? 0) - (a.priority ?? 0) || a.symbol.localeCompare(b.symbol));
   const firstDay = istDate(queue[0].entryTime);
   const days = index.map((b) => ({ day: istDate(Date.parse(b.openTime)), close: b.close })).filter((d) => d.day >= firstDay);
   if (days.length < 2) return null;

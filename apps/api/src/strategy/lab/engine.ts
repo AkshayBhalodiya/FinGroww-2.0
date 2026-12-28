@@ -20,6 +20,8 @@ export interface LabTrade {
   entry: number;
   exit: number;
   stop: number;
+  /** Higher is bought first when several signals share a day. */
+  priority?: number;
   /** Net profit after slippage and charges, as a multiple of the money risked. */
   r: number;
   reason: ExitReason;
@@ -28,7 +30,7 @@ export interface LabTrade {
 const istDay = (ms: number) => Math.floor((ms + IST_MS) / 86_400_000);
 const istMinute = (ms: number) => Math.floor(((ms + IST_MS) % 86_400_000) / 60_000);
 
-function netR(entry: number, exit: number, stop: number): number {
+export function netR(entry: number, exit: number, stop: number): number {
   const risk = entry - stop;
   const quantity = Math.max(1, Math.floor(Math.min(RISK_PER_TRADE / risk, MAX_POSITION_VALUE / entry)));
   const pnl = computeFill(SetupDirection.BUY, entry, quantity).cashDelta + computeFill(SetupDirection.SELL, exit, quantity).cashDelta;

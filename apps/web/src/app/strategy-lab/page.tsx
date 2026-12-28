@@ -107,6 +107,7 @@ export default function StrategyLabPage() {
                           <strong>{r.name}</strong>
                           <span style={{ fontWeight: 500, color: r.passed ? 'var(--bullish)' : 'var(--bearish)' }}>
                             {r.tradable ? 'Passed · in auto-trade' : r.passed ? 'Passed' : 'Not proven'}
+                            {r.id === 'AI_SCANNER' && ' · auto-trade still uses it'}
                           </span>
                         </div>
                         <div style={muted}>{r.rules}</div>

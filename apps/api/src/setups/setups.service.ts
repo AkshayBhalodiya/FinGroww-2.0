@@ -13,6 +13,7 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { buildDeterministicSignalKey, validateMarketCandles } from '../market-data/candle-validator';
 import { FNO_UNIVERSE } from '../market-overview/fno-universe';
 import { BreakoutStrategyService } from '../strategy/breakout-strategy.service';
+import { CandidateCheck, PrecomputedSetup, ScanBar, ScanMode, verifyCandidate } from './verify-candidate';
 import { detectMarketRegime, TrendRegime } from '../strategy/market-regime.engine';
 import { OhlcvBar } from '../strategy/indicators';
 import { HistoricalBacktestReport, runHistoricalBacktest, SignalEvaluatorFn } from '../strategy/historical-backtest.engine';
@@ -492,74 +493,12 @@ export class SetupsService implements OnModuleInit {
   }
 
   private verifyCandidateHistory(
-    mappedBars: Array<{ openTime: string; open: number; high: number; low: number; close: number; volume: number; isClosed: boolean }>,
+    mappedBars: ScanBar[],
     symbol: string,
-    mode: 'DIRECTIONAL' | 'SWING' | 'POSITIONAL',
-    precomputedEval?: { direction: SetupDirection; entryZone: { min: number; max: number }; stopLoss: number; targets: number[] } | null,
-  ): {
-    passed: boolean;
-    status: 'VERIFIED' | 'LOW_PROBABILITY' | 'INSUFFICIENT_EVIDENCE';
-    wins: number;
-    losses: number;
-    winRate: number | null;
-    confirmed: boolean;
-    report?: HistoricalBacktestReport;
-  } {
-    const closedOnly = mappedBars.filter((b) => b.isClosed !== false);
-    const len = closedOnly.length;
-    if (len < 60) {
-      return { passed: false, status: 'INSUFFICIENT_EVIDENCE', wins: 0, losses: 0, winRate: null, confirmed: false };
-    }
-
-    // 1) Preserve existing two-bar entry confirmation on latest closed candles
-    const last = closedOnly[len - 1];
-    const prev = closedOnly[len - 2];
-    const currEval =
-      precomputedEval !== undefined
-        ? precomputedEval
-        : mode === 'DIRECTIONAL'
-          ? this.strategy!.evaluateDirectionalSetup(closedOnly, symbol)
-          : mode === 'SWING'
-            ? this.strategy!.evaluateSwingSetup(closedOnly, symbol)
-            : this.strategy!.evaluatePositionalSetup(closedOnly, symbol);
-    if (!currEval) {
-      return { passed: false, status: 'INSUFFICIENT_EVIDENCE', wins: 0, losses: 0, winRate: null, confirmed: false };
-    }
-
-    const confirmed =
-      currEval.direction === SetupDirection.BUY
-        ? last.close > last.open && last.close >= prev.close
-        : last.close < last.open && last.close <= prev.close;
-    if (!confirmed) {
-      return { passed: false, status: 'INSUFFICIENT_EVIDENCE', wins: 0, losses: 0, winRate: null, confirmed: false };
-    }
-
-    // 2) Realistic historical backtest with costs, slippage, gap-through stops, drawdown, and walk-forward
-    const evaluator: SignalEvaluatorFn = (slice: OhlcvBar[]) =>
-      mode === 'DIRECTIONAL'
-        ? this.strategy!.evaluateDirectionalSetup(slice, symbol)
-        : mode === 'SWING'
-          ? this.strategy!.evaluateSwingSetup(slice, symbol)
-          : this.strategy!.evaluatePositionalSetup(slice, symbol);
-
-    const report = runHistoricalBacktest(closedOnly, evaluator, {
-      minWarmupBars: mode === 'POSITIONAL' ? 102 : 52,
-      config: {
-        lookbackBars: 75,
-        stepBars: mode === 'POSITIONAL' ? 8 : 5,
-        holdWindowBars: mode === 'POSITIONAL' ? 25 : 15,
-      },
-    });
-
-    return {
-      passed: report.passed,
-      status: report.verdict,
-      wins: report.overall.wins,
-      losses: report.overall.losses,
-      winRate: report.verdict === 'INSUFFICIENT_EVIDENCE' ? null : report.overall.winRatePercent,
-      confirmed: true,
-      report,
-    };
+    mode: ScanMode,
+    precomputedEval?: PrecomputedSetup,
+  ): CandidateCheck {
+    return verifyCandidate(this.strategy!, mappedBars, symbol, mode, precomputedEval);
   }
 
   async scanLiveSetups(): Promise<{
