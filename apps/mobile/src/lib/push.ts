@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
-import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { isRunningInExpoGo } from 'expo';
+import Constants from 'expo-constants';
 import { mobileApiClient } from './secure-api';
 
 declare const require: (name: string) => unknown;
@@ -24,11 +25,9 @@ function loadNotifications(): NotificationsModule {
   }
 }
 
-const inExpoGo = () => Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
-
 /** Without a handler, a message that arrives while the app is open is not shown. */
 export function showPushWhileOpen(): void {
-  if (Platform.OS === 'web' || inExpoGo()) return;
+  if (Platform.OS === 'web' || isRunningInExpoGo()) return;
   try {
     loadNotifications().setNotificationHandler({
       handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
@@ -44,7 +43,7 @@ export function showPushWhileOpen(): void {
  */
 export async function enablePush(): Promise<string> {
   if (Platform.OS === 'web') throw new Error('Push notifications work on a phone, not in the web preview.');
-  if (inExpoGo()) {
+  if (isRunningInExpoGo()) {
     throw new Error('Expo Go cannot receive push notifications. Install the app build to use them.');
   }
   const projectId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
