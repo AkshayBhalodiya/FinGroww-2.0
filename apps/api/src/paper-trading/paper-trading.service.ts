@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupCategory, SetupDirection } from '@atp/types';
+import { DataFreshness, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
@@ -71,6 +71,27 @@ export interface AutoTradeCycleResult {
   exits: { checked: number; updatedStops: number; closed: number };
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
+}
+
+function setupReason(
+  setup: { strategyType: string; score: number; timeframe: string; rationale: string[] },
+  extra: string[],
+): PaperEntryReason {
+  return {
+    strategy: setup.strategyType,
+    score: setup.score,
+    timeframe: setup.timeframe,
+    points: [...(setup.rationale ?? []), ...extra],
+  };
+}
+
+function labReason(strategyId: string, ltp: number): PaperEntryReason {
+  const strategy = LAB_STRATEGIES.find((s) => s.id === strategyId);
+  return {
+    strategy: strategy?.name ?? strategyId,
+    timeframe: strategy?.interval,
+    points: [...(strategy ? [strategy.rules] : []), `Bought at about ₹${ltp}`],
+  };
 }
 
 @Injectable()
@@ -180,6 +201,7 @@ export class PaperTradingService {
       trailTarget: doc.trailTarget,
       trailingSl: doc.trailingSl,
       exitReason: doc.exitReason,
+      why: doc.entryReason,
       status: doc.status,
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
@@ -340,6 +362,7 @@ export class PaperTradingService {
       trailingSl?: boolean;
       exitReason?: string;
       labStrategy?: string;
+      entryReason?: PaperEntryReason;
     },
   ): Promise<PaperOrderDto> {
     this.assertMarketOpen();
@@ -484,6 +507,7 @@ export class PaperTradingService {
               trailingSl: Boolean(payload.trailingSl),
               exitReason: payload.exitReason,
               labStrategy: payload.labStrategy,
+              entryReason: payload.entryReason,
               status: isMarket ? 'FILLED' : 'PENDING',
               reservedAmount: isMarket ? 0 : reservedCash || reservedUnits,
             },
@@ -638,7 +662,25 @@ export class PaperTradingService {
       filter.accountId = new Types.ObjectId(accountId);
     }
     const docs = await this.orderModel.find(filter).sort({ createdAt: -1 });
-    return docs.map((d) => this.toOrderDto(d));
+    return this.withSetupReasons(docs.map((d) => this.toOrderDto(d)), docs);
+  }
+
+  /** Auto buys made before the reason was saved on the order still point to their setup. */
+  private async withSetupReasons(dtos: PaperOrderDto[], docs: PaperOrderDocument[]): Promise<PaperOrderDto[]> {
+    if (!this.setupModel) return dtos;
+    const setupIds = docs.map((d) =>
+      d.side === SetupDirection.BUY && !d.entryReason && !d.labStrategy && d.clientOrderId?.startsWith('auto-')
+        ? d.clientOrderId.split('-').pop()
+        : undefined,
+    );
+    const wanted = setupIds.filter((id): id is string => Boolean(id && Types.ObjectId.isValid(id)));
+    if (wanted.length === 0) return dtos;
+    const setups = await this.setupModel.find({ _id: { $in: wanted } });
+    const byId = new Map(setups.map((s) => [String(s._id), s]));
+    return dtos.map((dto, i) => {
+      const setup = byId.get(setupIds[i] ?? '');
+      return setup ? { ...dto, why: setupReason(setup, []) } : dto;
+    });
   }
 
   async cancelOrder(userId: string, orderId: string): Promise<PaperOrderDto> {
@@ -969,6 +1011,9 @@ export class PaperTradingService {
           targetPrice: plan.target,
           trailTarget: plan.trailTarget,
           trailingSl: true,
+          entryReason: setupReason(setup, [
+            `Price ₹${ltp} was inside the buy zone ₹${setup.entryZone.min} to ₹${setup.entryZone.max}`,
+          ]),
         });
         openSymbols.add(sym);
         availableSlots -= 1;
@@ -1023,6 +1068,7 @@ export class PaperTradingService {
           clientOrderId,
           stopLoss: plan.stopLoss,
           labStrategy: signal.strategyId,
+          entryReason: labReason(signal.strategyId, ltp),
         });
         openSymbols.add(sym);
         availableSlots -= 1;
@@ -1148,6 +1194,16 @@ export class PaperTradingService {
             stopLoss: plan.stopLoss,
             targetPrice: plan.target,
             trailingSl: true,
+            entryReason: {
+              ...setupReason(setup, [
+                `${name} was ${round2(spot.price)}, inside the setup zone ${setup.entryZone.min} to ${setup.entryZone.max}`,
+                kind === 'FUTURE'
+                  ? 'Bullish signal, so it bought the future. Stop and target follow the index levels'
+                  : `${bullish ? 'Bullish signal, so it bought a Call' : 'Bearish signal, so it bought a Put'}. Stop is ${OPTION_STOP * 100}% below the premium paid, target ${OPTION_TARGET * 100}% above it`,
+              ]),
+              underlying: name,
+              underlyingPrice: round2(spot.price),
+            },
           });
           entered.push({
             symbol,

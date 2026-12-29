@@ -1,6 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
-import { SetupDirection } from '@atp/types';
+import { PaperEntryReason, SetupDirection } from '@atp/types';
 
 export type PaperOrderDocument = HydratedDocument<PaperOrder>;
 
@@ -57,6 +57,10 @@ export class PaperOrder {
   /** Strategy lab id on a BUY whose exit follows that strategy's rule instead of a target. */
   @Prop()
   labStrategy?: string;
+
+  /** Snapshot of why the AI bought, so later rescans cannot change it. */
+  @Prop({ type: Object })
+  entryReason?: PaperEntryReason;
 
   /** Cash reserved (BUY LIMIT) or units reserved (SELL LIMIT); undefined on orders created before Task 5. */
   @Prop()

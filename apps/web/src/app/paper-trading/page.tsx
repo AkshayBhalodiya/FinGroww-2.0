@@ -1,10 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { io } from 'socket.io-client';
 import {
-  ArrowUpRight,
   CheckCircle2,
   Download,
   Plus,
@@ -12,7 +10,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem } from '@atp/types';
+import { AutoTradeResult, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem, pairPaperTrades, paperSymbolLabel } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
@@ -20,6 +18,7 @@ import { BarList, SplitBar } from '../../components/ui/Charts';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
 import { PaperPerformance } from '../../components/PaperPerformance';
+import { ClosedTrades, HoldingCard, HoldingView } from '../../components/paper/TradeViews';
 
 const fieldStyle: React.CSSProperties = {
   height: 36,
@@ -52,7 +51,7 @@ export default function PaperTradingPage() {
   const [aiSetups, setAiSetups] = useState<SetupItem[]>([]);
   const [aiExitStatus, setAiExitStatus] = useState<string | null>(null);
   const [autoTradeEnabled, setAutoTradeEnabled] = useState(true);
-  const [autoTradeLog, setAutoTradeLog] = useState<string | null>(null);
+  const [lastRun, setLastRun] = useState<(AutoTradeResult & { at: string }) | null>(null);
   const [priceTouched, setPriceTouched] = useState(false);
   const [showNewAccount, setShowNewAccount] = useState(false);
   const [newAccName, setNewAccName] = useState('Intraday Desk');
@@ -347,9 +346,7 @@ export default function PaperTradingPage() {
       if (d.entered.length > 0 || d.exits.closed > 0 || d.exits.updatedStops > 0) {
         await loadAccountData(accountId);
       }
-      setAutoTradeLog(
-        `Scanned ${d.scanned} F&O stocks · Entered ${d.entered.length} (${d.entered.map((e) => `${e.symbol} x${e.quantity}`).join(', ') || 'none'}) · Exits: ${d.exits.updatedStops} trail SL, ${d.exits.closed} closed · Skipped ${d.skipped.length}${d.skipped.length ? ` (${d.skipped.slice(0, 3).map((s) => `${s.symbol}: ${s.reason}`).join('; ')})` : ''}`,
-      );
+      setLastRun({ ...d, at: new Date().toLocaleTimeString('en-IN') });
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -461,27 +458,35 @@ export default function PaperTradingPage() {
     }
   }
 
-  // Live unrealized MTM calculations + active SL/Target from latest FILLED BUY order
+  const { holdings, closed } = useMemo(() => pairPaperTrades(orders), [orders]);
+
+  // Open positions with the live price, the money put in, and the reason for the buy.
   const positionSnapshots = useMemo(() => {
-    return positions.map((p) => {
-      const live = livePriceMap.get(p.symbol.toUpperCase());
-      const ltp = p.lastPrice ?? live?.price ?? p.averagePrice;
-      const unrealizedPnl = Math.round((ltp - p.averagePrice) * p.quantity * 100) / 100;
-      const marketValue = p.marketValue ?? Math.round(ltp * p.quantity * 100) / 100;
-      const returnPct = p.averagePrice > 0 ? Math.round(((ltp - p.averagePrice) / p.averagePrice) * 10000) / 100 : 0;
-      const latestBuy = orders.find((o) => o.symbol === p.symbol && o.side === SetupDirection.BUY && o.status === 'FILLED');
-      return {
-        ...p,
-        ltp,
-        unrealizedPnl,
-        marketValue,
-        returnPct,
-        stopLoss: latestBuy?.stopLoss,
-        targetPrice: latestBuy?.targetPrice,
-        trailingSl: latestBuy?.trailingSl,
-      };
-    });
-  }, [positions, livePriceMap, orders]);
+    return positions
+      .filter((p) => p.quantity > 0)
+      .map((p) => {
+        const live = livePriceMap.get(p.symbol.toUpperCase());
+        const ltp = p.lastPrice ?? live?.price ?? p.averagePrice;
+        const unrealizedPnl = Math.round((ltp - p.averagePrice) * p.quantity * 100) / 100;
+        const marketValue = p.marketValue ?? Math.round(ltp * p.quantity * 100) / 100;
+        const holding = holdings.find((h) => h.symbol === p.symbol);
+        const view: HoldingView = {
+          symbol: p.symbol,
+          quantity: p.quantity,
+          averagePrice: p.averagePrice,
+          openedAt: holding?.openedAt ?? new Date().toISOString(),
+          buyCharges: holding?.buyCharges ?? 0,
+          stopLoss: holding?.stopLoss,
+          targetPrice: holding?.targetPrice,
+          trailingSl: holding?.trailingSl,
+          why: holding?.why,
+          ltp,
+          invested: Math.round((marketValue - unrealizedPnl) * 100) / 100,
+          underlyingNow: holding?.why?.underlying ? livePriceMap.get(holding.why.underlying)?.price : undefined,
+        };
+        return { ...view, unrealizedPnl, marketValue };
+      });
+  }, [positions, holdings, livePriceMap]);
 
   const totalUnrealizedPnl = useMemo(
     () => Math.round(positionSnapshots.reduce((a, p) => a + p.unrealizedPnl, 0) * 100) / 100,
@@ -494,7 +499,7 @@ export default function PaperTradingPage() {
   const totalEquity = account ? Math.round((account.cashBalance + totalMarketValue) * 100) / 100 : 0;
 
   return (
-    <div style={{ display: 'grid', gap: 24 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 24 }}>
       <div
         style={{
           display: 'flex',
@@ -676,9 +681,30 @@ export default function PaperTradingPage() {
               </span>
             </div>
           )}
-          {autoTradeLog && (
-            <div style={{ color: 'var(--bullish)', fontSize: '0.75rem' }} className="tabular-nums">
-              {autoTradeLog}
+          {account && (
+            <div style={{ color: 'var(--text-secondary)' }}>
+              {(account.autoSizing ?? 'BALANCE') === 'BALANCE'
+                ? 'AI can use up to 25% of your money in one trade and keeps buying while there is cash and a signal.'
+                : 'AI buys only as much as your per-trade risk limit allows. A large index lot may be skipped.'}
+            </div>
+          )}
+          {lastRun && (
+            <div style={{ display: 'grid', gap: 4, borderTop: '1px solid var(--border-subtle)', paddingTop: 8 }} className="tabular-nums">
+              <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                Last AI check {lastRun.at}: {lastRun.entered.length ? `bought ${lastRun.entered.length}` : 'bought nothing'}
+                {lastRun.exits.closed ? `, sold ${lastRun.exits.closed}` : ''}
+                {lastRun.exits.updatedStops ? `, raised ${lastRun.exits.updatedStops} stop loss` : ''}
+              </span>
+              {lastRun.entered.map((e) => (
+                <span key={e.symbol} style={{ color: 'var(--bullish)' }}>
+                  Bought {paperSymbolLabel(e.symbol)}: {e.quantity} qty at ₹{e.fillPrice.toLocaleString('en-IN')}
+                </span>
+              ))}
+              {lastRun.skipped.slice(0, 5).map((k) => (
+                <span key={`${k.symbol}-${k.reason}`} style={{ color: 'var(--text-secondary)' }}>
+                  Not bought: {k.symbol}. {k.reason}
+                </span>
+              ))}
             </div>
           )}
         </div>
@@ -822,7 +848,52 @@ export default function PaperTradingPage() {
             ))}
           </div>
 
-          <Card title="Order ticket" subtitle="Simulate Market or Limit orders using live quotes">
+          <Card title="What you hold now" subtitle="Money used, price now, where it will sell, and why AI bought it">
+            {positionSnapshots.length === 0 ? (
+              <EmptyState title="Nothing bought right now" description="AI buys when it finds a setup during market hours. You can also buy yourself below." />
+            ) : (
+              <div style={{ display: 'grid', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    disabled={working || (marketStatus !== null && !marketStatus.open)}
+                    onClick={() => void onEvaluateAiExits()}
+                    style={{
+                      height: 32,
+                      padding: '0 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-subtle)',
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                    }}
+                  >
+                    Check stop loss / target now
+                  </button>
+                </div>
+                {aiExitStatus && <div style={{ fontSize: '0.8125rem', color: 'var(--bullish)' }}>{aiExitStatus}</div>}
+                {positionSnapshots.map((position) => (
+                  <HoldingCard
+                    key={position.symbol}
+                    h={position}
+                    closeDisabled={working || (marketStatus !== null && !marketStatus.open)}
+                    onClose={() => void onClosePosition(position.symbol)}
+                  />
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card title="Profit and loss" subtitle="Each finished trade, day by day">
+            {closed.length === 0 ? (
+              <EmptyState title="No finished trades yet" description="When something is sold, its profit or loss shows here." />
+            ) : (
+              <ClosedTrades trades={closed} />
+            )}
+          </Card>
+
+          <Card title="Buy or sell yourself" subtitle="Practice order with virtual money">
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -1095,12 +1166,6 @@ export default function PaperTradingPage() {
                   </select>
                 )}
               </div>
-              {aiExitStatus && (
-                <div style={{ padding: '8px 12px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem', color: 'var(--bullish)' }}>
-                  {aiExitStatus}
-                </div>
-              )}
-
               {reconcileInfo && (
                 <div
                   className="tabular-nums"
@@ -1132,115 +1197,7 @@ export default function PaperTradingPage() {
             </form>
           </Card>
 
-          <Card title="Open simulated positions" subtitle="Live MTM unrealized P&L, AI Trailing SL, and targets">
-            {positionSnapshots.length === 0 ? (
-              <EmptyState title="No positions yet" description="Simulate a buy order above to start your paper portfolio." />
-            ) : (
-              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    type="button"
-                    disabled={working || (marketStatus !== null && !marketStatus.open)}
-                    onClick={() => void onEvaluateAiExits()}
-                    style={{
-                      height: 32,
-                      padding: '0 12px',
-                      borderRadius: 6,
-                      border: '1px solid var(--border-subtle)',
-                      backgroundColor: 'var(--bg-elevated)',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.75rem',
-                      fontWeight: 500,
-                    }}
-                  >
-                    Check AI Trailing SL / Targets
-                  </button>
-                </div>
-                {positionSnapshots.map((position) => (
-                  <div
-                    key={position.symbol}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 12,
-                      flexWrap: 'wrap',
-                      padding: '12px 16px',
-                      borderRadius: 8,
-                      backgroundColor: 'var(--bg-elevated)',
-                      border: '1px solid var(--border-subtle)',
-                      fontSize: '0.8125rem',
-                    }}
-                  >
-                    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 500, fontSize: '0.9375rem', color: 'var(--text-primary)' }}>
-                        {position.symbol}
-                      </span>
-                      <span style={{ color: 'var(--text-secondary)' }}>
-                        Qty {position.quantity} · Avg ₹{position.averagePrice.toLocaleString('en-IN')} · LTP ₹{position.ltp.toLocaleString('en-IN')}
-                      </span>
-                      <span style={{ color: position.unrealizedPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
-                        MTM {position.unrealizedPnl >= 0 ? '+' : '−'}₹{Math.abs(position.unrealizedPnl).toLocaleString('en-IN')} ({position.returnPct >= 0 ? '+' : ''}{position.returnPct}%)
-                      </span>
-                      {(position.stopLoss || position.targetPrice) && (
-                        <span style={{ color: 'var(--text-secondary)' }}>
-                          {position.stopLoss ? `SL ₹${position.stopLoss}` : ''}
-                          {position.stopLoss && position.targetPrice ? ' · ' : ''}
-                          {position.targetPrice ? `Target ₹${position.targetPrice}` : ''}
-                          {position.trailingSl ? ' (AI Trail)' : ''}
-                        </span>
-                      )}
-                      <span style={{ color: 'var(--text-muted)' }}>
-                        Realized ₹{position.realizedPnl.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <Link
-                        href={`/chart/${encodeURIComponent(position.symbol.replace(/-\d{8}.*$/, ''))}`}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          height: 32,
-                          padding: '0 10px',
-                          borderRadius: 6,
-                          border: '1px solid var(--border-subtle)',
-                          color: 'var(--text-secondary)',
-                          textDecoration: 'none',
-                          fontSize: '0.75rem',
-                        }}
-                      >
-                        Chart
-                        <ArrowUpRight size={14} strokeWidth={1.5} />
-                      </Link>
-                      {position.quantity > 0 && (
-                        <button
-                          type="button"
-                          disabled={working || (marketStatus !== null && !marketStatus.open)}
-                          title={marketStatus && !marketStatus.open ? marketStatus.reason : 'Close at live server price'}
-                          onClick={() => void onClosePosition(position.symbol)}
-                          style={{
-                            height: 32,
-                            padding: '0 12px',
-                            borderRadius: 6,
-                            border: 'none',
-                            backgroundColor: 'var(--bearish)',
-                            color: '#fff',
-                            fontWeight: 500,
-                            fontSize: '0.75rem',
-                          }}
-                        >
-                          Close at market
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          <Card title="Trade & order history" subtitle="Full timestamped history with entry, SL/Target, charges, and exit reason">
+          <Card title="All orders" subtitle="Every buy and sell order">
             {orders.length === 0 ? (
               <EmptyState title="No orders yet" description="Your simulated orders will appear here." />
             ) : (
@@ -1325,8 +1282,8 @@ export default function PaperTradingPage() {
                     </div>
                     <SplitBar
                       parts={[
-                        { label: 'Cash ₹' + Math.round(account.cashBalance).toLocaleString('en-IN'), value: Math.max(account.cashBalance, 0), color: colors.info },
-                        { label: 'Invested ₹' + Math.round(invested).toLocaleString('en-IN'), value: invested, color: colors.brandPrimary },
+                        { label: 'Cash ₹' + Math.round(account.cashBalance).toLocaleString('en-IN'), value: Math.round(Math.max(account.cashBalance, 0)), color: colors.info },
+                        { label: 'Invested ₹' + Math.round(invested).toLocaleString('en-IN'), value: Math.round(invested), color: colors.brandPrimary },
                       ]}
                     />
                   </div>

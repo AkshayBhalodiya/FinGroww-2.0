@@ -16,6 +16,17 @@ export interface PaperAccountDto {
   createdAt: string;
 }
 
+/** Why the AI bought, saved at the moment of the buy. */
+export interface PaperEntryReason {
+  strategy: string;
+  score?: number;
+  timeframe?: string;
+  points: string[];
+  /** Index level when an option or future was bought. */
+  underlying?: string;
+  underlyingPrice?: number;
+}
+
 export interface PaperOrderDto {
   id: string;
   accountId: string;
@@ -32,6 +43,7 @@ export interface PaperOrderDto {
   trailTarget?: number;
   trailingSl?: boolean;
   exitReason?: string;
+  why?: PaperEntryReason;
   status: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
   label: 'SIMULATED';
   createdAt: string;
@@ -141,4 +153,11 @@ export interface StressScenarioResultDto {
   projectedImpact: number;
   projectedImpactPercent: number;
   note: string;
+}
+
+export interface AutoTradeResult {
+  scanned: number;
+  exits: { checked: number; updatedStops: number; closed: number };
+  entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
+  skipped: Array<{ symbol: string; reason: string }>;
 }
