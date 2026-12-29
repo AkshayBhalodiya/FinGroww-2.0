@@ -64,6 +64,12 @@ describe('evaluateSetup', () => {
     expect(run([bar(1, 998, 1006)], minutes(22 * 24 * 60)).status).toBe(SetupStatus.EXPIRED);
   });
 
+  it('does not call a split or bonus a failure', () => {
+    const res = run([bar(1, 998, 1006), bar(2, 495, 505)]);
+    expect(res.status).toBe(SetupStatus.EXPIRED);
+    expect(res.reason).toContain('split or bonus');
+  });
+
   it('mirrors the levels for a sell setup', () => {
     const sell = { ...buy, direction: SetupDirection.SELL, stopLoss: 1030, targets: [955] };
     expect(run([bar(1, 998, 1006), bar(2, 950, 997)], minutes(120), sell).status).toBe(SetupStatus.TARGET_1_REACHED);

@@ -2,6 +2,14 @@
 import type { PaperEntryReason, PaperOrderDto } from './phase3';
 import { SetupDirection } from './trading';
 
+/**
+ * A share price this far under the stop is almost always a split or bonus that changed the share count, not a
+ * fall anyone could have traded. Smaller ratios (such as a 1 for 5 bonus) cannot be told apart from a fall.
+ */
+export function looksLikeCorporateAction(price: number, stopLoss: number): boolean {
+  return price > 0 && price < stopLoss * 0.7;
+}
+
 export interface PaperHolding {
   symbol: string;
   quantity: number;

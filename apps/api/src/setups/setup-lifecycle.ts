@@ -2,7 +2,7 @@
  * Where a published setup stands, worked out from the bars since it was published. Pure and repeatable, so a
  * server that was asleep catches up on its next run.
  */
-import { SetupCategory, SetupDirection, SetupStatus } from '@atp/types';
+import { SetupCategory, SetupDirection, SetupStatus, looksLikeCorporateAction } from '@atp/types';
 
 export interface LifecycleSetup {
   direction: SetupDirection;
@@ -70,6 +70,9 @@ export function evaluateSetup(setup: LifecycleSetup, bars: LifecycleBar[], now: 
       } else continue;
     }
     if (b.time.getTime() - activatedAt.getTime() > holdDays * DAY_MS) break;
+    if (buy && looksLikeCorporateAction(b.high, setup.stopLoss)) {
+      return close(SetupStatus.EXPIRED, b.time, 'Price changed too sharply to judge: possible split or bonus');
+    }
     // The stop is checked first: within one bar the order of prices is unknown.
     if (low <= stop) return close(SetupStatus.STOP_REACHED, b.time, `Failed: price hit the stop ₹${setup.stopLoss}`);
     // On the entry bar the high may have come before the entry.

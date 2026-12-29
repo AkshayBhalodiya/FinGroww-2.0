@@ -620,6 +620,17 @@ describe('PaperTradingService', () => {
       expect(res.closed.map((c) => c.symbol)).toEqual(['RELIANCE']);
     });
 
+    it('does not sell at a price so far under the stop that it looks like a split or bonus', async () => {
+      orders = [filled('RELIANCE', SetupDirection.BUY, 5, 1100, { stopLoss: 1050 })];
+      mockMarketData.getQuote.mockResolvedValue({ ...quoteAt(0), price: 540 });
+
+      const res = await service.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+      expect(res.closed).toEqual([]);
+      expect(res.errors).toEqual([{ symbol: 'RELIANCE', reason: expect.stringContaining('split or bonus') }]);
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
     it('does not act on an hour-old quote from a delayed feed', async () => {
       orders = [filled('RELIANCE', SetupDirection.BUY, 5, 1100, { stopLoss: 1050 })];
       mockMarketData.getQuote.mockResolvedValue({ ...quoteAt(3600), source: 'YAHOO_DEV' });

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
-import { PaperEntryReason, PaperHolding, PaperRoundTrip, paperExitText, paperSymbolLabel } from '@atp/types';
+import { PaperEntryReason, PaperHolding, PaperRoundTrip, paperExitText, paperSymbolLabel, looksLikeCorporateAction } from '@atp/types';
 
 const money = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const signed = (n: number) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n))}`;
@@ -125,6 +125,12 @@ export function HoldingCard({ h, closeDisabled, onClose }: { h: HoldingView; clo
         />
       </div>
 
+      {h.stopLoss && looksLikeCorporateAction(h.ltp, h.stopLoss) && (
+        <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--warning)' }}>
+          The price is far below the stop loss. This is usually a stock split or bonus, so it was not sold automatically. The loss shown here
+          may not be real: check the news before you sell.
+        </p>
+      )}
       {h.stopLoss && h.targetPrice ? <PriceLine stop={h.stopLoss} buy={h.averagePrice} now={h.ltp} target={h.targetPrice} /> : null}
 
       {moved !== undefined && h.why && (

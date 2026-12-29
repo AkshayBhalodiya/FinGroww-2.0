@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection } from '@atp/types';
+import { DataFreshness, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
@@ -763,6 +763,15 @@ export class PaperTradingService {
     });
   }
 
+  private readonly warned = new Set<string>();
+
+  private warnOncePerDay(userId: string, symbol: string, reason: string): void {
+    const key = `${userId}|${symbol}|${istDayStart(new Date()).getTime()}`;
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    void this.messaging?.notify(userId, `${symbol}: check this holding`, reason);
+  }
+
   private singleFlight<T>(running: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
     const current = running.get(key);
     if (current) return current;
@@ -813,8 +822,16 @@ export class PaperTradingService {
           continue;
         }
         const ltp = round2(quote.price);
+
         const sl = protector?.stopLoss;
         const target = protector?.targetPrice;
+        // Selling here would book a loss that did not happen: the share count changed, not the money.
+        if (!contract && sl && looksLikeCorporateAction(ltp, sl)) {
+          const reason = `Price ₹${ltp} is far below the stop ₹${sl}: possible split or bonus. Not sold automatically; check it and sell yourself`;
+          result.errors.push({ symbol: pos.symbol, reason });
+          this.warnOncePerDay(userId, pos.symbol, reason);
+          continue;
+        }
 
         if (expiring) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `expiry-${Date.now()}`, 'EXPIRY_SQUARE_OFF');
