@@ -677,54 +677,28 @@ export default function TradeDeskPage() {
                   gap: 12,
                 }}
               >
-                {showOptionBox &&
-                  s.legs &&
-                  s.legs.length > 0 &&
-                  (() => {
-                    const leg = s.legs[0];
-                    const optEntry = leg.indicativePremium ?? 0;
-                    const spotMid = (s.entryZone.min + s.entryZone.max) / 2;
-                    const spotRisk = Math.max(0.5, Math.abs(spotMid - s.stopLoss));
-                    const optSl = optEntry > 0 ? Math.max(1, Math.round((optEntry - 0.55 * spotRisk) * 100) / 100) : 0;
-                    const optT1 = optEntry > 0 ? Math.round((optEntry + 0.55 * 1.5 * spotRisk) * 100) / 100 : 0;
-                    const optT2 = optEntry > 0 ? Math.round((optEntry + 0.65 * 2.2 * spotRisk) * 100) / 100 : 0;
-                    const optT3 = optEntry > 0 ? Math.round((optEntry + 0.75 * 3.0 * spotRisk) * 100) / 100 : 0;
-                    return (
-                      <div
-                        className="tabular-nums"
-                        style={{
-                          display: 'grid',
-                          gap: 8,
-                          padding: '12px 16px',
-                          borderRadius: 8,
-                          backgroundColor: 'var(--bg-elevated)',
-                          border: '1px solid var(--border-subtle)',
-                          fontSize: '0.8125rem',
-                          order: isOptionsTab ? 0 : 1,
-                        }}
-                      >
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                          Option strike (max profit) · Exp {leg.expiry}
-                        </div>
-                        <div style={{ color: 'var(--text-primary)', fontSize: '0.9375rem', fontWeight: 500 }}>
-                          BUY {leg.symbol}
-                        </div>
-                        {optEntry > 0 && (
-                          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.8125rem' }}>
-                            <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
-                              Entry ~₹{optEntry.toLocaleString('en-IN')}
-                            </span>
-                            <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>
-                              SL ~₹{optSl.toLocaleString('en-IN')}
-                            </span>
-                            <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>
-                              T ~₹{optT1.toLocaleString('en-IN')} / ₹{optT2.toLocaleString('en-IN')} / ₹{optT3.toLocaleString('en-IN')}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
+                {showOptionBox && s.legs && s.legs.length > 0 && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gap: 8,
+                      padding: '12px 16px',
+                      borderRadius: 8,
+                      backgroundColor: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '0.8125rem',
+                      order: isOptionsTab ? 0 : 1,
+                    }}
+                  >
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Option to look at</div>
+                    <div style={{ color: 'var(--text-primary)', fontSize: '0.9375rem', fontWeight: 500 }}>
+                      {s.legs[0].strike} {s.legs[0].optionType} strike
+                    </div>
+                    <div style={{ color: 'var(--warning)' }}>
+                      This app has no live option prices. Check the premium, expiry and lot size in your broker app before you buy.
+                    </div>
+                  </div>
+                )}
 
                 <div
                   className="tabular-nums"

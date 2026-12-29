@@ -6,7 +6,7 @@ import { colors, radii, spacing, tints } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
 import { MobileErrorBanner, MobileLoader, StatusBadge } from '../src/components/MobilePrimitives';
 import { BarList, OiBars } from '../src/components/MobileCharts';
-import { Button, Choices, Field, Metrics, Muted, Row2, inr, sourceName } from '../src/components/ui';
+import { Notice, Button, Choices, Field, Metrics, Muted, Row2, inr, sourceName } from '../src/components/ui';
 import { StrategyBuilder } from '../src/components/StrategyBuilder';
 
 export default function OptionsScreen() {
@@ -127,6 +127,8 @@ export default function OptionsScreen() {
       )}
 
       {error && <MobileErrorBanner message={error} onRetry={loadChain} />}
+
+      <Notice tone="warning">These option prices, OI and Greeks are calculated by this app, not taken from the market. Do not trade on them.</Notice>
 
       {loading ? (
         <MobileLoader label={`Loading ${underlying} option chain...`} />

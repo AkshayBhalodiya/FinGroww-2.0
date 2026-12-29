@@ -53,6 +53,8 @@ const SCANNER_SOURCE = 'LIVE_STRATEGY_SCANNER';
 const OPEN_STATUSES = [SetupStatus.ACTIVE, SetupStatus.TRIGGERED];
 const NOT_CONFIRMED = 'A newer scan no longer confirms this setup';
 const DAY_MS = 86_400_000;
+/** Rationale lines that quote a calculated option price. */
+const OPTION_PRICE_LINE = /^(Estimated Option Reference|Option Contract \(|Option Risk Plan)/;
 const HISTORY_DAYS = 30;
 /** The free feed keeps about 60 days of 15-minute bars. */
 const MAX_INTRADAY_DAYS = 59;
@@ -247,9 +249,10 @@ export class SetupsService implements OnModuleInit {
       riskReward: doc.riskReward,
       score: doc.score,
       scoreComponents: doc.scoreComponents,
-      rationale: doc.rationale,
+      rationale: (doc.rationale ?? []).filter((line) => !OPTION_PRICE_LINE.test(line)),
       invalidationCondition: doc.invalidationCondition,
-      legs: doc.legs,
+      // No market option price is connected, so a calculated premium is never shown as one.
+      legs: doc.legs?.map(({ indicativePremium: _estimate, ...leg }) => leg),
       status: doc.status,
       statusReason: doc.statusReason,
       activatedAt: doc.activatedAt?.toISOString(),

@@ -213,3 +213,27 @@ describe('SetupsService alerts and history', () => {
     });
   });
 });
+
+describe('SetupsService option prices', () => {
+  it('never publishes an option premium or price levels, since no market option price is connected', async () => {
+    const doc = {
+      _id: new Types.ObjectId(), symbol: 'TCS', category: 'STOCKS', direction: 'BUY', strategyType: 's', ruleVersion: 'v',
+      validUntil: new Date(Date.now() + 1000),
+      rationale: [
+        'Trend aligned',
+        'Estimated Option Reference: TCS 2480 CE (model-derived estimate, not live chain quote)',
+        'Option Contract (SIM): TCS 2480 CE · LTP ₹55',
+        'Option Risk Plan: SL ₹30 · Targets ₹80',
+      ],
+      legs: [{ symbol: 'TCS 2480 CE', strike: 2480, indicativePremium: 55, lotSize: 1, expiry: '2027-01-12' }],
+    };
+    const setupModel = { find: jest.fn().mockReturnValue({ sort: jest.fn().mockResolvedValue([doc]) }) };
+    const service = new SetupsService(setupModel as never, {} as never, {} as never, {} as never, {} as never);
+
+    const [item] = await service.list({});
+
+    expect(item.legs![0]).not.toHaveProperty('indicativePremium');
+    expect(item.legs![0].symbol).toBe('TCS 2480 CE');
+    expect(item.rationale).toEqual(['Trend aligned']);
+  });
+});

@@ -125,6 +125,12 @@ export function HoldingCard({ h, closeDisabled, onClose }: { h: HoldingView; clo
         />
       </div>
 
+      {/^(NIFTY|BANKNIFTY)-/.test(h.symbol) && (
+        <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--warning)' }}>
+          Option and future prices here are calculated, not market prices. Your broker will show a different price, so this profit or loss
+          is only an estimate.
+        </p>
+      )}
       {h.stopLoss && looksLikeCorporateAction(h.ltp, h.stopLoss) && (
         <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--warning)' }}>
           The price is far below the stop loss. This is usually a stock split or bonus, so it was not sold automatically. The loss shown here

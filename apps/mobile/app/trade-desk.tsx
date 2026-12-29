@@ -234,7 +234,7 @@ export default function TradeDeskScreen() {
                     <Muted color={colors.warning}>Invalidation: {s.invalidationCondition}</Muted>
                     {s.legs?.map((leg, i) => (
                       <Muted key={i}>
-                        Leg: {leg.side} {leg.symbol}{leg.indicativePremium !== undefined ? ` @ ~${leg.indicativePremium}` : ''} · lot {leg.lotSize}
+                        Option to look at: {leg.strike} {leg.optionType}. No live option price here; check your broker app.
                       </Muted>
                     ))}
                   </>

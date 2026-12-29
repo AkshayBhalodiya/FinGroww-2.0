@@ -69,6 +69,12 @@ export default function OptionsPage() {
           </select>
           
         </div>
+        {chain && (
+          <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: '0.875rem' }}>
+            These option prices, OI and Greeks are calculated by this app from the index level. They are not market prices and will differ
+            from your broker. Do not trade on them.
+          </div>
+        )}
         {chain?.source === 'CURATED_MVP_FEED' && (
           <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'rgba(251, 191, 36, 0.12)', border: `1px solid ${colors.warning}`, color: colors.textSecondary, marginBottom: 14 }}>
             This option chain is a curated sample, not live exchange quotes.
