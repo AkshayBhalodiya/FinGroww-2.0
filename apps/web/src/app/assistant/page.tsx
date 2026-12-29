@@ -81,7 +81,7 @@ export default function AssistantPage() {
   }
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 260px) 1fr', gap: 16, alignItems: 'start' }}>
+    <div className="assistant-layout">
       <Card title="Chats" subtitle="Recent sessions">
         <div style={{ display: 'grid', gap: 8 }}>
           <button

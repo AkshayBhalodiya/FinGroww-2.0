@@ -362,7 +362,7 @@ export default function TradeDeskPage() {
                 className="tabular-nums"
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(4, minmax(160px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
                   gap: 12,
                 }}
               >
@@ -505,7 +505,7 @@ export default function TradeDeskPage() {
           className="tabular-nums"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, minmax(140px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
             gap: 12,
           }}
         >

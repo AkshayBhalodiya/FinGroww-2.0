@@ -22,6 +22,7 @@ import {
   Link2,
   LogIn,
   LogOut,
+  Menu,
   Newspaper,
   PieChart,
   PlayCircle,
@@ -35,11 +36,13 @@ import {
   UserCog,
   UserPlus,
   Wallet,
+  X,
   Zap,
 } from 'lucide-react';
 import { InstrumentItem, MarketOverviewData } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { apiClient } from '../lib/api';
+import { PwaInstall } from './PwaInstall';
 
 interface LiveMarketContextValue {
   overview: MarketOverviewData | null;
@@ -108,6 +111,13 @@ const moreToolItems = [
   { href: '/admin', label: 'Admin & Flags', icon: ShieldCheck },
 ];
 
+const bottomTabs = [
+  { href: '/', label: 'Home', icon: Activity },
+  { href: '/trade-desk', label: 'Signals', icon: Zap },
+  { href: '/paper-trading', label: 'Paper', icon: Wallet },
+  { href: '/portfolio', label: 'Portfolio', icon: HeartPulse },
+];
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -118,6 +128,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchResults, setSearchResults] = useState<InstrumentItem[]>([]);
   const [alertToast, setAlertToast] = useState<string | null>(null);
   const [showMoreTools, setShowMoreTools] = useState(() => moreToolItems.some((item) => item.href === pathname));
+
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    window.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     setSignedIn(Boolean(window.localStorage.getItem('atp_access_token')));
@@ -179,7 +206,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <LiveMarketContext.Provider value={{ overview, connected }}>
       <div className="app-shell">
-        <aside className="sidebar">
+        {menuOpen && <div className="nav-backdrop" onClick={() => setMenuOpen(false)} />}
+        <aside id="app-menu" className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
+          <button type="button" className="menu-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+            <X size={18} strokeWidth={1.5} />
+          </button>
           <Link
             href="/"
             style={{
@@ -275,6 +306,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </div>
+
+          <PwaInstall />
 
           <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: `1px solid ${colors.borderSubtle}` }}>
             {signedIn ? (
@@ -373,14 +406,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               })}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'nowrap', flexShrink: 0 }}>
-              <div style={{ position: 'relative' }}>
+            <div className="header-tools">
+              <div className="header-search">
                 <Search
                   size={14}
                   color={colors.textMuted}
                   style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }}
                 />
                 <input
+                  className="search-input"
+                  aria-label="Search symbol"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder="Search symbol"
@@ -391,8 +426,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     border: '1px solid var(--border-subtle)',
                     backgroundColor: 'var(--bg-surface)',
                     color: 'var(--text-primary)',
-                    fontSize: '0.8125rem',
-                    width: 156,
                   }}
                 />
                 {searchResults.length > 0 && (
@@ -441,7 +474,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="live-dot"
                   style={{ backgroundColor: connected ? colors.bullish : colors.warning }}
                 />
-                <span className="tabular-nums">
+                <span className="tabular-nums ws-status">
                   {connected ? 'WS 1s' : 'POLL 1s'} • {overview?.freshness ?? 'SYNCING'} •{' '}
                   {overview ? new Date(overview.timestamp).toLocaleTimeString() : '--:--:--'}
                 </span>
@@ -452,7 +485,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {alertToast && (
             <div
               style={{
-                margin: '12px 24px 0',
+                margin: '12px var(--page-x) 0',
                 padding: '10px 14px',
                 borderRadius: 8,
                 backgroundColor: 'rgba(16, 185, 129, 0.16)',
@@ -470,10 +503,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          <main style={{ padding: '24px 32px', maxWidth: 1440, width: '100%', margin: '0 auto' }}>
+          <main className="page-main">
             {children}
           </main>
         </div>
+
+        <nav className="bottom-nav" aria-label="Main">
+          {bottomTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = pathname === tab.href && !menuOpen;
+            return (
+              <Link key={tab.href} href={tab.href} className={active ? 'bottom-tab bottom-tab-active' : 'bottom-tab'}>
+                <Icon size={20} strokeWidth={1.5} />
+                <span>{tab.label}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            className={menuOpen ? 'bottom-tab bottom-tab-active' : 'bottom-tab'}
+            aria-expanded={menuOpen}
+            aria-controls="app-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <Menu size={20} strokeWidth={1.5} />
+            <span>Menu</span>
+          </button>
+        </nav>
       </div>
     </LiveMarketContext.Provider>
   );

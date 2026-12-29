@@ -13,6 +13,7 @@
   --bullish: #4cc38a;
   --bearish: #e5484d;
   --warning: #d97706;
+  --page-x: 32px;
 }
 
 * {
@@ -283,14 +284,200 @@ button:disabled {
   border-color: var(--border-strong);
 }
 
+.page-main {
+  padding: 24px var(--page-x);
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.assistant-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 260px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.header-search {
+  position: relative;
+}
+
+.search-input {
+  width: 156px;
+  font-size: 0.8125rem;
+}
+
+.bottom-nav,
+.menu-close,
+.nav-backdrop {
+  display: none;
+}
+
 @media (max-width: 900px) {
-  .app-shell {
-    grid-template-columns: 1fr;
+  :root {
+    --page-x: 12px;
+    --bottom-nav-h: 60px;
   }
+
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr;
+  }
+
+  /* Sidebar becomes a slide-in menu */
   .sidebar {
-    position: static;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
     height: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--border-subtle);
+    width: min(300px, 84vw);
+    z-index: 50;
+    padding-top: calc(12px + env(safe-area-inset-top));
+    padding-bottom: calc(var(--bottom-nav-h) + 16px + env(safe-area-inset-bottom));
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 220ms;
+    overscroll-behavior: contain;
+  }
+
+  .sidebar > * {
+    flex-shrink: 0;
+  }
+
+  .sidebar-open {
+    transform: translateX(0);
+    visibility: visible;
+  }
+
+  .nav-item {
+    height: 44px;
+  }
+
+  .menu-close {
+    display: inline-flex;
+    align-self: flex-end;
+    padding: 8px;
+    margin-bottom: -16px;
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+  }
+
+  .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgba(0, 0, 0, 0.6);
+  }
+
+  .ticker-bar {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 8px;
+    padding: calc(8px + env(safe-area-inset-top)) var(--page-x) 8px;
+  }
+
+  .header-search {
+    flex: 1;
+  }
+
+  .search-input {
+    width: 100%;
+    height: 40px !important;
+  }
+
+  .ws-status {
+    display: none;
+  }
+
+  .assistant-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Grid children default to their content width, which pushes cards off a phone screen */
+  main [style*='display: grid'] > *,
+  main [style*='display:grid'] > * {
+    min-width: 0;
+  }
+
+  .page-main {
+    padding-top: 16px;
+    padding-bottom: calc(var(--bottom-nav-h) + 24px + env(safe-area-inset-bottom));
+  }
+
+  .bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    height: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--bg-deep);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .bottom-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 0.6875rem;
+  }
+
+  .bottom-tab-active {
+    color: var(--brand);
+  }
+
+  /* 16px stops iOS Safari zooming the page when a field is focused */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+    max-width: 100%;
+  }
+
+  main button,
+  main select,
+  main input:not([type='checkbox']):not([type='radio']):not([type='range']) {
+    min-height: 40px;
+  }
+
+  /* Dropdowns with long option text move to their own line */
+  main label {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  main :has(> select) {
+    flex-wrap: wrap;
+  }
+
+  main select {
+    min-width: 0;
+  }
+
+  /* Wide tables scroll on their own instead of stretching the page */
+  main table {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
   }
 }
+
