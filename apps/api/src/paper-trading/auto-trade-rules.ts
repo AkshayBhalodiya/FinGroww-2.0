@@ -2,6 +2,8 @@
  * Pure rules for the AI auto-trade loop: entry checks and sizing, the trailing stop, and which BUY order
  * protects an open position. No I/O, so every rule is unit tested.
  */
+import { OhlcvBar } from '../strategy/indicators';
+import { computeAdx } from '../strategy/indicators-extended';
 
 /** Matches computeFill: 5 bps slippage and 0.03% charges on each side, plus a flat Rs 20 per order. */
 const SLIPPAGE_RATE = 0.0005;
@@ -104,6 +106,9 @@ export function planLabEntry(input: {
 }
 
 export const TREND_SMA_DAYS = 200;
+/** The stock scanner also needs NIFTY above this shorter average, and the stock itself in a clear trend. */
+export const SHORT_TREND_SMA_DAYS = 50;
+export const MIN_TREND_ADX = 22;
 const MAX_INDEX_BAR_AGE_DAYS = 10;
 const IST_OFFSET_MS = 5.5 * 60 * 60_000;
 
@@ -118,19 +123,34 @@ function istDate(time: Date): string {
 export function marketTrendGate(
   bars: Array<{ time: Date; close: number }> | null,
   now: Date,
+  days = TREND_SMA_DAYS,
 ): { allowed: true } | { allowed: false; reason: string; dataMissing?: true } {
   const today = istDate(now);
   const closed = (bars ?? []).filter((b) => istDate(b.time) < today).sort((a, b) => a.time.getTime() - b.time.getTime());
   const last = closed[closed.length - 1];
-  if (closed.length < TREND_SMA_DAYS || now.getTime() - last.time.getTime() > MAX_INDEX_BAR_AGE_DAYS * 86_400_000) {
+  if (closed.length < days || now.getTime() - last.time.getTime() > MAX_INDEX_BAR_AGE_DAYS * 86_400_000) {
     return { allowed: false, reason: 'NIFTY history unavailable; new auto buys are paused', dataMissing: true };
   }
-  const average = closed.slice(-TREND_SMA_DAYS).reduce((total, b) => total + b.close, 0) / TREND_SMA_DAYS;
+  const average = closed.slice(-days).reduce((total, b) => total + b.close, 0) / days;
   if (last.close > average) return { allowed: true };
   return {
     allowed: false,
-    reason: `NIFTY ${round2(last.close)} is below its 200-day average ${round2(average)}; new auto buys are paused`,
+    reason: `NIFTY ${round2(last.close)} is below its ${days}-day average ${round2(average)}; new auto buys are paused`,
   };
+}
+
+/** ADX(14) on completed days, or null when there is not enough history. 22 and above is a clear trend. */
+export function trendStrength(
+  bars: Array<{ time: Date; open: number; high: number; low: number; close: number; volume: number }> | null,
+  now: Date,
+): number | null {
+  const today = istDate(now);
+  const closed: OhlcvBar[] = (bars ?? [])
+    .filter((b) => istDate(b.time) < today)
+    .sort((a, b) => a.time.getTime() - b.time.getTime())
+    .map((b) => ({ ...b, openTime: b.time.toISOString() }));
+  const adx = computeAdx(closed, 14).at(-1);
+  return adx !== undefined && Number.isFinite(adx) ? round2(adx) : null;
 }
 
 /** Lowest reference price at which closing the whole position loses nothing after slippage and charges. */

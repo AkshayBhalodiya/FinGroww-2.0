@@ -643,7 +643,7 @@ describe('PaperTradingService', () => {
 
     describe('auto-trade cycle', () => {
       const niftyBars = (close: (i: number) => number) =>
-        Array.from({ length: 210 }, (_, i) => ({ time: new Date(Date.now() - (210 - i) * 86_400_000), close: close(i) }));
+        Array.from({ length: 210 }, (_, i) => ({ time: new Date(Date.now() - (210 - i) * 86_400_000), close: close(i), high: close(i) + 1, low: close(i) - 1 }));
       beforeEach(() => mockMarketData.getCandles.mockResolvedValue(niftyBars((i) => 100 + i)));
 
       const setup = (id: string, symbol: string) => ({
@@ -680,6 +680,29 @@ describe('PaperTradingService', () => {
         expect(res.entered).toEqual([]);
         expect(res.skipped).toEqual([{ symbol: 'NIFTY', reason: expect.stringContaining('200-day average') }]);
         expect(mockOrderModel.create).not.toHaveBeenCalled();
+      });
+
+      it('skips a stock whose trend is weak', async () => {
+        orders = [];
+        mockMarketData.getCandles.mockImplementation(async (symbol: string) =>
+          symbol === 'NIFTY' ? niftyBars((i) => 100 + i) : niftyBars((i) => 1000 + (i % 2)),
+        );
+
+        const res = await run([setup('s6', 'RELIANCE')]);
+
+        expect(res.entered).toEqual([]);
+        expect(res.skipped).toEqual([{ symbol: 'RELIANCE', reason: expect.stringContaining('Trend is weak') }]);
+        expect(mockOrderModel.create).not.toHaveBeenCalled();
+      });
+
+      it('buys no stock while NIFTY is below its 50-day average', async () => {
+        orders = [];
+        mockMarketData.getCandles.mockResolvedValue(niftyBars((i) => (i < 180 ? 100 + i : 279 - (i - 179) * 2)));
+
+        const res = await run([setup('s7', 'RELIANCE')]);
+
+        expect(res.entered).toEqual([]);
+        expect(res.skipped).toEqual([{ symbol: 'NIFTY', reason: expect.stringContaining('50-day average') }]);
       });
 
       it('never trades a sample setup, even inside its entry zone', async () => {

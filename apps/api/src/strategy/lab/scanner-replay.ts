@@ -1,8 +1,9 @@
 import { SetupDirection } from '@atp/types';
-import { ENTRY_ZONE_TOLERANCE, planEntry, planTrailingStop } from '../../paper-trading/auto-trade-rules';
+import { ENTRY_ZONE_TOLERANCE, MIN_TREND_ADX, planEntry, planTrailingStop } from '../../paper-trading/auto-trade-rules';
 import { verifyCandidate } from '../../setups/verify-candidate';
 import { BreakoutStrategyService } from '../breakout-strategy.service';
 import { OhlcvBar } from '../indicators';
+import { computeAdx } from '../indicators-extended';
 import { detectMarketRegime, TrendRegime } from '../market-regime.engine';
 import { LabTrade, netR } from './engine';
 import { istDate } from './live';
@@ -11,7 +12,7 @@ export const SCANNER_ROW = {
   id: 'AI_SCANNER',
   name: 'Current AI Scanner',
   horizon: 'SWING' as const,
-  rules: 'What the AI Trade Desk and auto-trade use today: its setup, its history check, its entry zone, stop, trailing stop and second target.',
+  rules: 'What the AI Trade Desk and auto-trade use today: its setup, its history check, a clear trend (ADX 22 or more) with NIFTY above its 50-day average, its entry zone, stop, trailing stop and second target.',
 };
 
 const DAY_MS = 86_400_000;
@@ -53,13 +54,15 @@ export function replayScanner(
   symbol: string,
   regimes: Map<string, TrendRegime>,
   allow: (time: number) => boolean,
+  minAdx = MIN_TREND_ADX,
 ): LabTrade[] {
+  const adx = computeAdx(bars, 14);
   const times = bars.map((b) => Date.parse(b.openTime));
   const trades: LabTrade[] = [];
 
   for (let i = 82; i < bars.length - 1; i++) {
     const k = i + 1;
-    if (!allow(times[k])) continue;
+    if (!allow(times[k]) || (minAdx > 0 && !(adx[i] >= minAdx))) continue;
     const window = windowEnding(bars, times, i);
     if (window.length < 60) continue;
     const setup = strategy.evaluateDirectionalSetup(window, symbol, undefined, { indexTrendRegime: regimes.get(istDate(times[i])) });

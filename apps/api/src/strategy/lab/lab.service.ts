@@ -11,6 +11,7 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../../market-data/mark
 import { getNseMarketSession } from '../../market-data/nse-market-hours';
 import { OhlcvBar } from '../indicators';
 import { judge, LabTrade, simulate } from './engine';
+import { SHORT_TREND_SMA_DAYS } from '../../paper-trading/auto-trade-rules';
 import { closedBars, istDate, lastSessionClose, latestSignal, marketFilter, ruleExitDue } from './live';
 import { beatsNifty, byYear, simulatePortfolio } from './portfolio';
 import { labNews } from './news';
@@ -94,6 +95,7 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
       const index = await this.load('NIFTY', '1d', DAILY_HISTORY_DAYS + 320, now);
       if (index.length < 200) throw new ServiceUnavailableException('NIFTY history is unavailable');
       const allow = marketFilter(index);
+      const shortTrend = marketFilter(index, SHORT_TREND_SMA_DAYS);
       const trades = new Map<string, LabTrade[]>(LAB_STRATEGIES.map((s) => [s.id, []]));
       const signals: LabSignalDto[] = [];
       const regimes = indexRegimes(index);
@@ -115,7 +117,7 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
             closes.set(symbol, new Map(daily.map((b) => [istDate(Date.parse(b.openTime)), b.close])));
             // The replay is CPU work: let API requests in between symbols.
             await new Promise((resolve) => setImmediate(resolve));
-            if (this.scanner) trades.get(SCANNER_ROW.id)!.push(...replayScanner(this.scanner, daily, symbol, regimes, allow));
+            if (this.scanner) trades.get(SCANNER_ROW.id)!.push(...replayScanner(this.scanner, daily, symbol, regimes, (t) => allow(t) && shortTrend(t)));
             for (const strategy of LAB_STRATEGIES) {
               const isDaily = strategy.interval === '1d';
               const bars = isDaily ? daily : intraday;

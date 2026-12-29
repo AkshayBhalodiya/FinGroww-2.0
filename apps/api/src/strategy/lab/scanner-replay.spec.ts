@@ -12,7 +12,7 @@ const setup = { direction: SetupDirection.BUY, entryZone: { min: 99, max: 101 },
 const strategy = {
   evaluateDirectionalSetup: (window: OhlcvBar[]) => (window[window.length - 1].openTime === at(89) ? setup : null),
 } as unknown as BreakoutStrategyService;
-const replay = (after: OhlcvBar[]) => replayScanner(strategy, [...flat, ...after], 'X', new Map(), () => true);
+const replay = (after: OhlcvBar[]) => replayScanner(strategy, [...flat, ...after], 'X', new Map(), () => true, 0);
 
 describe('scanner replay', () => {
   beforeEach(() => jest.spyOn(check, 'verifyCandidate').mockReturnValue({ passed: true } as check.CandidateCheck));
@@ -27,6 +27,11 @@ describe('scanner replay', () => {
     const [t] = replay([bar(90, 100, 101, 99, 100), bar(91, 101, 107, 100, 106), bar(92, 104, 104, 90, 91)]);
     expect(t.reason).toBe('STOP');
     expect(t.exit).toBeGreaterThan(100);
+  });
+
+  it('buys nothing when the trend is weak', () => {
+    const after = [bar(90, 100, 101, 99, 100), bar(91, 101, 113, 100, 112)];
+    expect(replayScanner(strategy, [...flat, ...after], 'X', new Map(), () => true)).toEqual([]);
   });
 
   it('buys nothing when the history check fails', () => {

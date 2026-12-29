@@ -30,14 +30,14 @@ export function closedBars(candles: Candle[], interval: '15m' | '1d', now: Date)
 }
 
 /** True on days when the index's previous close was above its 200-day average: the auto-trade market filter. */
-export function marketFilter(index: OhlcvBar[]): (time: number) => boolean {
+export function marketFilter(index: OhlcvBar[], period = 200): (time: number) => boolean {
   const days: string[] = [];
   const up: boolean[] = [];
   let sum = 0;
   index.forEach((b, i) => {
-    sum += b.close - (i >= 200 ? index[i - 200].close : 0);
+    sum += b.close - (i >= period ? index[i - period].close : 0);
     days.push(istDate(Date.parse(b.openTime)));
-    up.push(i >= 199 && b.close > sum / 200);
+    up.push(i >= period - 1 && b.close > sum / period);
   });
   return (time) => {
     const day = istDate(time);

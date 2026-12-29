@@ -20,7 +20,16 @@ import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
 import { istDayStart, realisedLossToday } from './daily-risk';
-import { marketTrendGate, planEntry, planLabEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
+import {
+  MIN_TREND_ADX,
+  SHORT_TREND_SMA_DAYS,
+  marketTrendGate,
+  planEntry,
+  planLabEntry,
+  planTrailingStop,
+  protectiveOrder,
+  trendStrength,
+} from './auto-trade-rules';
 import { PaperAccount, PaperAccountDocument } from '../database/schemas/paper-account.schema';
 import { PaperOrder, PaperOrderDocument } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntryDocument } from '../database/schemas/paper-ledger-entry.schema';
@@ -117,7 +126,7 @@ export class PaperTradingService {
   private readonly runningCycles = new Map<string, Promise<AutoTradeCycleResult>>();
   private lastScan?: { at: number; result: Promise<number> };
   /** NIFTY trend verdict for one IST day; it only depends on completed daily bars. */
-  private trendGate?: { day: number; verdict: ReturnType<typeof marketTrendGate> };
+  private trendGate?: { day: number; verdict: ReturnType<typeof marketTrendGate>; short: ReturnType<typeof marketTrendGate> };
 
   getMarketStatus(): NseMarketSessionStatus {
     return getNseMarketSession();
@@ -880,17 +889,19 @@ export class PaperTradingService {
     return this.lastScan.result;
   }
 
-  private async checkMarketTrend(): Promise<ReturnType<typeof marketTrendGate>> {
+  /** `verdict` is the 200-day gate for every bullish buy; `short` is the extra 50-day gate for stock setups. */
+  private async checkMarketTrend(): Promise<{ verdict: ReturnType<typeof marketTrendGate>; short: ReturnType<typeof marketTrendGate> }> {
     const now = new Date();
     const day = istDayStart(now).getTime();
-    if (this.trendGate?.day === day) return this.trendGate.verdict;
+    if (this.trendGate?.day === day) return this.trendGate;
     // 400 calendar days hold comfortably more than 200 trading days.
     const from = new Date(now.getTime() - 400 * 86_400_000);
     const bars = await this.marketData.getCandles('NIFTY', '1d', from, now).catch(() => null);
     const verdict = marketTrendGate(bars, now);
+    const short = marketTrendGate(bars, now, SHORT_TREND_SMA_DAYS);
     // A failed download is retried next cycle instead of pausing buys all day.
-    if (verdict.allowed || !verdict.dataMissing) this.trendGate = { day, verdict };
-    return verdict;
+    if (verdict.allowed || !verdict.dataMissing) this.trendGate = { day, verdict, short };
+    return { verdict, short };
   }
 
   /**
@@ -932,7 +943,7 @@ export class PaperTradingService {
     const instruments = (await this.getOwnedAccount(userId, accountId)).autoInstruments ?? ['STOCKS'];
     const maxEntries = Math.min(Math.max(0, Math.floor(options.maxEntriesPerCycle ?? 2)), MAX_AUTO_ENTRIES_PER_CYCLE);
     // The 200-day filter stops bullish buys (stocks, calls, futures). A put is a bearish trade and passes.
-    const trend = await this.checkMarketTrend();
+    const { verdict: trend, short: shortTrend } = await this.checkMarketTrend();
     if (!trend.allowed) skipped.push({ symbol: 'NIFTY', reason: trend.reason });
 
     if (instruments.includes('INDEX_OPTIONS') || instruments.includes('INDEX_FUTURES')) {
@@ -947,8 +958,13 @@ export class PaperTradingService {
       this.orderModel.find({ accountId: new Types.ObjectId(accountId), status: 'FILLED' }).sort({ createdAt: 1 }),
     ]);
 
-    const liveSetups = stockSetups.filter((s) => s.source === AUTO_TRADE_SETUP_SOURCE);
+    let liveSetups = stockSetups.filter((s) => s.source === AUTO_TRADE_SETUP_SOURCE);
     if (liveSetups.length === 0) skipped.push({ symbol: 'STOCKS', reason: 'No live scanner setup right now' });
+    // Only the scanner setups need the 50-day gate; strategy lab signals are tested with their own rules.
+    if (liveSetups.length > 0 && !shortTrend.allowed) {
+      skipped.push({ symbol: 'NIFTY', reason: shortTrend.reason });
+      liveSetups = [];
+    }
     const openPositions = positions.filter((p) => p.quantity > 0);
     const openSymbols = new Set(openPositions.map((p) => p.symbol.toUpperCase()));
     const invested = openPositions.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
@@ -974,6 +990,18 @@ export class PaperTradingService {
       }
       if (soldToday.has(sym)) {
         skip('Already exited today');
+        continue;
+      }
+
+      const now = new Date();
+      const daily = await this.marketData.getCandles(sym, '1d', new Date(now.getTime() - 400 * 86_400_000), now).catch(() => null);
+      const adx = trendStrength(daily, now);
+      if (adx === null) {
+        skip('No daily history to check the trend strength');
+        continue;
+      }
+      if (adx < MIN_TREND_ADX) {
+        skip(`Trend is weak (ADX ${adx}, needs ${MIN_TREND_ADX})`);
         continue;
       }
 
@@ -1013,6 +1041,7 @@ export class PaperTradingService {
           trailingSl: true,
           entryReason: setupReason(setup, [
             `Price ₹${ltp} was inside the buy zone ₹${setup.entryZone.min} to ₹${setup.entryZone.max}`,
+            `The trend was clear (ADX ${adx}, at least ${MIN_TREND_ADX}) and NIFTY was above its ${SHORT_TREND_SMA_DAYS}-day average`,
           ]),
         });
         openSymbols.add(sym);

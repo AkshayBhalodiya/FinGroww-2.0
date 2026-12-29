@@ -1,4 +1,4 @@
-import { breakevenPrice, marketTrendGate, planEntry, planTrailingStop, protectiveOrder } from './auto-trade-rules';
+import { breakevenPrice, marketTrendGate, planEntry, planTrailingStop, protectiveOrder, trendStrength } from './auto-trade-rules';
 import { planLabEntry } from './auto-trade-rules';
 import { computeFill } from './paper-fill';
 import { SetupDirection } from '@atp/types';
@@ -40,12 +40,43 @@ describe('planEntry', () => {
   });
 });
 
+describe('trendStrength', () => {
+  const now = new Date('2026-06-15T05:00:00Z');
+  const bars = (step: (i: number) => number) =>
+    Array.from({ length: 60 }, (_, i) => {
+      const close = step(i);
+      return { time: new Date(now.getTime() - (60 - i) * 86_400_000), open: close, high: close + 1, low: close - 1, close, volume: 1 };
+    });
+
+  it('is high in a steady climb and low when price only moves back and forth', () => {
+    expect(trendStrength(bars((i) => 100 + 2 * i), now)!).toBeGreaterThan(22);
+    expect(trendStrength(bars((i) => 100 + (i % 2)), now)!).toBeLessThan(22);
+  });
+
+  it('ignores the bar still forming today', () => {
+    const climbing = bars((i) => 100 + 2 * i);
+    const crash = { time: now, open: 100, high: 101, low: 1, close: 2, volume: 1 };
+    expect(trendStrength([...climbing, crash], now)).toBe(trendStrength(climbing, now));
+  });
+
+  it('is unknown without enough history', () => {
+    expect(trendStrength(bars((i) => 100 + i).slice(-10), now)).toBeNull();
+    expect(trendStrength(null, now)).toBeNull();
+  });
+});
+
 describe('marketTrendGate', () => {
   const now = new Date('2026-06-15T05:00:00Z');
   /** Daily bars ending yesterday, oldest first. */
   const series = (closes: number[]) =>
     closes.map((close, i) => ({ time: new Date(now.getTime() - (closes.length - i) * 86_400_000), close }));
   const rising = series(Array.from({ length: 210 }, (_, i) => 100 + i));
+
+  it('checks a shorter average when asked', () => {
+    const dipped = series(Array.from({ length: 210 }, (_, i) => (i < 180 ? 100 + i : 279 - (i - 179) * 2)));
+    expect(marketTrendGate(dipped, now)).toEqual({ allowed: true });
+    expect(marketTrendGate(dipped, now, 50)).toMatchObject({ allowed: false, reason: expect.stringContaining('50-day average') });
+  });
 
   it('allows buys when the last close is above the 200-day average', () => {
     expect(marketTrendGate(rising, now)).toEqual({ allowed: true });
