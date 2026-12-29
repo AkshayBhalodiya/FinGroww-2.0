@@ -6,6 +6,7 @@ import { AppliedSetup, AppliedSetupSchema } from '../database/schemas/applied-se
 import { UserSetupPreference, UserSetupPreferenceSchema } from '../database/schemas/user-setup-preference.schema';
 import { SetupsController } from './setups.controller';
 import { SetupsService } from './setups.service';
+import { SetupMonitor } from './setup-monitor';
 import { TradesModule } from '../trades/trades.module';
 import { AuthModule } from '../auth/auth.module';
 import { MarketDataModule } from '../market-data/market-data.module';
@@ -29,7 +30,7 @@ import { RiskModule } from '../risk/risk.module';
     ]),
   ],
   controllers: [SetupsController],
-  providers: [SetupsService],
+  providers: [SetupsService, SetupMonitor],
   exports: [SetupsService],
 })
 export class SetupsModule {}

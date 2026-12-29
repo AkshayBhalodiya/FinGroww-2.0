@@ -348,6 +348,7 @@ export class AtpApiClient {
   }): Promise<ApiSuccessResponse<AdvancedAlertRuleItem>> {
     return this.request('/api/v1/alerts/advanced', { method: 'POST', body: JSON.stringify(payload) });
   }
+  listSetupHistory(): Promise<ApiSuccessResponse<SetupItemDto[]>> { return this.request('/api/v1/setups/history'); }
   listSavedSetups(): Promise<ApiSuccessResponse<SetupItemDto[]>> { return this.request('/api/v1/setups/saved'); }
   getSetupPerformance(): Promise<ApiSuccessResponse<SetupPerformanceReportDto>> { return this.request('/api/v1/setups/performance'); }
   scanLiveSetups(): Promise<ApiSuccessResponse<{ scanned: number; candidatesFound?: number; rejectedLowProb?: number; found: number; buyCount: number; sellCount: number; swingCount?: number }>> {

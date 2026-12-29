@@ -61,6 +61,16 @@ export class Setup {
   @Prop({ type: String, enum: Object.values(SetupStatus), default: SetupStatus.ACTIVE })
   status!: SetupStatus;
 
+  /** Why the setup is no longer open, and when it was activated and closed. */
+  @Prop()
+  statusReason?: string;
+
+  @Prop()
+  activatedAt?: Date;
+
+  @Prop()
+  closedAt?: Date;
+
   @Prop({ type: String, enum: Object.values(DataFreshness), default: DataFreshness.DELAYED })
   freshness!: DataFreshness;
 

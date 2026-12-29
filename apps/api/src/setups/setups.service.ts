@@ -38,6 +38,7 @@ import {
   TradeItem,
   TradeStatus,
 } from '@atp/types';
+import { evaluateSetup } from './setup-lifecycle';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
 import { SetupEvent, SetupEventDocument } from '../database/schemas/setup-event.schema';
 import { AppliedSetup, AppliedSetupDocument } from '../database/schemas/applied-setup.schema';
@@ -46,6 +47,14 @@ import {
   UserSetupPreferenceDocument,
 } from '../database/schemas/user-setup-preference.schema';
 import { TradesService } from '../trades/trades.service';
+
+const SCANNER_SOURCE = 'LIVE_STRATEGY_SCANNER';
+const OPEN_STATUSES = [SetupStatus.ACTIVE, SetupStatus.TRIGGERED];
+const NOT_CONFIRMED = 'A newer scan no longer confirms this setup';
+const DAY_MS = 86_400_000;
+const HISTORY_DAYS = 7;
+/** The free feed keeps about 60 days of 15-minute bars. */
+const MAX_INTRADAY_DAYS = 59;
 
 @Injectable()
 export class SetupsService implements OnModuleInit {
@@ -237,6 +246,9 @@ export class SetupsService implements OnModuleInit {
       invalidationCondition: doc.invalidationCondition,
       legs: doc.legs,
       status: doc.status,
+      statusReason: doc.statusReason,
+      activatedAt: doc.activatedAt?.toISOString(),
+      closedAt: doc.closedAt?.toISOString(),
       freshness: doc.freshness,
       source: doc.source,
       validUntil: doc.validUntil.toISOString(),
@@ -250,7 +262,7 @@ export class SetupsService implements OnModuleInit {
     userId?: string,
   ): Promise<SetupItem[]> {
     const query: Record<string, unknown> = {
-      status: filters.status ?? SetupStatus.ACTIVE,
+      status: filters.status ?? { $in: OPEN_STATUSES },
       validUntil: { $gt: new Date() },
     };
     if (userId) {
@@ -354,7 +366,7 @@ export class SetupsService implements OnModuleInit {
     if (!setup) {
       throw new NotFoundException({ code: 'SETUP_NOT_FOUND', message: 'Setup not found' });
     }
-    if (setup.status !== SetupStatus.ACTIVE || setup.validUntil <= new Date()) {
+    if (!OPEN_STATUSES.includes(setup.status) || setup.validUntil <= new Date()) {
       throw new BadRequestException({
         code: 'SETUP_NOT_APPLICABLE',
         message: 'Expired or invalidated setups cannot be applied',
@@ -474,6 +486,65 @@ export class SetupsService implements OnModuleInit {
 
   getMyTradeDesk(userId: string): Promise<TradeItem[]> {
     return this.tradesService.list(userId);
+  }
+
+  /** Setups that hit their target, failed or expired in the last 7 days, newest first. */
+  async history(now = new Date()): Promise<SetupItem[]> {
+    const docs = await this.setupModel
+      .find({ source: SCANNER_SOURCE, closedAt: { $gte: new Date(now.getTime() - HISTORY_DAYS * DAY_MS) } })
+      .sort({ closedAt: -1 })
+      .limit(100);
+    return docs.map((d) => this.toSetupItem(d));
+  }
+
+  /** Checks every open scanner setup against the prices since it was published and moves the finished ones. */
+  async monitorSetups(now = new Date()): Promise<number> {
+    if (!this.marketData) return 0;
+    const open = await this.setupModel.find({ source: SCANNER_SOURCE, status: { $in: OPEN_STATUSES } });
+    const symbolOf = (d: SetupDocument) => d.symbol.split(' ')[0].toUpperCase();
+    const createdAt = (d: SetupDocument) => (d as unknown as { createdAt: Date }).createdAt;
+    const symbols = [...new Set(open.map(symbolOf))];
+    let changed = 0;
+
+    for (let i = 0; i < symbols.length; i += 10) {
+      await Promise.all(
+        symbols.slice(i, i + 10).map(async (symbol) => {
+          const docs = open.filter((d) => symbolOf(d) === symbol);
+          const oldest = Math.min(...docs.map((d) => createdAt(d).getTime()));
+          const from = new Date(Math.max(oldest, now.getTime() - MAX_INTRADAY_DAYS * DAY_MS));
+          const bars = await this.marketData!.getCandles(symbol, '15m', from, now).catch(() => null);
+          // Without prices nothing is judged: an outage must not fail or expire a setup.
+          if (!bars || bars.length === 0) return;
+          for (const doc of docs) {
+            const next = evaluateSetup(
+              {
+                direction: doc.direction,
+                category: doc.category,
+                entryZone: doc.entryZone,
+                stopLoss: doc.stopLoss,
+                targets: doc.targets,
+                createdAt: createdAt(doc),
+                validUntil: doc.validUntil,
+              },
+              bars,
+              now,
+            );
+            if (next.status === doc.status) continue;
+            const { reason, ...fields } = next;
+            const res = await this.setupModel.updateOne(
+              { _id: doc._id, status: doc.status },
+              { $set: { ...fields, ...(reason && { statusReason: reason }) } },
+            );
+            if (res.modifiedCount === 0) continue;
+            changed += 1;
+            await this.setupEventModel
+              .create({ setupId: doc._id, fromStatus: doc.status, toStatus: next.status, reason: reason ?? 'Price entered the entry zone', actor: 'SETUP_MONITOR' })
+              .catch(() => undefined);
+          }
+        }),
+      );
+    }
+    return changed;
   }
 
   /** Session-aware bar closure check (IST) so forming intra-day bars are never marked closed. */
@@ -728,14 +799,7 @@ export class SetupsService implements OnModuleInit {
       ...topPositional.map((c) => ({ ...c, category: SetupCategory.POSITIONAL, timeframe: 'Positional 2-6w', instrumentType: InstrumentType.EQUITY })),
     ];
 
-    // Always expire old scanner-owned setups after a completed scan, even on zero-result scans
-    if (scanned > 0) {
-      await this.setupModel.updateMany(
-        { source: 'LIVE_STRATEGY_SCANNER', status: SetupStatus.ACTIVE },
-        { $set: { status: SetupStatus.EXPIRED } },
-      );
-    }
-
+    const publishedKeys: string[] = [];
     if (combined.length > 0) {
       const now = new Date();
       const validUntil = new Date(now.getTime() + 24 * 60 * 60_000);
@@ -751,6 +815,10 @@ export class SetupsService implements OnModuleInit {
           barCloseTimeIso,
           ruleVersion,
         });
+        publishedKeys.push(signalKey);
+        const known = await this.setupModel.findOne({ signalKey });
+        // A setup that already failed or reached its target stays that way, even if the same bar is scanned again.
+        if (known?.closedAt && known.statusReason !== NOT_CONFIRMED) continue;
         const payload = {
           symbol: c.symbol,
           instrumentType: c.instrumentType,
@@ -767,9 +835,9 @@ export class SetupsService implements OnModuleInit {
           rationale: c.rationale,
           invalidationCondition: c.invalidationCondition,
           legs: c.legs,
-          status: SetupStatus.ACTIVE,
+          status: known?.status === SetupStatus.TRIGGERED ? SetupStatus.TRIGGERED : SetupStatus.ACTIVE,
           freshness: DataFreshness.DELAYED,
-          source: 'LIVE_STRATEGY_SCANNER',
+          source: SCANNER_SOURCE,
           validUntil,
           ruleVersion,
           publishedAt: now,
@@ -779,7 +847,7 @@ export class SetupsService implements OnModuleInit {
         try {
           const res = await this.setupModel.updateOne(
             { signalKey },
-            { $set: payload },
+            { $set: payload, $unset: { statusReason: 1, closedAt: 1 } },
             { upsert: true },
           );
           const action = res.upsertedCount > 0 ? 'ACCEPTED' : 'UPDATED';
@@ -812,6 +880,15 @@ export class SetupsService implements OnModuleInit {
       }
     }
 
+    // After a completed scan, setups it no longer confirms are closed, even when it found nothing.
+    // Activated ones stay: the monitor follows them to their stop or target.
+    if (scanned > 0) {
+      await this.setupModel.updateMany(
+        { source: SCANNER_SOURCE, status: SetupStatus.ACTIVE, signalKey: { $nin: publishedKeys } },
+        { $set: { status: SetupStatus.EXPIRED, statusReason: NOT_CONFIRMED, closedAt: new Date() } },
+      );
+    }
+
     const buyCount = combined.filter((c) => c.direction === SetupDirection.BUY).length;
     const sellCount = combined.filter((c) => c.direction === SetupDirection.SELL).length;
     return { scanned, candidatesFound, rejectedLowProb, found: combined.length, buyCount, sellCount, swingCount: topSwings.length };
@@ -819,7 +896,11 @@ export class SetupsService implements OnModuleInit {
 
   async getPerformanceReport(): Promise<SetupPerformanceReportDto> {
     const docs = await this.setupModel
-      .find({ status: { $in: [SetupStatus.ACTIVE, SetupStatus.EXPIRED] } })
+      .find({
+        status: {
+          $in: [...OPEN_STATUSES, SetupStatus.EXPIRED, SetupStatus.STOP_REACHED, SetupStatus.INVALIDATED, SetupStatus.TARGET_1_REACHED],
+        },
+      })
       .sort({ publishedAt: -1 })
       .limit(80);
 

@@ -37,6 +37,12 @@ export class SetupsController {
     return this.setupsService.listSaved(req.user.sub);
   }
 
+  @Get('setups/history')
+  @ApiOperation({ summary: 'Setups that hit their target, failed or expired in the last 7 days' })
+  history() {
+    return this.setupsService.history();
+  }
+
   @Get('setups/performance')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Evaluate published setup outcomes and 15m intraday strategy accuracy on real OHLCV bars' })

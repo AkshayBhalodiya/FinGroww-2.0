@@ -167,6 +167,10 @@ export interface SetupItem {
   invalidationCondition: string;
   legs?: SetupLeg[];
   status: SetupStatus;
+  /** Why the setup closed, and when price activated and closed it. */
+  statusReason?: string;
+  activatedAt?: string;
+  closedAt?: string;
   freshness: DataFreshness;
   source: string;
   validUntil: string;

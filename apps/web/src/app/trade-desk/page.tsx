@@ -12,13 +12,14 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { SetupCategory, SetupDirection, SetupItem, SetupPerformanceReportDto, TradeMode } from '@atp/types';
+import { SetupCategory, SetupDirection, SetupItem, SetupPerformanceReportDto, SetupStatus, TradeMode } from '@atp/types';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { TradePlan } from '../../components/ui/Charts';
+import { SetupHistory } from '../../components/SetupHistory';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
 
-const categories: Array<{ label: string; value?: SetupCategory; saved?: boolean; performance?: boolean }> = [
+const categories: Array<{ label: string; value?: SetupCategory; saved?: boolean; performance?: boolean; history?: boolean }> = [
   { label: 'All setups', value: undefined },
   { label: 'Stocks', value: SetupCategory.STOCKS },
   { label: 'Index options', value: SetupCategory.INDEX_OPTIONS },
@@ -26,6 +27,7 @@ const categories: Array<{ label: string; value?: SetupCategory; saved?: boolean;
   { label: 'Swing', value: SetupCategory.SWING },
   { label: 'Positional', value: SetupCategory.POSITIONAL },
   { label: 'Saved', value: undefined, saved: true },
+  { label: 'Failed & closed', value: undefined, history: true },
   { label: 'Results & accuracy', value: undefined, performance: true },
 ];
 
@@ -48,6 +50,7 @@ export default function TradeDeskPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [showSaved, setShowSaved] = useState(false);
   const [showPerformance, setShowPerformance] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [perfReport, setPerfReport] = useState<SetupPerformanceReportDto | null>(null);
   const [perfLoading, setPerfLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -231,17 +234,21 @@ export default function TradeDeskPage() {
       >
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {categories.map((c) => {
+            const list = !showPerformance && !showHistory;
             const active = c.performance
               ? showPerformance
-              : c.saved
-                ? !showPerformance && showSaved
-                : !showPerformance && !showSaved && category === c.value;
+              : c.history
+                ? showHistory
+                : c.saved
+                  ? list && showSaved
+                  : list && !showSaved && category === c.value;
             return (
               <button
                 key={c.label}
                 type="button"
                 onClick={() => {
                   setShowPerformance(Boolean(c.performance));
+                  setShowHistory(Boolean(c.history));
                   setShowSaved(Boolean(c.saved));
                   setCategory(c.value);
                 }}
@@ -349,7 +356,9 @@ export default function TradeDeskPage() {
         </div>
       </div>
 
-      {showPerformance ? (
+      {showHistory ? (
+        <SetupHistory />
+      ) : showPerformance ? (
         <div style={{ display: 'grid', gap: 16 }}>
           {perfLoading && (
             <Card>
@@ -617,6 +626,11 @@ export default function TradeDeskPage() {
                         ({live.changePercent >= 0 ? '+' : ''}
                         {live.changePercent}%)
                       </span>
+                    </span>
+                  )}
+                  {s.status === SetupStatus.TRIGGERED && (
+                    <span style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: 4, backgroundColor: 'rgba(76, 195, 138, 0.12)', color: 'var(--bullish)' }}>
+                      Activated{s.activatedAt ? ` ${new Date(s.activatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
                     </span>
                   )}
                   {zoneKey && (
