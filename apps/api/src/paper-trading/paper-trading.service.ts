@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
@@ -57,6 +58,7 @@ import { StrategyLabService } from '../strategy/lab/lab.service';
 import { LAB_STRATEGIES } from '../strategy/lab/strategies';
 import { summarisePerformance } from './paper-performance';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
+import { JournalService } from '../journal/journal.service';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -105,6 +107,7 @@ function labReason(strategyId: string, ltp: number): PaperEntryReason {
 
 @Injectable()
 export class PaperTradingService {
+  private readonly logger = new Logger(PaperTradingService.name);
   constructor(
     @InjectModel(PaperAccount.name) private readonly accountModel: Model<PaperAccountDocument>,
     @InjectModel(PaperOrder.name) private readonly orderModel: Model<PaperOrderDocument>,
@@ -116,6 +119,7 @@ export class PaperTradingService {
     @Optional() @InjectModel(Setup.name) private readonly setupModel?: Model<SetupDocument>,
     @Optional() private readonly messaging?: MessagingService,
     @Optional() private readonly lab?: StrategyLabService,
+    @Optional() private readonly journal?: JournalService,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -409,9 +413,12 @@ export class PaperTradingService {
       });
     }
 
+    let entryPrice: number | undefined;
     if (payload.side === SetupDirection.SELL) {
       const positions = await this.listPositions(userId, account._id.toString());
-      const held = positions.find((p) => p.symbol === normalizedSymbol)?.quantity ?? 0;
+      const position = positions.find((p) => p.symbol === normalizedSymbol);
+      entryPrice = position?.averagePrice;
+      const held = position?.quantity ?? 0;
       const available = availableQuantity(held, await this.pendingSellQuantity(account._id, normalizedSymbol));
       if (available < payload.quantity) {
         throw new BadRequestException({
@@ -421,7 +428,28 @@ export class PaperTradingService {
       }
     }
 
-    return this.placeOrder(userId, account, payload, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
+    const order = await this.placeOrder(userId, account, payload, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
+    if (entryPrice !== undefined && order.status === 'FILLED') await this.journalSale(userId, order, entryPrice);
+    return order;
+  }
+
+  /** A closed paper trade goes into the journal by itself. A journal failure never undoes the trade. */
+  private async journalSale(userId: string, order: PaperOrderDto, entryPrice: number): Promise<void> {
+    if (!this.journal) return;
+    try {
+      await this.journal.importPaper(userId, {
+        paperTradeRef: order.id,
+        symbol: order.symbol,
+        direction: SetupDirection.BUY,
+        entryPrice,
+        exitPrice: order.fillPrice ?? order.requestedPrice,
+        quantity: order.quantity,
+        charges: order.charges,
+        notes: `Paper trade, added automatically${order.exitReason ? ` (exit: ${order.exitReason})` : ''}. Charges are for the sell only.`,
+      });
+    } catch (err) {
+      this.logger.warn(`journal entry for paper order ${order.id} failed: ${(err as Error).message}`);
+    }
   }
 
   /** Index options and futures: MARKET only, and a BUY must be a listed expiry/strike in whole lots. */

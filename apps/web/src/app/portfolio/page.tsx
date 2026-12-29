@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { PortfolioDto, PortfolioHealthDto, StressScenarioDto, StressScenarioResultDto } from '@atp/types';
+import { parseHoldingsCsv, PortfolioDto, PortfolioHealthDto, StressScenarioDto, StressScenarioResultDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { BarList, Donut, Ring } from '../../components/ui/Charts';
@@ -86,6 +86,29 @@ export default function PortfolioPage() {
       setHealth(h.data);
     } catch (err) {
       setError((err as Error).message);
+    }
+  }
+
+  async function onImport(portfolioId: string, file: File) {
+    setError(null);
+    const note = (text: string) => setRefreshNote((n) => ({ ...n, [portfolioId]: text }));
+    const { holdings, skipped, error: problem } = parseHoldingsCsv(await file.text());
+    if (problem) return setError(problem);
+    if (holdings.length === 0) return setError('No holdings found in that file.');
+    const replaceWarning = `Add ${holdings.length} holding(s) from this file? Holdings already in the portfolio stay, so importing the same file twice doubles them.`;
+    if (!window.confirm(replaceWarning)) return;
+    let added = 0;
+    try {
+      for (const holding of holdings) {
+        const res = await apiClient.addHolding(portfolioId, holding);
+        added += 1;
+        note(`Importing ${added} of ${holdings.length}…`);
+        setPortfolios((current) => current.map((p) => (p.id === res.data.id ? res.data : p)));
+      }
+      note(`Added ${added} holding(s)${skipped.length ? `; could not read line(s) ${skipped.join(', ')}` : ''}. Press Refresh for current prices.`);
+      setHealth((await apiClient.getPortfolioHealth(portfolioId)).data);
+    } catch (err) {
+      setError(`Stopped after ${added} of ${holdings.length}: ${(err as Error).message}`);
     }
   }
 
@@ -186,6 +209,18 @@ export default function PortfolioPage() {
                 Add holding
               </button>
             </form>
+            <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 10, fontSize: '0.8125rem', color: colors.textSecondary }}>
+              Import broker CSV
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void onImport(p.id, file);
+                }}
+              />
+            </label>
             {p.holdings.length > 0 && (
               <div style={{ display: 'grid', gap: 28, gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', margin: '18px 0' }}>
                 <div>

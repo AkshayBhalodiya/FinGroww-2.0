@@ -40,6 +40,12 @@ describe('AuthService', () => {
     record: jest.fn(),
   };
 
+  const recentLogins = jest.fn();
+  const mockLoginEvents = {
+    create: jest.fn(),
+    find: jest.fn(() => ({ sort: () => ({ limit: recentLogins }) })),
+  };
+
   const mockMfa = { verifyLoginCode: jest.fn() };
   const mockMailer = { available: jest.fn(), send: jest.fn() };
 
@@ -53,7 +59,7 @@ describe('AuthService', () => {
         { provide: getModelToken(User.name), useValue: mockUserModel },
         { provide: getModelToken(AuthSession.name), useValue: mockSessionModel },
         { provide: getModelToken(OtpChallenge.name), useValue: mockOtpModel },
-        { provide: getModelToken(LoginEvent.name), useValue: { create: jest.fn(), find: jest.fn() } },
+        { provide: getModelToken(LoginEvent.name), useValue: mockLoginEvents },
         {
           provide: JwtService,
           useValue: { signAsync: jest.fn().mockResolvedValue('signed-access-jwt') },
@@ -71,6 +77,34 @@ describe('AuthService', () => {
     }).compile();
 
     authService = moduleRef.get(AuthService);
+  });
+
+  describe('repeated wrong passwords', () => {
+    const user = async () => ({
+      _id: new Types.ObjectId(),
+      email: 'a@b.com',
+      status: UserStatus.ACTIVE,
+      role: UserRole.FREE,
+      passwordHash: await bcryptjs.hash('Right@123', 4),
+    });
+    const ctx = { traceId: 't' };
+
+    it('locks the account after five failures, even for the right password', async () => {
+      mockUserModel.findOne.mockResolvedValue(await user());
+      recentLogins.mockResolvedValue(Array(5).fill({ outcome: 'FAILURE' }));
+      await expect(authService.login({ email: 'a@b.com', password: 'Right@123' }, ctx)).rejects.toMatchObject({
+        status: 429,
+      });
+      expect(mockLoginEvents.create).not.toHaveBeenCalled();
+    });
+
+    it('does not lock when a sign-in succeeded in between', async () => {
+      mockUserModel.findOne.mockResolvedValue(await user());
+      recentLogins.mockResolvedValue([{ outcome: 'SUCCESS' }, ...Array(4).fill({ outcome: 'FAILURE' })]);
+      await expect(authService.login({ email: 'a@b.com', password: 'wrong' }, ctx)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+    });
   });
 
   describe('email codes', () => {

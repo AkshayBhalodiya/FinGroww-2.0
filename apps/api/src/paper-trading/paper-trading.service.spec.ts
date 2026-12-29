@@ -368,6 +368,77 @@ describe('PaperTradingService', () => {
     );
   });
 
+  it('writes a filled sell into the journal', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const accountDoc = {
+      _id: accountId,
+      userId,
+      cashBalance: 100000,
+      totalChargesPaid: 0,
+      realizedPnl: 0,
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    const buyOrder = {
+      symbol: 'RELIANCE',
+      side: SetupDirection.BUY,
+      quantity: 10,
+      fillPrice: 100.05,
+      requestedPrice: 100,
+      createdAt: new Date(Date.now() - 60_000),
+    };
+    const sellOrder = {
+      _id: new Types.ObjectId(),
+      accountId,
+      userId,
+      symbol: 'RELIANCE',
+      side: SetupDirection.SELL,
+      orderType: 'MARKET',
+      quantity: 4,
+      requestedPrice: 110,
+      fillPrice: 109.95,
+      slippage: 0.05,
+      createdAt: new Date(),
+      charges: 20.13,
+      status: 'FILLED',
+    };
+    const sort = jest.fn().mockResolvedValue([buyOrder, sellOrder]);
+    mockAccountModel.findById.mockResolvedValue(accountDoc);
+    mockOrderModel.create.mockResolvedValue([sellOrder]);
+    mockOrderModel.find.mockReturnValue({ sort });
+    mockLedgerModel.create.mockResolvedValue([{}]);
+
+    const journal = { importPaper: jest.fn().mockResolvedValue({}) };
+    service = new PaperTradingService(
+      mockAccountModel as never,
+      mockOrderModel as never,
+      mockLedgerModel as never,
+      mockMarketData as never,
+      mockRisk as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      journal as never,
+    );
+
+    await service.submitOrder(userId.toString(), {
+      accountId: accountId.toString(),
+      symbol: 'RELIANCE',
+      side: SetupDirection.SELL,
+      orderType: 'MARKET',
+      quantity: 4,
+      requestedPrice: 110,
+      clientOrderId: 'sell-client-order',
+    });
+
+    expect(journal.importPaper).toHaveBeenCalledWith(
+      userId.toString(),
+      expect.objectContaining({ paperTradeRef: sellOrder._id.toString(), entryPrice: 100.05, exitPrice: 109.95, quantity: 4 }),
+    );
+  });
+
   it('rejects SELL orders that exceed the held virtual position', async () => {
     const userId = new Types.ObjectId();
     const accountId = new Types.ObjectId();

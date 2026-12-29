@@ -1,3 +1,4 @@
+import type { ReportCardRow } from '@atp/types';
 import {
   ApiErrorResponse,
   ApiSuccessResponse,
@@ -338,6 +339,14 @@ export class AtpApiClient {
     return this.request(`/api/v1/trades/${id}/close`, { method: 'POST', body: JSON.stringify(payload) });
   }
 
+  getPushPublicKey(): Promise<ApiSuccessResponse<{ publicKey: string | null }>> { return this.request('/api/v1/push/public-key'); }
+  subscribePush(payload: { endpoint: string; keys: { p256dh: string; auth: string } }): Promise<ApiSuccessResponse<{ subscribed: boolean }>> {
+    return this.request('/api/v1/push/subscriptions', { method: 'POST', body: JSON.stringify(payload) });
+  }
+  unsubscribePush(endpoint: string): Promise<ApiSuccessResponse<{ subscribed: boolean }>> {
+    return this.request('/api/v1/push/subscriptions', { method: 'DELETE', body: JSON.stringify({ endpoint }) });
+  }
+  getSetupReportCard(): Promise<ApiSuccessResponse<ReportCardRow[]>> { return this.request('/api/v1/setups/report-card'); }
   listAlerts(): Promise<ApiSuccessResponse<AlertRuleItem[]>> { return this.request('/api/v1/alerts'); }
   createAlert(payload: { symbol: string; conditionType: AlertConditionType; targetValue: number }): Promise<ApiSuccessResponse<AlertRuleItem>> {
     return this.request('/api/v1/alerts', { method: 'POST', body: JSON.stringify(payload) });

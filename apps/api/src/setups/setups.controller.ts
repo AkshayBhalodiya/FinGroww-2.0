@@ -43,6 +43,12 @@ export class SetupsController {
     return this.setupsService.history();
   }
 
+  @Get('setups/report-card')
+  @ApiOperation({ summary: 'Targets and stops per strategy per month for the last six months' })
+  reportCard() {
+    return this.setupsService.reportCard();
+  }
+
   @Get('setups/performance')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Evaluate published setup outcomes and 15m intraday strategy accuracy on real OHLCV bars' })

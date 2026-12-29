@@ -1,7 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ClientIpThrottlerGuard } from './common/guards/client-ip-throttler.guard';
 import { BullModule } from '@nestjs/bullmq';
 import { APP_GUARD } from '@nestjs/core';
 import envConfig from './config/env.config';
@@ -44,6 +45,7 @@ import { AcademyModule } from './academy/academy.module';
 import { BriefingModule } from './messaging/briefing.module';
 import { StrategyLabModule } from './strategy/lab/lab.module';
 import { HomeModule } from './home/home.module';
+import { PushModule } from './push/push.module';
 
 @Module({
   imports: [
@@ -111,6 +113,7 @@ import { HomeModule } from './home/home.module';
     ResultsModule,
     AcademyModule,
     HomeModule,
+    PushModule,
     BriefingModule,
     StrategyLabModule,
     StrategyModule,
@@ -118,7 +121,7 @@ import { HomeModule } from './home/home.module';
   providers: [
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: ClientIpThrottlerGuard,
     },
   ],
 })

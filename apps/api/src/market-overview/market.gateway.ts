@@ -1,3 +1,4 @@
+import { getNseMarketSession } from '../market-data/nse-market-hours';
 import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import {
   ConnectedSocket,
@@ -15,6 +16,9 @@ import { MarketOverviewService } from './market-overview.service';
 import { AlertsService } from '../alerts/alerts.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { quoteRoom, RealtimeService, SETUPS_ROOM, userRoom } from '../realtime/realtime.service';
+
+/** With nobody connected, alerts are checked every 30 one-second ticks. */
+const IDLE_ALERT_TICKS = 30;
 
 @WebSocketGateway({
   namespace: '/ws',
@@ -72,10 +76,19 @@ export class MarketGateway
     return { ok: true };
   }
 
+  private idleTicks = 0;
+
   onModuleInit(): void {
     this.intervalHandle = setInterval(() => {
       if (this.connectedClients > 0) {
         void this.broadcastTick();
+        return;
+      }
+      // Alerts must fire with every app closed too, so keep checking them while the market is open.
+      this.idleTicks += 1;
+      if (this.idleTicks >= IDLE_ALERT_TICKS) {
+        this.idleTicks = 0;
+        if (getNseMarketSession().open) void this.broadcastTick();
       }
     }, 1000);
     this.intervalHandle.unref();

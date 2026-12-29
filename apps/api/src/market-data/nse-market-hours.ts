@@ -38,6 +38,13 @@ const DEFAULT_NSE_HOLIDAYS = new Set<string>([
   '2027-10-29', // Diwali Laxmi Pujan
 ]);
 
+/** Holidays from the database, loaded by HolidaySync. */
+let storedHolidays: string[] = [];
+
+export function setStoredHolidays(dates: string[]): void {
+  storedHolidays = dates;
+}
+
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 export function getNseMarketSession(now = new Date(), extraHolidays?: string[]): NseMarketSessionStatus {
@@ -52,7 +59,7 @@ export function getNseMarketSession(now = new Date(), extraHolidays?: string[]):
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const holidays = new Set([...DEFAULT_NSE_HOLIDAYS, ...envHolidays, ...(extraHolidays ?? [])]);
+  const holidays = new Set([...DEFAULT_NSE_HOLIDAYS, ...envHolidays, ...storedHolidays, ...(extraHolidays ?? [])]);
 
   if (day === 0 || day === 6) {
     return {

@@ -11,6 +11,7 @@ const DAY_MS = 86_400_000;
  * handled with the ledger below. Audit logs are kept on purpose: they are the record that a deletion happened.
  */
 export const USER_SCOPED_COLLECTIONS = [
+  'pushSubscriptions',
   'academy_progress',
   'alertRules',
   'appliedSetups',

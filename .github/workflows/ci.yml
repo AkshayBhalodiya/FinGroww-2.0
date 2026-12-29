@@ -34,7 +34,13 @@ jobs:
       - name: Run API unit tests
         run: pnpm --filter @atp/api test
 
+      - name: Run worker tests
+        run: pnpm --filter @atp/worker test
+
       - name: Typecheck Web & Mobile
         run: |
           pnpm --filter @atp/web lint
           pnpm --filter @atp/mobile lint
+
+      - name: Build web
+        run: pnpm --filter @atp/web build

@@ -51,6 +51,10 @@ export class User {
   @Prop({ type: [String], default: [] })
   mfaRecoveryCodeHashes!: string[];
 
+  /** Wrong sign-ins before this moment no longer count towards the temporary lock. */
+  @Prop()
+  passwordChangedAt?: Date;
+
   /** Set when the user asks for account deletion; processed by staff after the retention check. */
   @Prop()
   deletionRequestedAt?: Date;

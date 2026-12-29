@@ -7,6 +7,7 @@ import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 import { colors } from '@atp/ui-tokens';
 import { AlertChannels } from '../../components/AlertChannels';
+import { PushToggle } from '../../components/PushToggle';
 
 type Consents = Record<string, { granted: boolean; version: string; at: string }>;
 
@@ -263,6 +264,7 @@ export default function AccountPage() {
       </Card>
 
       <AlertChannels />
+      <PushToggle />
 
       <Card title="Delete account" subtitle="Confirm with your password. Staff process the request after checking retention rules; you can cancel until then.">
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -292,6 +294,10 @@ export default function AccountPage() {
           </button>
         </div>
       </Card>
+      <div style={{ fontSize: '0.8125rem', display: 'flex', gap: 16 }}>
+        <a href="/terms">Terms of use</a>
+        <a href="/privacy">Privacy notice</a>
+      </div>
     </div>
   );
 }

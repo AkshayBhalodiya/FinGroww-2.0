@@ -12,5 +12,6 @@ import { AuthModule } from '../auth/auth.module';
   ],
   controllers: [JournalController],
   providers: [JournalService],
+  exports: [JournalService],
 })
 export class JournalModule {}

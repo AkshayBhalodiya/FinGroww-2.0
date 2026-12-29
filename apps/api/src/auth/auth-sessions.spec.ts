@@ -43,6 +43,7 @@ describe('login history and single-session revoke (Phase 5 Task 3)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockLoginEventModel.find.mockReturnValue({ sort: () => ({ limit: async () => [] }) });
     mockAuditService.record.mockResolvedValue(undefined);
     mockSessionModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
     const moduleRef = await Test.createTestingModule({

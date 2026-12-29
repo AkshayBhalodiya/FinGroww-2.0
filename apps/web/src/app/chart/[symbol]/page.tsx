@@ -8,6 +8,7 @@ import { CandleInterval, MarketCandleDto, SetupItem } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card } from '../../../components/ui/Primitives';
 import { CandlestickChart, ChartSetupOverlay } from '../../../components/ui/CandlestickChart';
+import { PriceAlertForm } from '../../../components/PriceAlertForm';
 import { useLiveMarket } from '../../../components/AppShell';
 import { apiClient } from '../../../lib/api';
 
@@ -156,6 +157,7 @@ export default function SymbolChartPage() {
       </div>
 
       <Card title={`${rawSymbol} OHLCV`} subtitle={meta}>
+        <PriceAlertForm symbol={rawSymbol} price={livePrice} />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {[CandleInterval.M1, CandleInterval.M5, CandleInterval.M15, CandleInterval.H1, CandleInterval.D1].map((tf) => (

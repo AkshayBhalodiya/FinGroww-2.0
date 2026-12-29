@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { SetupItem, setupRecord } from '@atp/types';
+import { ReportCardRow, SetupItem, setupRecord } from '@atp/types';
 import { apiClient } from '../lib/api';
 import { Card, EmptyState, ErrorState, LoadingState } from './ui/Primitives';
 
@@ -17,6 +17,7 @@ const when = (iso?: string) =>
 
 export function SetupHistory() {
   const [items, setItems] = useState<SetupItem[] | null>(null);
+  const [months, setMonths] = useState<ReportCardRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -24,6 +25,11 @@ export function SetupHistory() {
       .listSetupHistory()
       .then((res) => setItems(res.data))
       .catch((err) => setError((err as Error).message));
+    // The monthly table is extra: the page works without it.
+    apiClient
+      .getSetupReportCard()
+      .then((res) => setMonths(res.data))
+      .catch(() => undefined);
   }, []);
 
   if (error) return <ErrorState message={error} />;
@@ -43,6 +49,32 @@ export function SetupHistory() {
             : `${record.targetHit.length} of ${record.decided} reached the target (${record.successPercent}%). Charges are not counted, so this is not profit.`}
         </div>
       </Card>
+      {months.length > 0 && (
+        <Card title="Strategy report card" subtitle="Last six months: setups that reached the target or the stop. Charges are not counted.">
+          <div style={{ overflowX: 'auto' }}>
+            <table className="tabular-nums" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', textAlign: 'left' }}>
+              <thead>
+                <tr>
+                  {['Month', 'Strategy', 'Target', 'Stop', 'Success'].map((label) => (
+                    <th key={label} style={{ padding: '6px 8px', fontWeight: 500, color: 'var(--text-muted)' }}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {months.map((m) => (
+                  <tr key={`${m.month}-${m.strategy}`} style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                    <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{m.month}</td>
+                    <td style={{ padding: '6px 8px' }}>{m.strategy}</td>
+                    <td style={{ padding: '6px 8px' }}>{m.targetHit}</td>
+                    <td style={{ padding: '6px 8px' }}>{m.stopped}</td>
+                    <td style={{ padding: '6px 8px' }}>{m.successPercent}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
       {GROUPS.map((group) => {
         const rows = record[group.key];
         if (rows.length === 0) return null;

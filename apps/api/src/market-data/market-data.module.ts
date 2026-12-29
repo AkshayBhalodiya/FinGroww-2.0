@@ -7,12 +7,15 @@ import { MARKET_DATA_PROVIDER } from './market-data.provider';
 import { YahooDevProvider } from './yahoo-dev.provider';
 import { NseChartingProvider } from './nse-charting.provider';
 import { CompositeMarketDataProvider } from './composite-market-data.provider';
+import { MarketHoliday, MarketHolidaySchema } from '../database/schemas/market-holiday.schema';
+import { HolidaySync } from './holiday-sync';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Candle.name, schema: CandleSchema },
       { name: Instrument.name, schema: InstrumentSchema },
+      { name: MarketHoliday.name, schema: MarketHolidaySchema },
     ]),
   ],
   providers: [
@@ -21,6 +24,7 @@ import { CompositeMarketDataProvider } from './composite-market-data.provider';
     CompositeMarketDataProvider,
     { provide: MARKET_DATA_PROVIDER, useExisting: CompositeMarketDataProvider },
     DailyCandlesService,
+    HolidaySync,
   ],
   exports: [MARKET_DATA_PROVIDER, DailyCandlesService],
 })

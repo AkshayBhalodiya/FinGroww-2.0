@@ -1,3 +1,4 @@
+import { reportCard, ReportCardRow } from '@atp/types';
 import {
   BadRequestException,
   ConflictException,
@@ -55,6 +56,7 @@ const NOT_CONFIRMED = 'A newer scan no longer confirms this setup';
 const DAY_MS = 86_400_000;
 /** Rationale lines that quote a calculated option price. */
 const OPTION_PRICE_LINE = /^(Estimated Option Reference|Option Contract \(|Option Risk Plan)/;
+const REPORT_CARD_DAYS = 183;
 const HISTORY_DAYS = 30;
 /** The free feed keeps about 60 days of 15-minute bars. */
 const MAX_INTRADAY_DAYS = 59;
@@ -506,6 +508,19 @@ export class SetupsService implements OnModuleInit {
       .sort({ closedAt: -1, activatedAt: -1 })
       .limit(200);
     return docs.map((d) => this.toSetupItem(d));
+  }
+
+  /** Six months of decided scanner setups, by month and strategy. */
+  async reportCard(now = new Date()): Promise<ReportCardRow[]> {
+    const docs = await this.setupModel.find(
+      {
+        source: SCANNER_SOURCE,
+        status: { $in: [SetupStatus.TARGET_1_REACHED, SetupStatus.STOP_REACHED] },
+        closedAt: { $gte: new Date(now.getTime() - REPORT_CARD_DAYS * DAY_MS) },
+      },
+      { strategyType: 1, status: 1, closedAt: 1 },
+    );
+    return reportCard(docs.map((d) => ({ strategy: d.strategyType, status: d.status, closedAt: d.closedAt as Date })));
   }
 
   /** Checks every open scanner setup against the prices since it was published and moves the finished ones. */

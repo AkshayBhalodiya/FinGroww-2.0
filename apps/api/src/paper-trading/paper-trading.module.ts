@@ -13,6 +13,7 @@ import { AuthModule } from '../auth/auth.module';
 import { MarketDataModule } from '../market-data/market-data.module';
 import { RiskModule } from '../risk/risk.module';
 import { SetupsModule } from '../setups/setups.module';
+import { JournalModule } from '../journal/journal.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { SetupsModule } from '../setups/setups.module';
     SetupsModule,
     MessagingModule,
     StrategyLabModule,
+    JournalModule,
     MongooseModule.forFeature([
       { name: PaperAccount.name, schema: PaperAccountSchema },
       { name: PaperOrder.name, schema: PaperOrderSchema },

@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -36,6 +38,9 @@ export interface RequestContext {
   ipAddress?: string;
   userAgent?: string;
 }
+
+const MAX_FAILED_LOGINS = 5;
+const LOCK_WINDOW_MS = 15 * 60_000;
 
 @Injectable()
 export class AuthService {
@@ -285,6 +290,8 @@ export class AuthService {
     const normalizedEmail = dto.email.toLowerCase().trim();
     const user = await this.userModel.findOne({ email: normalizedEmail });
 
+    if (user) await this.assertNotLocked(user);
+
     if (!user || !(await this.verifyPassword(dto.password, user.passwordHash))) {
       if (user) await this.recordLoginEvent(user._id, 'FAILURE', ctx);
       await this.auditService.record({
@@ -320,6 +327,7 @@ export class AuthService {
         throw new UnauthorizedException({ code: 'MFA_REQUIRED', message: 'Enter your authenticator code' });
       }
       if (!(await this.mfa.verifyLoginCode(user, dto.mfaCode))) {
+        await this.recordLoginEvent(user._id, 'FAILURE', ctx);
         await this.auditService.record({
           actorId: user._id.toString(),
           action: 'AUTH_LOGIN_MFA_FAILED',
@@ -492,6 +500,24 @@ export class AuthService {
     }));
   }
 
+  /**
+   * After repeated wrong sign-ins the account refuses further tries for a while, whatever address they come
+   * from. Attempts made while locked are not recorded, so the lock always ends.
+   */
+  private async assertNotLocked(user: UserDocument): Promise<void> {
+    const since = new Date(Math.max(Date.now() - LOCK_WINDOW_MS, user.passwordChangedAt?.getTime() ?? 0));
+    const recent = await this.loginEventModel
+      .find({ userId: user._id, createdAt: { $gt: since } })
+      .sort({ createdAt: -1 })
+      .limit(MAX_FAILED_LOGINS);
+    if (recent.length >= MAX_FAILED_LOGINS && recent.every((e) => e.outcome === 'FAILURE')) {
+      throw new HttpException(
+        { code: 'ACCOUNT_LOCKED', message: 'Too many wrong attempts. Try again in 15 minutes, or reset your password.' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
   private async recordLoginEvent(userId: Types.ObjectId, outcome: 'SUCCESS' | 'FAILURE', ctx: RequestContext): Promise<void> {
     await this.loginEventModel.create({ userId, outcome, ipAddress: ctx.ipAddress, userAgent: ctx.userAgent });
   }
@@ -594,6 +620,7 @@ export class AuthService {
 
     user.passwordHash = await this.hashPassword(dto.newPassword);
     user.emailVerified = true;
+    user.passwordChangedAt = new Date();
     if (user.status === UserStatus.PENDING_VERIFICATION) user.status = UserStatus.ACTIVE;
     await user.save();
 

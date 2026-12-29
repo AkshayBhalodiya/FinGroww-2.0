@@ -19,4 +19,14 @@ export class Notification {
 }
 
 export const NotificationSchema = SchemaFactory.createForClass(Notification);
+
+type NotificationListener = (n: { userId: Types.ObjectId; title: string; message: string }) => void;
+let listener: NotificationListener | undefined;
+
+/** Lets the push sender hear about every notification, whichever service writes it. */
+export function onNotificationSaved(next: NotificationListener | undefined): void {
+  listener = next;
+}
+
+NotificationSchema.post('save', (doc) => listener?.(doc));
 NotificationSchema.index({ userId: 1, read: 1, createdAt: -1 });

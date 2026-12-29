@@ -5,6 +5,7 @@ import { AuthService, RequestContext } from './auth.service';
 import { ForgotPasswordDto, LoginDto, RefreshTokenDto, RegisterDto, ResetPasswordDto, VerifyOtpDto } from './dto/auth.dto';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { RequestWithTrace } from '../common/middleware/request-id.middleware';
+import { clientIp } from '../common/client-ip';
 
 @ApiTags('Auth')
 @Controller('api/v1/auth')
@@ -14,7 +15,7 @@ export class AuthController {
   private extractContext(req: RequestWithTrace): RequestContext {
     return {
       traceId: req.traceId,
-      ipAddress: req.ip,
+      ipAddress: clientIp(req),
       userAgent: req.headers['user-agent'],
     };
   }
@@ -26,6 +27,7 @@ export class AuthController {
   }
 
   @Post('verify-otp')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Verify OTP challenge and activate account' })
   verifyOtp(@Body() dto: VerifyOtpDto, @Req() req: RequestWithTrace) {
     return this.authService.verifyOtp(dto, this.extractContext(req));
@@ -39,6 +41,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Authenticate and issue access/refresh tokens' })
   login(@Body() dto: LoginDto, @Req() req: RequestWithTrace) {
     return this.authService.login(dto, this.extractContext(req));
