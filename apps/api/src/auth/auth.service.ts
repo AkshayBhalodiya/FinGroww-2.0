@@ -4,7 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  UnauthorizedException,
+  UnauthorizedException, ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -28,6 +28,7 @@ import { OtpChallenge, OtpChallengeDocument } from '../database/schemas/otp-chal
 import { LoginEvent, LoginEventDocument } from '../database/schemas/login-event.schema';
 import { AuditService } from '../audit/audit.service';
 import { MfaService } from '../mfa/mfa.service';
+import { OtpMailer } from './otp-mailer';
 import { LoginDto, RefreshTokenDto, RegisterDto, VerifyOtpDto } from './dto/auth.dto';
 
 export interface RequestContext {
@@ -49,7 +50,38 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly auditService: AuditService,
     private readonly mfa: MfaService,
+    private readonly mailer: OtpMailer,
   ) {}
+
+  /** Creates a challenge and emails its code. False when the email did not go out. */
+  private async issueOtp(email: string, purpose: OtpPurpose.REGISTER | OtpPurpose.RESET_PASSWORD): Promise<boolean> {
+    const code = randomInt(100000, 999999).toString();
+    await this.otpModel.create({
+      identifier: email,
+      channel: OtpChannel.EMAIL,
+      purpose,
+      codeHash: this.hashToken(code),
+      expiresAt: new Date(Date.now() + this.configService.get<number>('otpExpirySeconds', 300) * 1000),
+    });
+    return this.mailer.send(email, code, purpose === OtpPurpose.REGISTER ? 'REGISTER' : 'RESET_PASSWORD');
+  }
+
+  private async sendRegistrationCode(email: string): Promise<void> {
+    if (!(await this.issueOtp(email, OtpPurpose.REGISTER))) {
+      throw new ServiceUnavailableException({
+        code: 'OTP_EMAIL_FAILED',
+        message: 'We could not send the code email. Please try again in a few minutes.',
+      });
+    }
+  }
+
+  /** A new sign-up code for an unverified account. Answers the same way for every address. */
+  async resendOtp(email: string): Promise<{ message: string }> {
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await this.userModel.findOne({ email: normalizedEmail });
+    if (user?.status === UserStatus.PENDING_VERIFICATION) await this.issueOtp(normalizedEmail, OtpPurpose.REGISTER);
+    return { message: 'If the account is waiting for verification, a new code has been sent.' };
+  }
 
   hashToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
@@ -122,6 +154,12 @@ export class AuthService {
 
   async register(dto: RegisterDto, ctx: RequestContext): Promise<{ message: string; userId: string }> {
     const normalizedEmail = dto.email.toLowerCase().trim();
+    if (!this.mailer.available()) {
+      throw new ServiceUnavailableException({
+        code: 'REGISTRATION_UNAVAILABLE',
+        message: 'New sign-ups are not available right now: email is not set up',
+      });
+    }
     const existing = await this.userModel.findOne({
       $or: [
         { email: normalizedEmail },
@@ -130,6 +168,15 @@ export class AuthService {
     });
 
     if (existing) {
+      // Someone who never got or lost the code may ask again, but only with the password they set.
+      if (
+        existing.status === UserStatus.PENDING_VERIFICATION &&
+        existing.email === normalizedEmail &&
+        (await this.verifyPassword(dto.password, existing.passwordHash))
+      ) {
+        await this.sendRegistrationCode(normalizedEmail);
+        return { message: 'We sent a new code. Please verify it to activate.', userId: existing._id.toString() };
+      }
       throw new ConflictException({
         code: 'ACCOUNT_EXISTS',
         message: 'An account with this email or mobile already exists',
@@ -146,21 +193,6 @@ export class AuthService {
       status: UserStatus.PENDING_VERIFICATION,
     });
 
-    const otpCode = randomInt(100000, 999999).toString();
-    const otpExpirySeconds = this.configService.get<number>('otpExpirySeconds', 300);
-
-    await this.otpModel.create({
-      identifier: normalizedEmail,
-      channel: OtpChannel.EMAIL,
-      purpose: OtpPurpose.REGISTER,
-      codeHash: this.hashToken(otpCode),
-      expiresAt: new Date(Date.now() + otpExpirySeconds * 1000),
-    });
-
-    if (this.configService.get<string>('appEnv') === 'local') {
-      this.logger.log(`[DEV OTP] ${normalizedEmail} -> ${otpCode}`);
-    }
-
     await this.auditService.record({
       actorId: user._id.toString(),
       action: 'AUTH_REGISTER',
@@ -169,6 +201,8 @@ export class AuthService {
       traceId: ctx.traceId,
       ipAddress: ctx.ipAddress,
     });
+
+    await this.sendRegistrationCode(normalizedEmail);
 
     return {
       message: 'Account created. Please verify your OTP to activate.',
@@ -518,17 +552,8 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase().trim();
     const user = await this.userModel.findOne({ email: normalizedEmail });
     if (user && user.status !== UserStatus.SUSPENDED) {
-      const otpCode = randomInt(100000, 999999).toString();
-      await this.otpModel.create({
-        identifier: normalizedEmail,
-        channel: OtpChannel.EMAIL,
-        purpose: OtpPurpose.RESET_PASSWORD,
-        codeHash: this.hashToken(otpCode),
-        expiresAt: new Date(Date.now() + this.configService.get<number>('otpExpirySeconds', 300) * 1000),
-      });
-      if (this.configService.get<string>('appEnv') === 'local') {
-        this.logger.log(`[DEV OTP] ${normalizedEmail} -> ${otpCode}`);
-      }
+      // Not awaited: the response time must not reveal whether the account exists.
+      void this.issueOtp(normalizedEmail, OtpPurpose.RESET_PASSWORD).catch(() => undefined);
       await this.auditService.record({
         actorId: user._id.toString(),
         action: 'AUTH_PASSWORD_RESET_REQUESTED',

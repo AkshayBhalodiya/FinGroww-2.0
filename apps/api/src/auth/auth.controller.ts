@@ -31,6 +31,13 @@ export class AuthController {
     return this.authService.verifyOtp(dto, this.extractContext(req));
   }
 
+  @Post('resend-otp')
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  @ApiOperation({ summary: 'Email a new sign-up code (same response whether or not the account exists)' })
+  resendOtp(@Body() dto: ForgotPasswordDto) {
+    return this.authService.resendOtp(dto.email);
+  }
+
   @Post('login')
   @ApiOperation({ summary: 'Authenticate and issue access/refresh tokens' })
   login(@Body() dto: LoginDto, @Req() req: RequestWithTrace) {

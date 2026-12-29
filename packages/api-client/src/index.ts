@@ -171,6 +171,9 @@ export class AtpApiClient {
   verifyOtp(payload: VerifyOtpRequest): Promise<ApiSuccessResponse<AuthResponse>> {
     return this.request('/api/v1/auth/verify-otp', { method: 'POST', body: JSON.stringify(payload) });
   }
+  resendOtp(email: string): Promise<ApiSuccessResponse<{ message: string }>> {
+    return this.request('/api/v1/auth/resend-otp', { method: 'POST', body: JSON.stringify({ email }) });
+  }
   login(payload: LoginRequest): Promise<ApiSuccessResponse<AuthResponse>> {
     return this.request('/api/v1/auth/login', { method: 'POST', body: JSON.stringify(payload) });
   }

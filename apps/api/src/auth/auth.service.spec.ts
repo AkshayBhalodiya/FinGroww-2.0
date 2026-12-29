@@ -12,6 +12,7 @@ import { LoginEvent } from '../database/schemas/login-event.schema';
 import { AuditService } from '../audit/audit.service';
 import { UserRole, UserStatus } from '@atp/types';
 import { MfaService } from '../mfa/mfa.service';
+import { OtpMailer } from './otp-mailer';
 import * as bcryptjs from 'bcryptjs';
 
 describe('AuthService', () => {
@@ -40,9 +41,12 @@ describe('AuthService', () => {
   };
 
   const mockMfa = { verifyLoginCode: jest.fn() };
+  const mockMailer = { available: jest.fn(), send: jest.fn() };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockMailer.available.mockReturnValue(true);
+    mockMailer.send.mockResolvedValue(true);
     const moduleRef = await Test.createTestingModule({
       providers: [
         AuthService,
@@ -62,10 +66,79 @@ describe('AuthService', () => {
         },
         { provide: AuditService, useValue: mockAuditService },
         { provide: MfaService, useValue: mockMfa },
+        { provide: OtpMailer, useValue: mockMailer },
       ],
     }).compile();
 
     authService = moduleRef.get(AuthService);
+  });
+
+  describe('email codes', () => {
+    const signUp = { email: 'New@Example.com', password: 'StrongPass!123', displayName: 'New' };
+    const pending = async (password = signUp.password) => ({
+      _id: new Types.ObjectId(),
+      email: 'new@example.com',
+      status: UserStatus.PENDING_VERIFICATION,
+      passwordHash: await bcryptjs.hash(password, 10),
+    });
+
+    it('emails the registration code', async () => {
+      mockUserModel.findOne.mockResolvedValue(null);
+      mockUserModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
+
+      await authService.register(signUp, {});
+
+      expect(mockMailer.send).toHaveBeenCalledWith('new@example.com', expect.stringMatching(/^\d{6}$/), 'REGISTER');
+    });
+
+    it('creates no account when codes cannot be emailed', async () => {
+      mockMailer.available.mockReturnValue(false);
+
+      await expect(authService.register(signUp, {})).rejects.toThrow('not available');
+      expect(mockUserModel.create).not.toHaveBeenCalled();
+    });
+
+    it('says so when the email could not be sent', async () => {
+      mockUserModel.findOne.mockResolvedValue(null);
+      mockUserModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
+      mockMailer.send.mockResolvedValue(false);
+
+      await expect(authService.register(signUp, {})).rejects.toThrow('could not send');
+    });
+
+    it('sends a new code when an unverified user registers again with the same password', async () => {
+      mockUserModel.findOne.mockResolvedValue(await pending());
+
+      await authService.register(signUp, {});
+
+      expect(mockUserModel.create).not.toHaveBeenCalled();
+      expect(mockMailer.send).toHaveBeenCalled();
+    });
+
+    it('does not let another password take over an unverified account', async () => {
+      mockUserModel.findOne.mockResolvedValue(await pending('SomethingElse!9'));
+
+      await expect(authService.register(signUp, {})).rejects.toThrow('already exists');
+      expect(mockMailer.send).not.toHaveBeenCalled();
+    });
+
+    it('resends only to unverified users and answers everyone the same way', async () => {
+      mockUserModel.findOne.mockResolvedValue(await pending());
+      const first = await authService.resendOtp('new@example.com');
+      mockUserModel.findOne.mockResolvedValue(null);
+      const second = await authService.resendOtp('nobody@example.com');
+
+      expect(first).toEqual(second);
+      expect(mockMailer.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('emails the password reset code', async () => {
+      mockUserModel.findOne.mockResolvedValue({ _id: new Types.ObjectId(), status: UserStatus.ACTIVE });
+
+      await authService.forgotPassword('a@example.com', {});
+
+      expect(mockMailer.send).toHaveBeenCalledWith('a@example.com', expect.any(String), 'RESET_PASSWORD');
+    });
   });
 
   it('hashes and verifies passwords correctly', async () => {

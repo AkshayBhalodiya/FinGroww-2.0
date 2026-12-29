@@ -13,6 +13,7 @@ import { OtpChallenge } from '../database/schemas/otp-challenge.schema';
 import { LoginEvent } from '../database/schemas/login-event.schema';
 import { AuditService } from '../audit/audit.service';
 import { MfaService } from '../mfa/mfa.service';
+import { OtpMailer } from './otp-mailer';
 
 describe('login history and single-session revoke (Phase 5 Task 3)', () => {
   let authService: AuthService;
@@ -55,6 +56,7 @@ describe('login history and single-session revoke (Phase 5 Task 3)', () => {
         { provide: ConfigService, useValue: { get: jest.fn((_k: string, def: unknown) => def) } },
         { provide: AuditService, useValue: mockAuditService },
         { provide: MfaService, useValue: { verifyLoginCode: jest.fn() } },
+        { provide: OtpMailer, useValue: { available: () => true, send: jest.fn().mockResolvedValue(true) } },
       ],
     }).compile();
     authService = moduleRef.get(AuthService);

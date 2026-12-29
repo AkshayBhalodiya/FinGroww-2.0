@@ -8,6 +8,7 @@ import { OtpChallenge, OtpChallengeSchema } from '../database/schemas/otp-challe
 import { LoginEvent, LoginEventSchema } from '../database/schemas/login-event.schema';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
+import { OtpMailer } from './otp-mailer';
 import { JwtAuthGuard, RolesGuard } from '../common/guards/auth.guards';
 import { MfaModule } from '../mfa/mfa.module';
 
@@ -29,7 +30,7 @@ import { MfaModule } from '../mfa/mfa.module';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard, RolesGuard],
+  providers: [AuthService, OtpMailer, JwtAuthGuard, RolesGuard],
   exports: [AuthService, JwtModule, MongooseModule, JwtAuthGuard, RolesGuard],
 })
 export class AuthModule {}

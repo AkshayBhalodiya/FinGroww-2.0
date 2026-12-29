@@ -14,6 +14,17 @@ export default function RegisterPage() {
   const [step, setStep] = useState<'register' | 'verify' | 'done'>('register');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function onResend() {
+    setError(null);
+    setNotice(null);
+    try {
+      setNotice((await apiClient.resendOtp(email)).data.message);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
 
   async function onRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -119,8 +130,9 @@ export default function RegisterPage() {
           <form onSubmit={onVerify} style={{ display: 'grid', gap: 14 }}>
             {error && <ErrorState message={error} />}
             <p style={{ margin: 0, fontSize: '0.875rem', color: colors.textSecondary }}>
-              Enter the 6-digit OTP sent to {email}.
+              Enter the 6-digit code sent to {email}. Check the spam folder too.
             </p>
+            {notice && <p style={{ margin: 0, fontSize: '0.875rem', color: colors.bullish }}>{notice}</p>}
             <input
               placeholder="6-digit OTP"
               required
@@ -148,6 +160,9 @@ export default function RegisterPage() {
               }}
             >
               {loading ? 'Verifying...' : 'Verify OTP'}
+            </button>
+            <button type="button" onClick={() => void onResend()} style={{ background: 'transparent', border: 'none', color: colors.textSecondary, fontSize: '0.875rem' }}>
+              Send a new code
             </button>
           </form>
         )}
