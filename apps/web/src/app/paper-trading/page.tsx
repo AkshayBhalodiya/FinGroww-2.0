@@ -10,7 +10,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AutoTradeResult, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem, pairPaperTrades, paperSymbolLabel } from '@atp/types';
+import { AutoTradeResult, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem, pairPaperTrades, paperDay, paperSymbolLabel, istDayOf } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
@@ -19,6 +19,7 @@ import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
 import { PaperPerformance } from '../../components/PaperPerformance';
 import { ClosedTrades, HoldingCard, HoldingView } from '../../components/paper/TradeViews';
+import { TodayCard } from '../../components/paper/TodayCard';
 
 const fieldStyle: React.CSSProperties = {
   height: 36,
@@ -459,6 +460,7 @@ export default function PaperTradingPage() {
   }
 
   const { holdings, closed } = useMemo(() => pairPaperTrades(orders), [orders]);
+  const today = useMemo(() => paperDay(orders, istDayOf(new Date().toISOString())), [orders]);
 
   // Open positions with the live price, the money put in, and the reason for the buy.
   const positionSnapshots = useMemo(() => {
@@ -847,6 +849,8 @@ export default function PaperTradingPage() {
               </div>
             ))}
           </div>
+
+          <TodayCard today={today} />
 
           <Card title="What you hold now" subtitle="Money used, price now, where it will sell, and why AI bought it">
             {positionSnapshots.length === 0 ? (

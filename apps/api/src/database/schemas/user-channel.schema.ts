@@ -26,6 +26,10 @@ export class UserChannel {
 
   @Prop({ type: String })
   lastBriefingDay?: string;
+
+  /** IST date of the last evening paper trading report. */
+  @Prop({ type: String })
+  lastReportDay?: string;
 }
 
 export const UserChannelSchema = SchemaFactory.createForClass(UserChannel);

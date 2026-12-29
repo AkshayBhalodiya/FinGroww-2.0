@@ -4,6 +4,7 @@ export * from './phase3';
 export * from './phase4';
 export * from './paper-view';
 export * from './setup-record';
+export * from './day-summary';
 
 export enum UserRole {
   VISITOR = 'VISITOR',

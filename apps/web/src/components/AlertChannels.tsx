@@ -36,7 +36,7 @@ export function AlertChannels() {
   };
 
   return (
-    <Card title="Alerts on your phone" subtitle="Price alerts, paper trade entries and exits, and the morning summary.">
+    <Card title="Alerts on your phone" subtitle="Price alerts, paper trade entries and exits, and the daily summaries.">
       {error && <ErrorState message={error} />}
       {status && (
         <div style={{ display: 'grid', gap: 12, justifyItems: 'start', fontSize: '0.875rem' }}>
@@ -66,7 +66,7 @@ export function AlertChannels() {
               checked={status.morningBriefing}
               onChange={(e) => run(() => apiClient.setMorningBriefing(e.target.checked))}
             />
-            Send the morning summary at 9:00 IST on trading days
+            Morning summary at 9:00 and paper trading report at 3:45 PM IST on trading days
           </label>
           <div style={{ color: 'var(--text-secondary)' }}>Phone devices registered for push: {status.pushDevices}</div>
         </div>

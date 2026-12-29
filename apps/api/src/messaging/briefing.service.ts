@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import type { BriefingDto } from '@atp/types';
+import { BriefingDto, paperDay } from '@atp/types';
 import { AlertsService } from '../alerts/alerts.service';
 import { UserChannel, UserChannelDocument } from '../database/schemas/user-channel.schema';
 import { computeMood } from '../home/home.service';
@@ -9,12 +9,12 @@ import { getNseMarketSession } from '../market-data/nse-market-hours';
 import { MarketOverviewService } from '../market-overview/market-overview.service';
 import { PaperTradingService } from '../paper-trading/paper-trading.service';
 import { SetupsService } from '../setups/setups.service';
-import { briefingDue, formatBriefing } from './messaging.rules';
+import { briefingDue, eveningReportDue, formatBriefing, formatDayReport } from './messaging.rules';
 import { MessagingService } from './messaging.service';
 
 const CHECK_MS = 5 * 60_000;
 
-/** Builds the morning summary and sends it once per trading day to users with a linked channel. */
+/** Sends the morning summary and the evening paper trading report, each once per trading day, to linked channels. */
 @Injectable()
 export class BriefingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BriefingService.name);
@@ -30,7 +30,10 @@ export class BriefingService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    this.timer = setInterval(() => void this.sendDue(), CHECK_MS);
+    this.timer = setInterval(() => {
+      void this.sendDue();
+      void this.sendEveningDue();
+    }, CHECK_MS);
   }
 
   onModuleDestroy(): void {
@@ -59,6 +62,33 @@ export class BriefingService implements OnModuleInit, OnModuleDestroy {
       positions: positions.filter((p) => p.quantity > 0).map((p) => ({ symbol: p.symbol, quantity: p.quantity, averagePrice: p.averagePrice })),
       activeAlerts: [...alerts, ...advanced].filter((a) => a.isActive).length,
     };
+  }
+
+  /** Only to people whose paper account did something that day; it follows the same on/off setting. */
+  async sendEveningDue(now = new Date()): Promise<void> {
+    try {
+      if (!eveningReportDue(now)) return;
+      const day = getNseMarketSession(now).istDate;
+      const due = await this.channels.find({
+        morningBriefing: true,
+        lastReportDay: { $ne: day },
+        $or: [{ telegramChatId: { $exists: true } }, { 'pushTokens.0': { $exists: true } }],
+      });
+      for (const channel of due) {
+        const claimed = await this.channels.updateOne({ _id: channel._id, lastReportDay: { $ne: day } }, { $set: { lastReportDay: day } });
+        if (!claimed.modifiedCount) continue;
+        const userId = String(channel.userId);
+        try {
+          const summary = paperDay(await this.paper.listOrders(userId), day);
+          if (summary.bought.length === 0 && summary.sold.length === 0) continue;
+          await this.messaging.notify(userId, 'Paper trading today', formatDayReport(summary));
+        } catch (err) {
+          this.logger.warn(`Evening report failed: ${(err as Error).message}`);
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`Evening report run failed: ${(err as Error).message}`);
+    }
   }
 
   async sendDue(now = new Date()): Promise<void> {

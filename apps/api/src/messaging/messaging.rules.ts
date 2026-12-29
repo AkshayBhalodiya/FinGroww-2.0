@@ -1,4 +1,4 @@
-import type { BriefingDto } from '@atp/types';
+import { BriefingDto, PaperDay, paperExitText, paperSymbolLabel } from '@atp/types';
 import { getNseMarketSession } from '../market-data/nse-market-hours';
 
 const IST_OFFSET_MINUTES = 330;
@@ -22,6 +22,32 @@ export function briefingDue(now: Date, lastSentDay?: string): boolean {
   if (session.sessionLabel === 'WEEKEND' || session.sessionLabel === 'HOLIDAY') return false;
   const at = istMinutes(now);
   return session.istDate !== lastSentDay && at >= 9 * 60 && at < 15 * 60 + 30;
+}
+
+/** After the close, so the day's exits are all in. */
+export function eveningReportDue(now: Date, lastSentDay?: string): boolean {
+  const session = getNseMarketSession(now);
+  if (session.sessionLabel === 'WEEKEND' || session.sessionLabel === 'HOLIDAY') return false;
+  return session.istDate !== lastSentDay && istMinutes(now) >= 15 * 60 + 45;
+}
+
+const signedRupees = (n: number) => `${n < 0 ? '-' : '+'}₹${Math.abs(n).toLocaleString('en-IN')}`;
+
+export function formatDayReport(d: PaperDay): string {
+  const lines = [`Paper trading on ${d.day}`];
+  if (d.bought.length > 0) {
+    lines.push('', 'Bought:');
+    for (const o of d.bought) lines.push(`• ${paperSymbolLabel(o.symbol)} qty ${o.quantity} at ₹${o.fillPrice ?? o.requestedPrice}`);
+  }
+  if (d.sold.length > 0) {
+    lines.push('', 'Sold:');
+    for (const t of d.sold) {
+      lines.push(`• ${paperSymbolLabel(t.symbol)} qty ${t.quantity} at ₹${t.sellPrice}: ${signedRupees(t.pnl)} (${paperExitText(t.exitReason)})`);
+    }
+    lines.push('', `Result of finished trades: ${signedRupees(d.realised)}`);
+  }
+  lines.push('', 'Paper trading is simulated. This is not investment advice.');
+  return lines.join('\n');
 }
 
 export function formatBriefing(b: BriefingDto): string {

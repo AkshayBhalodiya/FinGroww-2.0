@@ -29,7 +29,7 @@ export function AlertChannels() {
     });
 
   return (
-    <Card title="Alerts on your phone" subtitle="Price alerts, paper trade entries and exits, and the morning summary.">
+    <Card title="Alerts on your phone" subtitle="Price alerts, paper trade entries and exits, and the daily summaries.">
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone="success">{message}</Notice>}
       <Button label="Enable push on this phone" disabled={busy} onPress={() => act(enablePush)} />
@@ -48,7 +48,7 @@ export function AlertChannels() {
               })}
             />
           )}
-          <Toggle label="Morning summary" hint="9:00 IST on trading days" value={status.morningBriefing} onChange={(v) => act(async () => { await mobileApiClient.setMorningBriefing(v); })} />
+          <Toggle label="Daily summaries" hint="9:00 and 3:45 PM IST on trading days" value={status.morningBriefing} onChange={(v) => act(async () => { await mobileApiClient.setMorningBriefing(v); })} />
           <Muted>Phones registered for push: {status.pushDevices}</Muted>
         </>
       )}
