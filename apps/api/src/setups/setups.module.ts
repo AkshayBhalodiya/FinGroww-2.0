@@ -7,6 +7,8 @@ import { UserSetupPreference, UserSetupPreferenceSchema } from '../database/sche
 import { SetupsController } from './setups.controller';
 import { SetupsService } from './setups.service';
 import { SetupMonitor } from './setup-monitor';
+import { Notification, NotificationSchema } from '../database/schemas/notification.schema';
+import { MessagingModule } from '../messaging/messaging.module';
 import { TradesModule } from '../trades/trades.module';
 import { AuthModule } from '../auth/auth.module';
 import { MarketDataModule } from '../market-data/market-data.module';
@@ -22,7 +24,9 @@ import { RiskModule } from '../risk/risk.module';
     StrategyModule,
     OptionsModule,
     RiskModule,
+    MessagingModule,
     MongooseModule.forFeature([
+      { name: Notification.name, schema: NotificationSchema },
       { name: Setup.name, schema: SetupSchema },
       { name: SetupEvent.name, schema: SetupEventSchema },
       { name: AppliedSetup.name, schema: AppliedSetupSchema },

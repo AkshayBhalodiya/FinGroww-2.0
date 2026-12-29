@@ -171,3 +171,45 @@ describe('SetupsService monitoring', () => {
     expect(setupModel.updateOne).not.toHaveBeenCalled();
   });
 });
+
+describe('SetupsService alerts and history', () => {
+  const userId = new Types.ObjectId();
+  const doc = {
+    _id: new Types.ObjectId(), symbol: 'TCS', category: 'STOCKS', direction: SetupDirection.BUY,
+    entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1045], status: SetupStatus.ACTIVE,
+    createdAt: new Date('2026-06-15T04:00:00Z'), validUntil: new Date('2026-06-16T04:00:00Z'),
+  };
+
+  it('tells the people who saved a setup when it is activated', async () => {
+    const notifications = { create: jest.fn().mockResolvedValue({}) };
+    const messaging = { notify: jest.fn().mockResolvedValue(undefined) };
+    const prefs = { find: jest.fn().mockResolvedValue([{ userId }]) };
+    const service = new SetupsService(
+      { find: jest.fn().mockResolvedValue([doc]), updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }) } as never,
+      { create: jest.fn().mockResolvedValue({}) } as never,
+      {} as never, prefs as never, {} as never,
+      { getCandles: jest.fn().mockResolvedValue([{ time: new Date('2026-06-15T04:15:00Z'), high: 1006, low: 998 }]) } as never,
+      undefined, undefined, undefined,
+      notifications as never, messaging as never,
+    );
+
+    await service.monitorSetups(new Date('2026-06-15T06:00:00Z'));
+
+    expect(prefs.find).toHaveBeenCalledWith({ setupId: doc._id, state: 'SAVED' });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId, title: 'TCS setup activated' }));
+    expect(messaging.notify).toHaveBeenCalledWith(userId.toString(), 'TCS setup activated', expect.stringContaining('entry zone'));
+  });
+
+  it('lists running setups together with the ones closed in the last 30 days', async () => {
+    const limit = jest.fn().mockResolvedValue([]);
+    const setupModel = { find: jest.fn().mockReturnValue({ sort: jest.fn().mockReturnValue({ limit }) }) };
+    const service = new SetupsService(setupModel as never, {} as never, {} as never, {} as never, {} as never);
+
+    await service.history(new Date('2026-06-30T00:00:00Z'));
+
+    expect(setupModel.find).toHaveBeenCalledWith({
+      source: 'LIVE_STRATEGY_SCANNER',
+      $or: [{ status: SetupStatus.TRIGGERED }, { closedAt: { $gte: new Date('2026-05-31T00:00:00Z') } }],
+    });
+  });
+});

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { View } from 'react-native';
-import { SetupCategory, SetupDirection, SetupItem, SetupPerformanceReportDto, TradeMode } from '@atp/types';
+import { SetupCategory, SetupDirection, SetupItem, SetupPerformanceReportDto, SetupStatus, TradeMode, setupRecord } from '@atp/types';
 import { colors, spacing } from '@atp/ui-tokens';
 import { mobileApiClient } from '../src/lib/secure-api';
 import { TradePlan } from '../src/components/MobileCharts';
@@ -10,7 +10,7 @@ import {
   Button, Card, Choices, Field, ListRow, Metrics, Muted, Notice, Row2, Screen, Sheet, Strong, Toggle,
   inr, pnlColor, useAction, useSession, sourceName } from '../src/components/ui';
 
-type Tab = 'ALL' | SetupCategory | 'SAVED' | 'RESULTS';
+type Tab = 'ALL' | SetupCategory | 'SAVED' | 'CLOSED' | 'RESULTS';
 
 const tabs: Array<{ value: Tab; label: string }> = [
   { value: 'ALL', label: 'All setups' },
@@ -20,6 +20,7 @@ const tabs: Array<{ value: Tab; label: string }> = [
   { value: SetupCategory.SWING, label: 'Swing' },
   { value: SetupCategory.POSITIONAL, label: 'Positional' },
   { value: 'SAVED', label: 'Saved' },
+  { value: 'CLOSED', label: 'Running & closed' },
   { value: 'RESULTS', label: 'Results & accuracy' },
 ];
 
@@ -52,6 +53,8 @@ export default function TradeDeskScreen() {
       } else {
         const res = await (tab === 'SAVED'
           ? mobileApiClient.listSavedSetups()
+          : tab === 'CLOSED'
+          ? mobileApiClient.listSetupHistory()
           : mobileApiClient.listSetups({ category: tab === 'ALL' ? undefined : tab }));
         if (tabRef.current === tab) setSetups(res.data);
         return res.data;
@@ -87,6 +90,7 @@ export default function TradeDeskScreen() {
     });
   }, [tab, signedIn, load, scan, setError, setMessage]);
 
+  const record = setupRecord(setups);
   const q = search.trim().toUpperCase();
   const shown = setups
     .filter((s) => (direction === 'ALL' || s.direction === direction) && (!q || s.symbol.toUpperCase().includes(q)))
@@ -164,6 +168,36 @@ export default function TradeDeskScreen() {
             </Card>
           </>
         )
+      ) : tab === 'CLOSED' ? (
+        loading ? (
+          <MobileLoader label="Loading setups..." />
+        ) : setups.length === 0 ? (
+          <MobileEmptyState title="Nothing here yet" description="Activated, failed, target-hit and expired setups of the last 30 days appear here." />
+        ) : (
+          <>
+            <Card title="Track record" subtitle="Activated setups that reached the target or the stop">
+              <Muted>
+                {record.successPercent === null
+                  ? 'Nothing has reached a target or a stop yet.'
+                  : `${record.targetHit.length} of ${record.decided} reached the target (${record.successPercent}%). Charges are not counted.`}
+              </Muted>
+            </Card>
+            {([['Running', record.running], ['Failed', record.failed], ['Target hit', record.targetHit], ['Expired', record.expired]] as const).map(
+              ([title, rows]) =>
+                rows.length > 0 && (
+                  <Card key={title} title={`${title} (${rows.length})`}>
+                    {rows.map((s) => (
+                      <ListRow
+                        key={s.id}
+                        title={`${s.symbol} · ${s.direction}`}
+                        subtitle={`${s.statusReason ?? 'Price entered the entry zone'} · Stop ${s.stopLoss} · Target ${s.targets[0]}`}
+                      />
+                    ))}
+                  </Card>
+                ),
+            )}
+          </>
+        )
       ) : (
         <>
           <Field placeholder="Filter by symbol" value={search} onChangeText={setSearch} autoCapitalize="characters" autoCorrect={false} />
@@ -191,6 +225,7 @@ export default function TradeDeskScreen() {
                   <StatusBadge label={`${s.direction} · ${s.timeframe}`} tone={s.direction === SetupDirection.BUY ? 'bullish' : 'bearish'} />
                   <Strong color={colors.info}>{s.score}/100</Strong>
                 </View>
+                {s.status === SetupStatus.TRIGGERED && <StatusBadge label="Activated" tone="bullish" />}
                 <Muted>{s.strategyType} · Entry {s.entryZone.min}–{s.entryZone.max} · SL {s.stopLoss} · R:R {s.riskReward}:1</Muted>
                 <TradePlan direction={s.direction as 'BUY' | 'SELL'} stop={s.stopLoss} entryMin={s.entryZone.min} entryMax={s.entryZone.max} targets={s.targets} />
                 {expanded === s.id && (

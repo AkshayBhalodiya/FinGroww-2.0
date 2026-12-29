@@ -5,8 +5,7 @@ import {
   Injectable,
   NotFoundException,
   OnModuleInit,
-  Optional,
-} from '@nestjs/common';
+  Optional, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
@@ -38,7 +37,9 @@ import {
   TradeItem,
   TradeStatus,
 } from '@atp/types';
-import { evaluateSetup } from './setup-lifecycle';
+import { evaluateSetup, Lifecycle } from './setup-lifecycle';
+import { Notification, NotificationDocument } from '../database/schemas/notification.schema';
+import { MessagingService } from '../messaging/messaging.service';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
 import { SetupEvent, SetupEventDocument } from '../database/schemas/setup-event.schema';
 import { AppliedSetup, AppliedSetupDocument } from '../database/schemas/applied-setup.schema';
@@ -52,7 +53,7 @@ const SCANNER_SOURCE = 'LIVE_STRATEGY_SCANNER';
 const OPEN_STATUSES = [SetupStatus.ACTIVE, SetupStatus.TRIGGERED];
 const NOT_CONFIRMED = 'A newer scan no longer confirms this setup';
 const DAY_MS = 86_400_000;
-const HISTORY_DAYS = 7;
+const HISTORY_DAYS = 30;
 /** The free feed keeps about 60 days of 15-minute bars. */
 const MAX_INTRADAY_DAYS = 59;
 
@@ -68,7 +69,11 @@ export class SetupsService implements OnModuleInit {
     @Optional() private readonly strategy?: BreakoutStrategyService,
     @Optional() private readonly optionsService?: OptionsService,
     @Optional() private readonly riskService?: RiskService,
+    @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
+    @Optional() private readonly messaging?: MessagingService,
   ) {}
+
+  private readonly logger = new Logger(SetupsService.name);
 
   private readonly signalAuditLog: Array<{
     signalKey: string | null;
@@ -488,12 +493,15 @@ export class SetupsService implements OnModuleInit {
     return this.tradesService.list(userId);
   }
 
-  /** Setups that hit their target, failed or expired in the last 7 days, newest first. */
+  /** Activated setups still running, then those that hit their target, failed or expired in the last 30 days. */
   async history(now = new Date()): Promise<SetupItem[]> {
     const docs = await this.setupModel
-      .find({ source: SCANNER_SOURCE, closedAt: { $gte: new Date(now.getTime() - HISTORY_DAYS * DAY_MS) } })
-      .sort({ closedAt: -1 })
-      .limit(100);
+      .find({
+        source: SCANNER_SOURCE,
+        $or: [{ status: SetupStatus.TRIGGERED }, { closedAt: { $gte: new Date(now.getTime() - HISTORY_DAYS * DAY_MS) } }],
+      })
+      .sort({ closedAt: -1, activatedAt: -1 })
+      .limit(200);
     return docs.map((d) => this.toSetupItem(d));
   }
 
@@ -540,11 +548,36 @@ export class SetupsService implements OnModuleInit {
             await this.setupEventModel
               .create({ setupId: doc._id, fromStatus: doc.status, toStatus: next.status, reason: reason ?? 'Price entered the entry zone', actor: 'SETUP_MONITOR' })
               .catch(() => undefined);
+            await this.alertSavers(doc, next);
           }
         }),
       );
     }
     return changed;
+  }
+
+  /** In-app and channel alerts for the people who saved this setup. A failure never stops the monitor. */
+  private async alertSavers(doc: SetupDocument, next: Lifecycle): Promise<void> {
+    if (!this.notifications) return;
+    const titles: Partial<Record<SetupStatus, string>> = {
+      [SetupStatus.TRIGGERED]: 'activated',
+      [SetupStatus.STOP_REACHED]: 'failed',
+      [SetupStatus.INVALIDATED]: 'failed',
+      [SetupStatus.TARGET_1_REACHED]: 'hit its target',
+    };
+    const what = titles[next.status];
+    if (!what) return;
+    const title = `${doc.symbol} setup ${what}`;
+    const message = next.reason ?? `Price entered the entry zone ₹${doc.entryZone.min} to ₹${doc.entryZone.max}`;
+    try {
+      const savers = await this.prefModel.find({ setupId: doc._id, state: 'SAVED' });
+      for (const { userId } of savers) {
+        await this.notifications.create({ userId, title, message, read: false });
+        await this.messaging?.notify(String(userId), title, message);
+      }
+    } catch (err) {
+      this.logger.warn(`Setup alert failed: ${(err as Error).message}`);
+    }
   }
 
   /** Session-aware bar closure check (IST) so forming intra-day bars are never marked closed. */

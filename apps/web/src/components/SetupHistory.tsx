@@ -1,15 +1,16 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { SetupItem, SetupStatus } from '@atp/types';
+import { SetupItem, setupRecord } from '@atp/types';
 import { apiClient } from '../lib/api';
 import { Card, EmptyState, ErrorState, LoadingState } from './ui/Primitives';
 
 const GROUPS = [
-  { title: 'Failed', note: 'Price broke the setup', color: 'var(--bearish)', statuses: [SetupStatus.STOP_REACHED, SetupStatus.INVALIDATED] },
-  { title: 'Target hit', note: 'Worked as planned', color: 'var(--bullish)', statuses: [SetupStatus.TARGET_1_REACHED] },
-  { title: 'Expired', note: 'No result: time ran out or the scan dropped it', color: 'var(--text-secondary)', statuses: [SetupStatus.EXPIRED] },
-];
+  { key: 'running', title: 'Running', note: 'Activated; waiting for the stop or the target', color: 'var(--text-primary)' },
+  { key: 'failed', title: 'Failed', note: 'Price broke the setup', color: 'var(--bearish)' },
+  { key: 'targetHit', title: 'Target hit', note: 'Worked as planned', color: 'var(--bullish)' },
+  { key: 'expired', title: 'Expired', note: 'No result: time ran out or the scan dropped it', color: 'var(--text-secondary)' },
+] as const;
 
 const when = (iso?: string) =>
   iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -28,13 +29,22 @@ export function SetupHistory() {
   if (error) return <ErrorState message={error} />;
   if (!items) return <Card><LoadingState label="Loading closed setups" /></Card>;
   if (items.length === 0) {
-    return <EmptyState title="Nothing closed yet" description="Setups that fail, hit their target or expire in the last 7 days appear here." />;
+    return <EmptyState title="Nothing here yet" description="Activated setups, and those that fail, hit their target or expire in the last 30 days, appear here." />;
   }
+
+  const record = setupRecord(items);
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      <Card title="Track record" subtitle="Activated setups from the last 30 days that reached the target or the stop">
+        <div style={{ fontSize: '0.9375rem' }}>
+          {record.successPercent === null
+            ? 'Nothing has reached a target or a stop yet.'
+            : `${record.targetHit.length} of ${record.decided} reached the target (${record.successPercent}%). Charges are not counted, so this is not profit.`}
+        </div>
+      </Card>
       {GROUPS.map((group) => {
-        const rows = items.filter((s) => group.statuses.includes(s.status));
+        const rows = record[group.key];
         if (rows.length === 0) return null;
         return (
           <Card key={group.title} title={`${group.title} (${rows.length})`} subtitle={group.note}>
@@ -45,9 +55,9 @@ export function SetupHistory() {
                     <strong style={{ fontSize: '0.9375rem', fontWeight: 500 }}>
                       {s.symbol} · {s.direction}
                     </strong>
-                    <span style={{ color: 'var(--text-muted)' }}>{when(s.closedAt)}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>{when(s.closedAt ?? s.activatedAt)}</span>
                   </div>
-                  <div style={{ color: group.color }}>{s.statusReason}</div>
+                  <div style={{ color: group.color }}>{s.statusReason ?? 'Price entered the entry zone'}</div>
                   <div style={{ color: 'var(--text-secondary)' }}>
                     Entry ₹{s.entryZone.min} – ₹{s.entryZone.max} · Stop ₹{s.stopLoss} · Target ₹{s.targets[0]}
                     {s.activatedAt ? ` · Activated ${when(s.activatedAt)}` : ' · Never activated'}

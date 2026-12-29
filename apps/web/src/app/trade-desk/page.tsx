@@ -27,7 +27,7 @@ const categories: Array<{ label: string; value?: SetupCategory; saved?: boolean;
   { label: 'Swing', value: SetupCategory.SWING },
   { label: 'Positional', value: SetupCategory.POSITIONAL },
   { label: 'Saved', value: undefined, saved: true },
-  { label: 'Failed & closed', value: undefined, history: true },
+  { label: 'Running & closed', value: undefined, history: true },
   { label: 'Results & accuracy', value: undefined, performance: true },
 ];
 
