@@ -42,7 +42,7 @@ export default function NewsPage() {
         {loading && <LoadingState label="Loading news..." />}
         {news.length > 0 && (
           <div style={{ margin: '4px 0 14px' }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Sentiment of these headlines</div>
+            <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Sentiment of these headlines</div>
             <SplitBar parts={[
               { label: 'Positive', value: news.filter((n) => n.sentiment === 'POSITIVE').length, color: colors.bullish },
               { label: 'Neutral', value: news.filter((n) => n.sentiment === 'NEUTRAL').length, color: colors.textMuted },

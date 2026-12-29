@@ -167,7 +167,7 @@ export default function AssistantPage() {
         >
           {messages.length === 0 ? (
             <div style={{ display: 'grid', gap: 14, margin: 'auto', maxWidth: 540, textAlign: 'center', padding: 16 }}>
-              <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#60a5fa', fontWeight: 700 }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#60a5fa', fontWeight: 500 }}>
                 <Sparkles size={18} />
                 <span>Ask anything about setups, F&amp;O stocks, or risk sizing</span>
               </div>
@@ -210,7 +210,7 @@ export default function AssistantPage() {
                     gap: 6,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', fontWeight: 700, color: isUser ? '#60a5fa' : colors.bullish }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.72rem', fontWeight: 500, color: isUser ? '#60a5fa' : colors.bullish }}>
                     {isUser ? <User size={13} /> : <Bot size={13} />}
                     <span>{isUser ? 'You' : 'AI Assistant'}</span>
                   </div>

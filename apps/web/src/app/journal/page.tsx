@@ -101,22 +101,22 @@ export default function JournalPage() {
           <Card title="Performance charts" subtitle="Built from your closed journal entries">
             <div style={{ display: 'grid', gap: 26 }}>
               <div>
-                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Cumulative net P&amp;L</div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Cumulative net P&amp;L</div>
                 <LiveAreaChart zeroLine color={closed.reduce((a, e) => a + (e.netPnl as number), 0) >= 0 ? colors.bullish : colors.bearish} points={closed.map((e, i) => { run += e.netPnl as number; return { label: '#' + (i + 1), value: Math.round(run * 100) / 100 }; })} />
               </div>
               <div style={{ display: 'grid', gap: 28, gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
                 <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Net P&amp;L per trade</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Net P&amp;L per trade</div>
                   <BarList diverging format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')} rows={closed.slice(-10).map((e) => ({ label: e.symbol, value: e.netPnl as number, sub: e.direction }))} />
                 </div>
                 <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Net P&amp;L by strategy tag</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Net P&amp;L by strategy tag</div>
                   <BarList diverging format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')} rows={byTag.map(([label, value]) => ({ label, value }))} />
                 </div>
               </div>
               {summary && (
                 <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Wins vs losses</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Wins vs losses</div>
                   <SplitBar parts={[{ label: 'Wins', value: summary.wins, color: colors.bullish }, { label: 'Losses', value: summary.losses, color: colors.bearish }]} />
                 </div>
               )}

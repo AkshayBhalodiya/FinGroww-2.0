@@ -9,7 +9,6 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { colors } from '@atp/ui-tokens';
 import { Card, LoadingState } from '../components/ui/Primitives';
 import { MarketHeatmap } from '../components/ui/MarketHeatmap';
 import { useLiveMarket } from '../components/AppShell';
@@ -158,7 +157,7 @@ export default function HomePage() {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
-            <Card title="Top gainers" subtitle={`Top buy · ${overview.freshness}`}>
+            <Card title="Top gainers" subtitle={`Advancing · ${overview.freshness}`}>
               <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
                 {overview.gainers.map((g) => (
                   <Link
@@ -179,10 +178,10 @@ export default function HomePage() {
                   >
                     <span style={{ fontWeight: 500 }}>{g.symbol}</span>
                     <span>
-                      ₹{g.lastPrice.toLocaleString('en-IN')}{' '}
+                      ₹{g.lastPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                       <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>
                         {g.changePercent >= 0 ? '+' : ''}
-                        {g.changePercent}%
+                        {g.changePercent.toFixed(2)}%
                       </span>
                     </span>
                   </Link>
@@ -190,7 +189,7 @@ export default function HomePage() {
               </div>
             </Card>
 
-            <Card title="Top losers" subtitle={`Top loss · ${overview.freshness}`}>
+            <Card title="Top losers" subtitle={`Declining · ${overview.freshness}`}>
               <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
                 {overview.losers.map((l) => (
                   <Link
@@ -211,10 +210,10 @@ export default function HomePage() {
                   >
                     <span style={{ fontWeight: 500 }}>{l.symbol}</span>
                     <span>
-                      ₹{l.lastPrice.toLocaleString('en-IN')}{' '}
+                      ₹{l.lastPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                       <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>
                         {l.changePercent >= 0 ? '+' : ''}
-                        {l.changePercent}%
+                        {l.changePercent.toFixed(2)}%
                       </span>
                     </span>
                   </Link>
@@ -247,7 +246,7 @@ export default function HomePage() {
                       <span>
                         <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{volLabel}</span>{' '}
                         <span style={{ color: v.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.8125rem' }}>
-                          ({v.changePercent >= 0 ? '+' : ''}{v.changePercent}%)
+                          ({v.changePercent >= 0 ? '+' : ''}{v.changePercent.toFixed(2)}%)
                         </span>
                       </span>
                     </Link>
@@ -278,7 +277,7 @@ export default function HomePage() {
                     </span>
                     <span style={{ color: sec.avgChangePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
                       {sec.avgChangePercent >= 0 ? '+' : ''}
-                      {sec.avgChangePercent}%
+                      {sec.avgChangePercent.toFixed(2)}%
                     </span>
                   </div>
                 ))}

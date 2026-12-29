@@ -85,17 +85,6 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes pulseDot {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.85);
-  }
-}
-
 @keyframes spinIcon {
   to {
     transform: rotate(360deg);
@@ -164,8 +153,7 @@ button:disabled {
 
 .nav-item-active {
   background-color: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-strong);
   color: var(--text-primary);
   font-weight: 500;
 }

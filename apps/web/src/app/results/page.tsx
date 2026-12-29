@@ -40,11 +40,11 @@ export default function ResultsPage() {
           {declared.length > 0 && (
             <div style={{ display: 'grid', gap: 28, gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', marginBottom: 18 }}>
               <div>
-                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Revenue growth (YoY)</div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Revenue growth (YoY)</div>
                 <BarList diverging format={(v) => (v >= 0 ? '+' : '') + v.toFixed(1) + '%'} rows={declared.filter((r) => r.revenueYoYPercent !== undefined).map((r) => ({ label: r.symbol, value: r.revenueYoYPercent as number }))} />
               </div>
               <div>
-                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Profit (PAT) growth (YoY)</div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Profit (PAT) growth (YoY)</div>
                 <BarList diverging format={(v) => (v >= 0 ? '+' : '') + v.toFixed(1) + '%'} rows={declared.filter((r) => r.patYoYPercent !== undefined).map((r) => ({ label: r.symbol, value: r.patYoYPercent as number }))} />
               </div>
             </div>
@@ -53,7 +53,7 @@ export default function ResultsPage() {
             <div key={r.id} style={{ padding: '10px 0', borderBottom: `1px solid ${colors.borderSubtle}` }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <strong>{r.symbol} <span style={{ color: colors.textSecondary, fontWeight: 400 }}>{r.quarter} · {r.resultDate}</span></strong>
-                {r.verdict && <span style={{ color: verdictColor[r.verdict], fontWeight: 700 }}>{r.verdict}</span>}
+                {r.verdict && <span style={{ color: verdictColor[r.verdict], fontWeight: 500 }}>{r.verdict}</span>}
               </div>
               <div className="tabular-nums" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: '0.86rem', marginTop: 4 }}>
                 <span>Revenue ₹{r.revenueCr?.toLocaleString('en-IN')} Cr <span style={{ color: pctColor(r.revenueYoYPercent) }}>{pct(r.revenueYoYPercent)}</span></span>

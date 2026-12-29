@@ -55,10 +55,10 @@ export default function ScreenersPage() {
                 }}
                 style={{ textAlign: 'left', padding: 14, borderRadius: 12, border: `1px solid ${colors.borderSubtle}`, backgroundColor: colors.bgElevated, color: colors.textPrimary, cursor: 'pointer' }}
               >
-                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: i.tier === 'FREE' ? colors.bullish : colors.warning }}>
+                <span style={{ fontSize: '0.7rem', fontWeight: 500, color: i.tier === 'FREE' ? colors.bullish : colors.warning }}>
                   {i.tier === 'FREE' ? 'FREE' : i.locked ? '🔒 ONE' : 'ONE'}
                 </span>
-                <div style={{ fontWeight: 700, margin: '6px 0 2px' }}>{i.name}</div>
+                <div style={{ fontWeight: 500, margin: '6px 0 2px' }}>{i.name}</div>
                 {i.available ? (
                   <div style={{ color: colors.textSecondary, fontSize: '0.78rem' }}>{i.stockCount} stocks</div>
                 ) : (

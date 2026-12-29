@@ -43,7 +43,7 @@ export default function MutualFundsPage() {
       {!pf && !error && <LoadingState label="Loading mutual funds..." />}
       {pf && (
         <Card title="Current mutual funds value" subtitle={`NAVs are sample data (${pf.source}), not live AMFI NAVs`}>
-          <div className="tabular-nums" style={{ fontSize: '2rem', fontWeight: 700 }}>{inr(pf.currentValue)}</div>
+          <div className="tabular-nums" style={{ fontSize: '2rem', fontWeight: 500 }}>{inr(pf.currentValue)}</div>
           <div style={{ color: pf.dayReturn >= 0 ? colors.bullish : colors.bearish }}>
             1 day return: {inr(pf.dayReturn)} ({pf.dayReturnPercent}%)
           </div>

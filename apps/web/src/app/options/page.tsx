@@ -92,25 +92,25 @@ export default function OptionsPage() {
         {chain?.analytics && (
           <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginBottom: 16 }}>
             <div style={{ padding: 12, borderRadius: 10, backgroundColor: colors.bgElevated }}>
-              <div style={{ color: colors.bullish, fontWeight: 700 }}>Support</div>
+              <div style={{ color: colors.bullish, fontWeight: 500 }}>Support</div>
               <div>Support 1: <strong>{chain.analytics.support[0]}</strong></div>
               <div>Support 2: <strong>{chain.analytics.support[1]}</strong></div>
             </div>
             <div style={{ padding: 12, borderRadius: 10, backgroundColor: colors.bgElevated }}>
-              <div style={{ color: colors.bearish, fontWeight: 700 }}>Resistance</div>
+              <div style={{ color: colors.bearish, fontWeight: 500 }}>Resistance</div>
               <div>Resistance 1: <strong>{chain.analytics.resistance[0]}</strong></div>
               <div>Resistance 2: <strong>{chain.analytics.resistance[1]}</strong></div>
             </div>
             <div style={{ padding: 12, borderRadius: 10, backgroundColor: colors.bgElevated }}>
-              <div style={{ fontWeight: 700 }}>Max Pain</div>
-              <div style={{ fontSize: '1.4rem', fontWeight: 700 }}>{chain.maxPain}</div>
+              <div style={{ fontWeight: 500 }}>Max Pain</div>
+              <div style={{ fontSize: '1.4rem', fontWeight: 500 }}>{chain.maxPain}</div>
               <div style={{ color: colors.textSecondary, fontSize: '0.8rem' }}>PCR {chain.pcr}</div>
             </div>
           </div>
         )}
         {chain?.analytics && (
           <div style={{ marginBottom: 16 }}>
-            <div style={{ fontWeight: 700, marginBottom: 6 }}>Most active OI</div>
+            <div style={{ fontWeight: 500, marginBottom: 6 }}>Most active OI</div>
             <div style={{ display: 'grid', gap: 6 }}>
               {chain.analytics.mostActiveOi.map((r) => (
                 <div key={r.strike} className="tabular-nums" style={{ display: 'grid', gridTemplateColumns: '1fr 80px 1fr', gap: 8, padding: 8, borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.84rem' }}>
@@ -154,7 +154,7 @@ export default function OptionsPage() {
                       <td style={{ padding: 8 }}>{row.ce?.oi.toLocaleString('en-IN')}</td>
                       <td style={{ padding: 8 }}>{row.ce?.greeks.delta}</td>
                       <td style={{ padding: 8, color: colors.bullish, fontWeight: 600 }}>{row.ce?.ltp}</td>
-                      <td style={{ padding: 8, textAlign: 'center', fontWeight: 700 }}>
+                      <td style={{ padding: 8, textAlign: 'center', fontWeight: 500 }}>
                         {row.strike} {isAtm ? '• ATM' : ''}
                       </td>
                       <td style={{ padding: 8, textAlign: 'right', color: colors.bearish, fontWeight: 600 }}>{row.pe?.ltp}</td>

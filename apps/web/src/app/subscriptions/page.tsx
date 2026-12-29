@@ -43,7 +43,7 @@ export default function SubscriptionsPage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
         {plans.map((p) => (
           <div key={p.code} style={{ padding: 16, borderRadius: 10, backgroundColor: colors.bgElevated, border: `1px solid ${colors.borderSubtle}`, display: 'grid', gap: 10 }}>
-            <div style={{ fontSize: '1.1rem', fontWeight: 700 }}>{p.name}</div>
+            <div style={{ fontSize: '1.1rem', fontWeight: 500 }}>{p.name}</div>
             <div style={{ fontSize: '1.25rem', color: colors.brandPrimary }}>₹{p.monthlyInr}/mo</div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.85rem', color: colors.textSecondary }}>
               {p.features.map((f, i) => (

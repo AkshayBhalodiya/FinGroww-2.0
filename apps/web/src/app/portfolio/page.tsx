@@ -224,7 +224,7 @@ export default function PortfolioPage() {
             {p.holdings.length > 0 && (
               <div style={{ display: 'grid', gap: 28, gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', margin: '18px 0' }}>
                 <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Allocation by sector</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Allocation by sector</div>
                   <Donut
                     centerLabel="Value"
                     centerValue={'₹' + Math.round(p.totalValue).toLocaleString('en-IN')}
@@ -235,7 +235,7 @@ export default function PortfolioPage() {
                   />
                 </div>
                 <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Unrealised P&amp;L by holding</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Unrealised P&amp;L by holding</div>
                   <BarList
                     diverging
                     format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')}

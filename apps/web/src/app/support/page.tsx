@@ -74,7 +74,7 @@ export default function SupportPage() {
           <button
             type="submit"
             disabled={working || subject.trim().length < 3 || !body.trim()}
-            style={{ padding: '9px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 700, justifySelf: 'start', cursor: 'pointer' }}
+            style={{ padding: '9px 16px', borderRadius: 8, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 500, justifySelf: 'start', cursor: 'pointer' }}
           >
             {working ? 'Submitting...' : 'Submit ticket'}
           </button>

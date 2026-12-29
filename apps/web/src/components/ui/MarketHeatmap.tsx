@@ -173,7 +173,7 @@ export function MarketHeatmap({ stocks }: { stocks: HeatmapStock[] }) {
             >
               <span
                 style={{
-                  fontWeight: 800,
+                  fontWeight: 600,
                   fontSize: colSpan === 2 ? '0.92rem' : '0.75rem',
                   lineHeight: 1.15,
                   letterSpacing: '-0.01em',
@@ -187,7 +187,7 @@ export function MarketHeatmap({ stocks }: { stocks: HeatmapStock[] }) {
               </span>
               <span
                 style={{
-                  fontWeight: 700,
+                  fontWeight: 500,
                   fontSize: colSpan === 2 ? '0.88rem' : '0.72rem',
                   marginTop: 2,
                 }}

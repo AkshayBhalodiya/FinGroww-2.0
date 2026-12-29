@@ -60,7 +60,7 @@ export function useLiveMarket(): LiveMarketContextValue {
 
 const navGroups = [
   {
-    label: '1. Market',
+    label: 'Market',
     items: [
       { href: '/', label: 'Market Overview', icon: Activity },
       { href: '/watchlists', label: 'Watchlists', icon: Bookmark },
@@ -68,7 +68,7 @@ const navGroups = [
     ],
   },
   {
-    label: '2. Trade & Research',
+    label: 'Trade & Research',
     items: [
       { href: '/trade-desk', label: 'AI Trade Signals', icon: Zap },
       { href: '/screeners', label: 'Stock Screeners', icon: SlidersHorizontal },
@@ -78,7 +78,7 @@ const navGroups = [
     ],
   },
   {
-    label: '3. Practice & Track',
+    label: 'Practice & Track',
     items: [
       { href: '/paper-trading', label: 'Paper Trading', icon: Wallet },
       { href: '/my-trades', label: 'My Trades', icon: Briefcase },
@@ -88,7 +88,7 @@ const navGroups = [
     ],
   },
   {
-    label: '4. Account & Help',
+    label: 'Account & Help',
     items: [
       { href: '/alerts', label: 'Alerts', icon: Bell },
       { href: '/brokers', label: 'Brokers & Tax', icon: Link2 },

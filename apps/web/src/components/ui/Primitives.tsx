@@ -89,8 +89,8 @@ export function ErrorState({ message }: { message: string }) {
         role="status"
         style={{
           padding: spacing.lg,
-          background: 'linear-gradient(90deg, rgba(59, 130, 246, 0.14), rgba(59, 130, 246, 0.05))',
-          border: `1px solid ${colors.brandPrimary}`,
+          backgroundColor: 'var(--bg-surface)',
+          border: '1px solid var(--border-strong)',
           borderRadius: radii.md,
           display: 'flex',
           alignItems: 'center',
@@ -101,9 +101,9 @@ export function ErrorState({ message }: { message: string }) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Lock size={20} color="#60A5FA" />
+          <Lock size={16} strokeWidth={1.5} color="var(--text-secondary)" />
           <div>
-            <div style={{ fontWeight: 700, color: colors.textPrimary, fontSize: '0.94rem' }}>
+            <div style={{ fontWeight: 500, color: colors.textPrimary, fontSize: '0.94rem' }}>
               Sign in required for your personal workspace
             </div>
             <div style={{ color: colors.textSecondary, fontSize: '0.83rem', marginTop: 2 }}>

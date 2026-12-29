@@ -51,7 +51,7 @@ export function BarList({
         return (
           <div key={r.label} role="row" title={`${r.label}: ${format(r.value)}`} style={{ display: 'grid', gridTemplateColumns: '92px 1fr 84px', alignItems: 'center', gap: 10, fontSize: '0.82rem' }}>
             <div style={{ overflow: 'hidden' }}>
-              <div style={{ fontWeight: 700, color: colors.textPrimary, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{r.label}</div>
+              <div style={{ fontWeight: 500, color: colors.textPrimary, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{r.label}</div>
               {r.sub && <div style={{ color: colors.textMuted, fontSize: '0.72rem' }}>{r.sub}</div>}
             </div>
             <div style={{ position: 'relative', height: 12 }} aria-hidden>
@@ -64,7 +64,7 @@ export function BarList({
                 <div style={{ width: `${w}%`, height: 12, background: fill, borderRadius: '0 6px 6px 0', minWidth: 3 }} />
               )}
             </div>
-            <div className="tabular-nums" style={{ textAlign: 'right', fontWeight: 700, color: diverging ? fill : colors.textPrimary }}>{format(r.value)}</div>
+            <div className="tabular-nums" style={{ textAlign: 'right', fontWeight: 500, color: diverging ? fill : colors.textPrimary }}>{format(r.value)}</div>
           </div>
         );
       })}

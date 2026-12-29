@@ -48,7 +48,7 @@ export default function MyTradesPage() {
       {trades.length > 0 && (
         <div style={{ display: 'grid', gap: 22, margin: '6px 0 18px' }}>
           <div>
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Trades by status</div>
+            <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Trades by status</div>
             <SplitBar parts={[
               { label: 'Active', value: trades.filter((t) => t.status === 'ACTIVE').length, color: colors.info },
               { label: 'Pending', value: trades.filter((t) => t.status === 'PENDING').length, color: colors.warning },
@@ -57,7 +57,7 @@ export default function MyTradesPage() {
           </div>
           {trades.some((t) => t.realizedPnl !== undefined) && (
             <div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 700, color: colors.textSecondary, marginBottom: 10 }}>Realised P&amp;L per trade</div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 500, color: colors.textSecondary, marginBottom: 10 }}>Realised P&amp;L per trade</div>
               <BarList diverging format={(v) => (v >= 0 ? '+' : '−') + '₹' + Math.abs(Math.round(v)).toLocaleString('en-IN')} rows={trades.filter((t) => t.realizedPnl !== undefined).map((t) => ({ label: t.symbol, value: t.realizedPnl as number, sub: t.direction }))} />
             </div>
           )}
