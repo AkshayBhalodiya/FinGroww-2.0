@@ -787,9 +787,14 @@ export default function TradeDeskPage() {
                   <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-primary)' }}>
                     Score {s.score}/100
                   </span>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                    {s.freshness === 'DELAYED' ? 'Delayed' : s.freshness}
-                  </span>
+                  {(() => {
+                    const f = live ? (overview?.freshness ?? s.freshness) : s.freshness;
+                    return (
+                      <span style={{ fontSize: '0.75rem', color: f === 'LIVE' ? 'var(--bullish)' : 'var(--text-muted)' }}>
+                        {f === 'DELAYED' ? 'Delayed' : f === 'LIVE' ? 'Live' : f}
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -908,12 +913,14 @@ export default function TradeDeskPage() {
                     {isStocksTab ? 'Spot equity trade' : 'Spot reference levels'} · R:R {s.riskReward}:1
                   </div>
                   <div style={{ color: isBuy ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.9375rem', fontWeight: 500 }}>
-                    {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN')} – ₹{s.entryZone.max.toLocaleString('en-IN')}
+                    {s.direction} @ ₹{s.entryZone.min.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} – ₹{s.entryZone.max.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                   <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.8125rem' }}>
-                    <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>SL ₹{s.stopLoss.toLocaleString('en-IN')}</span>
+                    <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>
+                      SL ₹{s.stopLoss.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
                     <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>
-                      T {s.targets.map((t) => `₹${t.toLocaleString('en-IN')}`).join(' / ')}
+                      T {s.targets.map((t) => `₹${t.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(' / ')}
                     </span>
                   </div>
                 </div>
