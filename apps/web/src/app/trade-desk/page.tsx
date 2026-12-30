@@ -148,7 +148,8 @@ export default function TradeDeskPage() {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SetupItem | null>(null);
-  const [quantity, setQuantity] = useState(10);
+  const [applyInstrument, setApplyInstrument] = useState<'OPTION' | 'SPOT'>('OPTION');
+  const [quantity, setQuantity] = useState(1);
   const [mode, setMode] = useState<TradeMode>(TradeMode.PAPER);
   const [acknowledged, setAcknowledged] = useState(false);
   const [applyStatus, setApplyStatus] = useState<string | null>(null);
@@ -292,12 +293,57 @@ export default function TradeDeskPage() {
     }
   }
 
+  function resolveApplyDetails(s: SetupItem, instrument: 'OPTION' | 'SPOT') {
+    const baseSym = s.symbol.split(' ')[0].toUpperCase();
+    const leg = s.legs?.[0];
+    const oq = leg?.strike && leg?.optionType ? optionQuotes[`${baseSym}:${leg.strike}:${leg.optionType}`] : undefined;
+    const liveSpot = livePriceMap.get(baseSym)?.price ?? oq?.underlyingSpot ?? round2((s.entryZone.min + s.entryZone.max) / 2);
+
+    if (instrument === 'OPTION' && leg?.strike && leg?.optionType) {
+      const strike = oq?.strike ?? leg.strike;
+      const optionType = oq?.optionType ?? leg.optionType;
+      const expiryIso = oq?.expiry ?? leg.expiry ?? new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+      const expiryCompact = expiryIso.replace(/-/g, '');
+      const indexLots: Record<string, number> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 65, MIDCPNIFTY: 120 };
+      const lotSize = oq?.lotSize && oq.lotSize > 1 ? oq.lotSize : (indexLots[baseSym] ?? (leg.lotSize > 1 ? leg.lotSize : 1));
+      const optPlan = oq && oq.ltp > 0 ? computeOptionTradePlan(s, oq, liveSpot, null) : null;
+      const price = oq && oq.ltp > 0 ? oq.ltp : (leg.indicativePremium ?? round2(Math.max(5, liveSpot * 0.015)));
+      const stopLoss = optPlan ? optPlan.optSl : round2(Math.max(0.5, price * 0.7));
+      const targetPrice = optPlan ? (optPlan.optTargets[0] ?? round2(price * 1.4)) : round2(price * 1.4);
+      return {
+        isOption: true,
+        orderSymbol: `${baseSym}-${expiryCompact}-${strike}-${optionType}`,
+        displayLabel: `${baseSym} ${strike} ${optionType}`,
+        expiryIso,
+        lotSize,
+        side: SetupDirection.BUY,
+        price,
+        stopLoss,
+        targetPrice,
+      };
+    }
+
+    return {
+      isOption: false,
+      orderSymbol: baseSym,
+      displayLabel: `${baseSym} (Spot)`,
+      expiryIso: null,
+      lotSize: 1,
+      side: s.direction,
+      price: liveSpot,
+      stopLoss: s.stopLoss,
+      targetPrice: s.targets[0],
+    };
+  }
+
   async function onApply() {
     if (!selected) return;
     if (!acknowledged) {
       setError('Please check the risk acknowledgement box before applying.');
       return;
     }
+    const details = resolveApplyDetails(selected, applyInstrument);
+    const totalQty = details.isOption ? quantity * details.lotSize : quantity;
     setApplyStatus(null);
     setError(null);
     try {
@@ -305,7 +351,7 @@ export default function TradeDeskPage() {
       try {
         res = await apiClient.applySetup(selected.id, {
           mode,
-          quantity,
+          quantity: totalQty,
           userAcknowledgedRisk: acknowledged,
           idempotencyKey: `${selected.id}-${Date.now()}`,
         });
@@ -315,7 +361,7 @@ export default function TradeDeskPage() {
           await apiClient.updateRiskSettings({ maxOpenPositions: 20 });
           res = await apiClient.applySetup(selected.id, {
             mode,
-            quantity,
+            quantity: totalQty,
             userAcknowledgedRisk: acknowledged,
             idempotencyKey: `${selected.id}-${Date.now()}-r`,
           });
@@ -332,27 +378,25 @@ export default function TradeDeskPage() {
             const created = await apiClient.createPaperAccount('Virtual Desk', 100000);
             account = created.data;
           }
-          const baseSym = selected.symbol.split(' ')[0].toUpperCase();
-          const liveSpot = livePriceMap.get(baseSym)?.price ?? round2((selected.entryZone.min + selected.entryZone.max) / 2);
           const orderRes = await apiClient.submitPaperOrder({
             accountId: account.id,
-            symbol: baseSym,
-            side: selected.direction,
+            symbol: details.orderSymbol,
+            side: details.side,
             orderType: 'MARKET',
-            quantity,
-            requestedPrice: liveSpot,
-            stopLoss: selected.stopLoss,
-            targetPrice: selected.targets[0],
+            quantity: totalQty,
+            requestedPrice: details.price,
+            stopLoss: details.stopLoss,
+            targetPrice: details.targetPrice,
             trailingSl: true,
             clientOrderId: `apply-${selected.id}-${Date.now()}`,
           });
-          paperMsg = ` Paper order ${orderRes.data.status} in ${account.name} (${baseSym} x${quantity} @ ₹${orderRes.data.fillPrice ?? liveSpot}).`;
+          paperMsg = ` Paper order ${orderRes.data.status} in ${account.name} (${details.orderSymbol} x${totalQty} @ ₹${orderRes.data.fillPrice ?? details.price}).`;
         } catch (paperErr) {
           paperMsg = ` (Paper order note: ${(paperErr as Error).message})`;
         }
       }
       setApplyStatus(
-        `Applied to My Trades (Trade ID: ${res.data.tradeId}, Mode: ${res.data.mode}).${paperMsg}`,
+        `Applied ${details.displayLabel} (Trade ID: ${res.data.tradeId}, Mode: ${res.data.mode}).${paperMsg}`,
       );
       setSelected(null);
     } catch (err) {
@@ -1019,6 +1063,10 @@ export default function TradeDeskPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    const hasOpt = !isStocksTab && Boolean(s.legs?.[0]?.strike && s.legs?.[0]?.optionType);
+                    setApplyInstrument(hasOpt ? 'OPTION' : 'SPOT');
+                    setQuantity(hasOpt ? 1 : 10);
+                    setError(null);
                     setSelected(s);
                     setAcknowledged(false);
                   }}
@@ -1124,112 +1172,192 @@ export default function TradeDeskPage() {
         </>
       )}
 
-      {selected && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 50,
-            backgroundColor: 'rgba(0, 0, 0, 0.72)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-        >
-          <div style={{ width: '100%', maxWidth: 460 }}>
-            <Card
-              title={`Apply setup: ${selected.symbol}`}
-              subtitle="Tracking / Paper Trade only — never places a live broker order"
-            >
-              <div style={{ display: 'grid', gap: 12 }}>
-                <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-                  <span>Mode</span>
-                  <select
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value as TradeMode)}
+      {selected && (() => {
+        const hasOptionLeg = Boolean(selected.legs?.[0]?.strike && selected.legs?.[0]?.optionType);
+        const details = resolveApplyDetails(selected, applyInstrument);
+        const totalQty = details.isOption ? quantity * details.lotSize : quantity;
+        const estValue = round2(details.price * totalQty);
+        const fmt = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 50,
+              backgroundColor: 'rgba(0, 0, 0, 0.72)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 16,
+            }}
+          >
+            <div style={{ width: '100%', maxWidth: 480 }}>
+              <Card
+                title={`Apply setup: ${details.displayLabel}`}
+                subtitle="Paper / Tracking only — never places a live broker order"
+              >
+                <div style={{ display: 'grid', gap: 12 }} className="tabular-nums">
+                  {hasOptionLeg && (
+                    <div style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                      <span>Instrument to buy</span>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => { setApplyInstrument('OPTION'); setQuantity(1); }}
+                          style={{
+                            height: 36,
+                            borderRadius: 8,
+                            border: `1px solid ${applyInstrument === 'OPTION' ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                            backgroundColor: applyInstrument === 'OPTION' ? 'var(--bg-elevated)' : 'transparent',
+                            color: applyInstrument === 'OPTION' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                            fontWeight: 500,
+                            fontSize: '0.8125rem',
+                          }}
+                        >
+                          Option ({selected.legs![0].strike} {selected.legs![0].optionType})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setApplyInstrument('SPOT'); setQuantity(10); }}
+                          style={{
+                            height: 36,
+                            borderRadius: 8,
+                            border: `1px solid ${applyInstrument === 'SPOT' ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                            backgroundColor: applyInstrument === 'SPOT' ? 'var(--bg-elevated)' : 'transparent',
+                            color: applyInstrument === 'SPOT' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                            fontWeight: 500,
+                            fontSize: '0.8125rem',
+                          }}
+                        >
+                          Spot Equity ({selected.symbol.split(' ')[0]})
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div
                     style={{
-                      height: 36,
-                      padding: '0 12px',
+                      display: 'grid',
+                      gap: 6,
+                      padding: 12,
                       borderRadius: 8,
                       backgroundColor: 'var(--bg-elevated)',
-                      color: 'var(--text-primary)',
                       border: '1px solid var(--border-subtle)',
+                      fontSize: '0.8125rem',
                     }}
                   >
-                    <option value={TradeMode.PAPER}>PAPER</option>
-                    <option value={TradeMode.TRACKING}>TRACKING</option>
-                  </select>
-                </label>
-                <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-                  <span>Quantity</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={quantity}
-                    onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
-                    style={{
-                      height: 36,
-                      padding: '0 12px',
-                      borderRadius: 8,
-                      backgroundColor: 'var(--bg-elevated)',
-                      color: 'var(--text-primary)',
-                      border: '1px solid var(--border-subtle)',
-                    }}
-                  />
-                </label>
-                <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
-                  <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
-                  <span>I acknowledge the stop-loss, risk, and that no broker order is placed.</span>
-                </label>
-                {error && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.8125rem', color: 'var(--bearish)' }}>
-                    <span>{error}</span>
-                    {error.toLowerCase().includes('capitalguard') && (
-                      <Link href="/capital-guard" style={{ color: 'var(--text-primary)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>
-                        Adjust limits
-                      </Link>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Contract / Symbol</span>
+                      <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{details.orderSymbol}</span>
+                    </div>
+                    {details.expiryIso && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>Expiry · Lot Size</span>
+                        <span style={{ color: 'var(--text-primary)' }}>{details.expiryIso} · {details.lotSize}</span>
+                      </div>
                     )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>{details.side} Price · Total Qty</span>
+                      <span style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                        ₹{fmt(details.price)} × {totalQty} = ₹{fmt(estValue)}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--bearish)' }}>SL ₹{fmt(details.stopLoss)}</span>
+                      <span style={{ color: 'var(--bullish)' }}>T1 ₹{fmt(details.targetPrice)}</span>
+                    </div>
                   </div>
-                )}
-                <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                  <button
-                    type="button"
-                    onClick={onApply}
-                    style={{
-                      height: 36,
-                      padding: '0 16px',
-                      borderRadius: 8,
-                      border: 'none',
-                      backgroundColor: '#ededed',
-                      color: '#141415',
-                      fontWeight: 500,
-                      fontSize: '0.875rem',
-                    }}
-                  >
-                    Confirm apply
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelected(null)}
-                    style={{
-                      height: 36,
-                      padding: '0 16px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border-subtle)',
-                      backgroundColor: 'transparent',
-                      color: 'var(--text-secondary)',
-                      fontSize: '0.875rem',
-                    }}
-                  >
-                    Cancel
-                  </button>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                    <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                      <span>Mode</span>
+                      <select
+                        value={mode}
+                        onChange={(e) => setMode(e.target.value as TradeMode)}
+                        style={{
+                          height: 36,
+                          padding: '0 12px',
+                          borderRadius: 8,
+                          backgroundColor: 'var(--bg-elevated)',
+                          color: 'var(--text-primary)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <option value={TradeMode.PAPER}>PAPER</option>
+                        <option value={TradeMode.TRACKING}>TRACKING</option>
+                      </select>
+                    </label>
+                    <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                      <span>{details.isOption ? `Lots (1 lot = ${details.lotSize} qty)` : 'Quantity'}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={quantity}
+                        onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                        style={{
+                          height: 36,
+                          padding: '0 12px',
+                          borderRadius: 8,
+                          backgroundColor: 'var(--bg-elevated)',
+                          color: 'var(--text-primary)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-primary)' }}>
+                    <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
+                    <span>I acknowledge the stop-loss, risk, and that no broker order is placed.</span>
+                  </label>
+                  {error && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.8125rem', color: 'var(--bearish)' }}>
+                      <span>{error}</span>
+                      {error.toLowerCase().includes('capitalguard') && (
+                        <Link href="/capital-guard" style={{ color: 'var(--text-primary)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>
+                          Adjust limits
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                    <button
+                      type="button"
+                      onClick={onApply}
+                      style={{
+                        height: 36,
+                        padding: '0 16px',
+                        borderRadius: 8,
+                        border: 'none',
+                        backgroundColor: '#ededed',
+                        color: '#141415',
+                        fontWeight: 500,
+                        fontSize: '0.875rem',
+                      }}
+                    >
+                      Confirm apply
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelected(null)}
+                      style={{
+                        height: 36,
+                        padding: '0 16px',
+                        borderRadius: 8,
+                        border: '1px solid var(--border-subtle)',
+                        backgroundColor: 'transparent',
+                        color: 'var(--text-secondary)',
+                        fontSize: '0.875rem',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </Card>
+              </Card>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

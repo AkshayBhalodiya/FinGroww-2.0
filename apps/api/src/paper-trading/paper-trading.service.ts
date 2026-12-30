@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction } from '@atp/types';
+import { DataFreshness, OptionType, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
@@ -59,6 +59,7 @@ import { LAB_STRATEGIES } from '../strategy/lab/strategies';
 import { summarisePerformance } from './paper-performance';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
 import { JournalService } from '../journal/journal.service';
+import { NseOptionChainProvider } from '../options/nse-option-chain.provider';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -120,6 +121,7 @@ export class PaperTradingService {
     @Optional() private readonly messaging?: MessagingService,
     @Optional() private readonly lab?: StrategyLabService,
     @Optional() private readonly journal?: JournalService,
+    @Optional() private readonly nseOptionChain?: NseOptionChainProvider,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -159,15 +161,46 @@ export class PaperTradingService {
    * keeps the index quote's time and source, so the same freshness rule applies to it.
    */
   private async quote(symbol: string): Promise<{ price: number; asOf: Date; source: string } | null> {
-    const contract = parseContract(symbol);
-    if (!contract) return this.marketData.getQuote(symbol);
-    const [spot, vix] = await Promise.all([
-      this.marketData.getQuote(contract.underlying),
-      this.marketData.getQuote('INDIAVIX').catch(() => null),
-    ]);
-    if (!spot || spot.price <= 0) return null;
-    const price = modelPrice(contract, spot.price, vix && vix.price > 0 ? vix.price : DEFAULT_VIX, new Date());
-    return { price, asOf: spot.asOf, source: spot.source };
+    const clean = symbol.toUpperCase().trim();
+    const contract = parseContract(clean);
+    if (contract) {
+      if (contract.kind === 'OPTION' && this.nseOptionChain) {
+        const liveOpt = await this.nseOptionChain
+          .getLiveOptionQuote(contract.underlying, contract.strike, contract.optionType === 'PE' ? OptionType.PE : OptionType.CE, contract.expiry)
+          .catch(() => null);
+        if (liveOpt && liveOpt.ltp > 0) {
+          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source };
+        }
+      }
+      const [spot, vix] = await Promise.all([
+        this.marketData.getQuote(contract.underlying),
+        this.marketData.getQuote('INDIAVIX').catch(() => null),
+      ]);
+      if (!spot || spot.price <= 0) return null;
+      const price = modelPrice(contract, spot.price, vix && vix.price > 0 ? vix.price : DEFAULT_VIX, new Date());
+      return { price, asOf: spot.asOf, source: spot.source };
+    }
+
+    // Stock option contract format: SYMBOL-YYYYMMDD-STRIKE-CE|PE (e.g. IOC-20270125-150-CE)
+    const stockOpt = /^([A-Z0-9&-]+)-(\d{4})(\d{2})(\d{2})-(\d+(?:\.\d+)?)-(CE|PE)$/.exec(clean);
+    if (stockOpt) {
+      const [, underlying, yyyy, mm, dd, strikeStr, optKind] = stockOpt;
+      const expiryIso = `${yyyy}-${mm}-${dd}`;
+      const strike = Number(strikeStr);
+      const optionType = optKind === 'PE' ? OptionType.PE : OptionType.CE;
+      if (this.nseOptionChain) {
+        const liveOpt = await this.nseOptionChain.getLiveOptionQuote(underlying, strike, optionType, expiryIso).catch(() => null);
+        if (liveOpt && liveOpt.ltp > 0) {
+          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source };
+        }
+      }
+      const spot = await this.marketData.getQuote(underlying);
+      if (!spot || spot.price <= 0) return null;
+      const intrinsic = Math.max(0, optionType === OptionType.CE ? spot.price - strike : strike - spot.price);
+      return { price: round2(Math.max(0.5, intrinsic + spot.price * 0.015)), asOf: spot.asOf, source: spot.source };
+    }
+
+    return this.marketData.getQuote(clean);
   }
 
   /** MARKET orders need a fresh quote from the server. */
