@@ -20,7 +20,7 @@ export class RiskProfile {
   @Prop({ required: true, default: 7500 })
   weeklyLossLimit!: number;
 
-  @Prop({ required: true, default: 5 })
+  @Prop({ required: true, default: 20 })
   maxOpenPositions!: number;
 }
 

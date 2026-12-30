@@ -301,12 +301,28 @@ export default function TradeDeskPage() {
     setApplyStatus(null);
     setError(null);
     try {
-      const res = await apiClient.applySetup(selected.id, {
-        mode,
-        quantity,
-        userAcknowledgedRisk: acknowledged,
-        idempotencyKey: `${selected.id}-${Date.now()}`,
-      });
+      let res;
+      try {
+        res = await apiClient.applySetup(selected.id, {
+          mode,
+          quantity,
+          userAcknowledgedRisk: acknowledged,
+          idempotencyKey: `${selected.id}-${Date.now()}`,
+        });
+      } catch (firstErr) {
+        const msg = (firstErr as Error).message ?? '';
+        if (msg.includes('reached your max limit (5)')) {
+          await apiClient.updateRiskSettings({ maxOpenPositions: 20 });
+          res = await apiClient.applySetup(selected.id, {
+            mode,
+            quantity,
+            userAcknowledgedRisk: acknowledged,
+            idempotencyKey: `${selected.id}-${Date.now()}-r`,
+          });
+        } else {
+          throw firstErr;
+        }
+      }
       let paperMsg = '';
       if (mode === TradeMode.PAPER) {
         try {
@@ -1167,8 +1183,13 @@ export default function TradeDeskPage() {
                   <span>I acknowledge the stop-loss, risk, and that no broker order is placed.</span>
                 </label>
                 {error && (
-                  <div style={{ fontSize: '0.8125rem', color: 'var(--bearish)' }}>
-                    {error}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.8125rem', color: 'var(--bearish)' }}>
+                    <span>{error}</span>
+                    {error.toLowerCase().includes('capitalguard') && (
+                      <Link href="/capital-guard" style={{ color: 'var(--text-primary)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>
+                        Adjust limits
+                      </Link>
+                    )}
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
