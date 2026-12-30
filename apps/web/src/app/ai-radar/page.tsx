@@ -20,6 +20,8 @@ export default function AiRadarPage() {
   const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof apiClient.getRadarMonitor>>['data'] | null>(null);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [selectedSetup, setSelectedSetup] = useState<SetupItem | null>(null);
+  const [checkSymbol, setCheckSymbol] = useState('');
 
   async function loadAll() {
     setLoading(true);
@@ -121,19 +123,36 @@ export default function AiRadarPage() {
                 </div>
               </div>
 
-              <Card title={`What the Radar Sees (${preset} · Score >= ${cfg.minScore})`} subtitle={`${qualified.length} setups passed all rejection gates`}>
+              <Card title={`What the Radar Sees (${preset} · Score >= ${cfg.minScore})`} subtitle={`${qualified.length} setups passed all rejection gates · Click any row for Analysis`}>
                 <div style={{ display: 'grid', gap: 10 }} className="tabular-nums">
                   {qualified.slice(0, 12).map((s) => (
-                    <div key={s.id} style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: '0.8125rem' }}>
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSelectedSetup(s)}
+                      style={{
+                        textAlign: 'left',
+                        padding: 12,
+                        borderRadius: 8,
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        fontSize: '0.8125rem',
+                      }}
+                    >
                       <div>
                         <span style={{ fontWeight: 500 }}>{s.symbol}</span> ·{' '}
                         <span style={{ color: s.direction === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{s.direction}</span> ·{' '}
                         <span style={{ color: 'var(--text-secondary)' }}>{s.strategyType}</span>
                       </div>
                       <div>
-                        Tier {s.score >= 82 ? 'A' : 'B'} · Score {s.score}/100 · R:R {s.riskReward}:1
+                        Tier {s.score >= 82 ? 'A' : 'B'} · Analysis ({s.score}/100) · R:R {s.riskReward}:1
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </Card>
@@ -157,9 +176,21 @@ export default function AiRadarPage() {
                 )}
               </Card>
 
-              <Card title="Recent Radar Audit Log" subtitle={`${monitor.recentAudit.length} recent decisions`}>
+              <Card title="Recent Radar Audit Log & Check Stock" subtitle={`${monitor.recentAudit.length} recent decisions`}>
+                <div style={{ marginBottom: 10 }}>
+                  <input
+                    type="text"
+                    placeholder="Check stock (filter by symbol, e.g. RELIANCE)"
+                    value={checkSymbol}
+                    onChange={(e) => setCheckSymbol(e.target.value)}
+                    style={{ height: 34, width: 260, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}
+                  />
+                </div>
                 <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
-                  {monitor.recentAudit.slice(0, 25).map((r, i) => (
+                  {monitor.recentAudit
+                    .filter((r) => !checkSymbol.trim() || r.symbol.toUpperCase().includes(checkSymbol.trim().toUpperCase()))
+                    .slice(0, 25)
+                    .map((r, i) => (
                     <div key={`${r.symbol}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
                       <span>
                         <strong style={{ fontWeight: 500 }}>{r.symbol}</strong> ·{' '}
@@ -206,6 +237,51 @@ export default function AiRadarPage() {
             </Card>
           )}
         </>
+      )}
+
+      {selectedSetup && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 50,
+            backgroundColor: 'rgba(0, 0, 0, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div style={{ width: '100%', maxWidth: 560 }}>
+            <Card
+              title={`Analysis (${selectedSetup.score}/100) · ${selectedSetup.symbol}`}
+              subtitle={`${selectedSetup.direction} · ${selectedSetup.strategyType} · R:R ${selectedSetup.riskReward}:1`}
+            >
+              <div style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }} className="tabular-nums">
+                <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', display: 'grid', gap: 4 }}>
+                  <div style={{ fontWeight: 500 }}>Entry, SL &amp; Targets</div>
+                  <div>Entry ₹{selectedSetup.entryZone.min}–₹{selectedSetup.entryZone.max} · SL ₹{selectedSetup.stopLoss} · T ₹{selectedSetup.targets.join(' / ₹')}</div>
+                </div>
+                <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', display: 'grid', gap: 4 }}>
+                  <div style={{ fontWeight: 500 }}>Evidence &amp; Rationale</div>
+                  {selectedSetup.rationale.map((line) => (
+                    <div key={line} style={{ color: 'var(--text-secondary)' }}>• {line}</div>
+                  ))}
+                </div>
+                <div style={{ color: 'var(--warning)' }}>
+                  Invalidation: {selectedSetup.invalidationCondition}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSetup(null)}
+                  style={{ height: 34, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'transparent', color: 'var(--text-primary)', justifySelf: 'start' }}
+                >
+                  Close
+                </button>
+              </div>
+            </Card>
+          </div>
+        </div>
       )}
     </div>
   );

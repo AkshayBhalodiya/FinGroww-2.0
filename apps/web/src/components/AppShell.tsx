@@ -63,6 +63,7 @@ const navGroups = [
     label: 'Market',
     items: [
       { href: '/', label: 'Market Overview', icon: Activity },
+      { href: '/markets', label: 'Markets', icon: BarChart3 },
       { href: '/watchlists', label: 'Watchlists', icon: Bookmark },
       { href: '/news', label: 'News & Events', icon: Newspaper },
     ],
@@ -87,6 +88,7 @@ const navGroups = [
     label: 'Practice & Track',
     items: [
       { href: '/paper-trading', label: 'Paper Trading', icon: Wallet },
+      { href: '/portfolios', label: 'Portfolios', icon: PieChart },
       { href: '/orders', label: 'Orders (OCO)', icon: Briefcase },
       { href: '/performance', label: 'Performance', icon: BarChart3 },
       { href: '/my-trades', label: 'My Trades', icon: Briefcase },
@@ -100,6 +102,7 @@ const navGroups = [
     items: [
       { href: '/alerts', label: 'Alerts', icon: Bell },
       { href: '/brokers', label: 'Brokers & Tax', icon: Link2 },
+      { href: '/live', label: 'Live & Safety', icon: ShieldCheck },
       { href: '/account', label: 'Account & 2FA', icon: UserCog },
       { href: '/support', label: 'Support Desk', icon: LifeBuoy },
     ],
