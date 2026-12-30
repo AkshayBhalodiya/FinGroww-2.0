@@ -431,6 +431,14 @@ export class AtpApiClient {
     if (expiry) qs.set('expiry', expiry);
     return this.request(`/api/v1/options/quote?${qs.toString()}`);
   }
+  getOptionQuotesBatch(
+    items: Array<{ symbol: string; strike: number; optionType: OptionType; expiry?: string }>,
+  ): Promise<ApiSuccessResponse<Record<string, OptionContractQuoteDto>>> {
+    const encoded = items
+      .map((i) => `${i.symbol}:${i.strike}:${i.optionType}${i.expiry ? `:${i.expiry}` : ''}`)
+      .join(',');
+    return this.request(`/api/v1/options/quotes?items=${encodeURIComponent(encoded)}`);
+  }
   calculateGreeks(params: { spot: number; strike: number; daysToExpiry: number; ivPercent: number; optionType: OptionType }): Promise<ApiSuccessResponse<OptionGreeks>> {
     const qs = new URLSearchParams({
       spot: String(params.spot),

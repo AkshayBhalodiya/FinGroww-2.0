@@ -212,46 +212,43 @@ export default function TradeDeskPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, showSaved, showPerformance]);
 
-  // Tick-by-tick live NSE option quote polling (every 3s) for visible setups that have an option leg
-  useEffect(() => {
-    const targets = filteredSetups
-      .filter((s) => s.legs?.[0]?.strike && s.legs?.[0]?.optionType)
-      .slice(0, 12)
-      .map((s) => ({
-        underlying: s.symbol.split(' ')[0].toUpperCase(),
-        strike: s.legs![0].strike!,
-        optionType: s.legs![0].optionType as OptionType,
-        expiry: s.legs![0].expiry,
-      }));
-    if (targets.length === 0) return;
+  const optionTargets = useMemo(
+    () =>
+      filteredSetups
+        .filter((s) => s.legs?.[0]?.strike && s.legs?.[0]?.optionType)
+        .slice(0, 12)
+        .map((s) => ({
+          symbol: s.symbol.split(' ')[0].toUpperCase(),
+          strike: s.legs![0].strike!,
+          optionType: s.legs![0].optionType as OptionType,
+          expiry: s.legs![0].expiry,
+        })),
+    [filteredSetups],
+  );
+  const optionTargetsKey = optionTargets.map((t) => `${t.symbol}:${t.strike}:${t.optionType}:${t.expiry ?? ''}`).join(',');
 
+  // Single-request batch polling (every 8s) for live NSE option quotes — avoids 429 rate-limit bursts
+  useEffect(() => {
+    if (!optionTargetsKey) return;
     let alive = true;
     const refreshQuotes = async () => {
-      const results = await Promise.all(
-        targets.map((t) =>
-          apiClient
-            .getOptionQuote(t.underlying, t.strike, t.optionType, t.expiry)
-            .then((r) => (r.data ? { key: `${t.underlying}:${t.strike}:${t.optionType}`, quote: r.data } : null))
-            .catch(() => null),
-        ),
-      );
-      if (!alive) return;
-      setOptionQuotes((prev) => {
-        const next = { ...prev };
-        for (const item of results) {
-          if (item) next[item.key] = item.quote;
-        }
-        return next;
-      });
+      try {
+        const res = await apiClient.getOptionQuotesBatch(optionTargets);
+        if (!alive) return;
+        setOptionQuotes((prev) => ({ ...prev, ...res.data }));
+      } catch {
+        // Keep last known quotes on transient failure
+      }
     };
 
     void refreshQuotes();
-    const timer = setInterval(() => void refreshQuotes(), 3_000);
+    const timer = setInterval(() => void refreshQuotes(), 8_000);
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, [filteredSetups]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optionTargetsKey]);
 
   async function onScanLive() {
     setScanning(true);
@@ -297,6 +294,10 @@ export default function TradeDeskPage() {
 
   async function onApply() {
     if (!selected) return;
+    if (!acknowledged) {
+      setError('Please check the risk acknowledgement box before applying.');
+      return;
+    }
     setApplyStatus(null);
     setError(null);
     try {
@@ -306,8 +307,36 @@ export default function TradeDeskPage() {
         userAcknowledgedRisk: acknowledged,
         idempotencyKey: `${selected.id}-${Date.now()}`,
       });
+      let paperMsg = '';
+      if (mode === TradeMode.PAPER) {
+        try {
+          const accountsRes = await apiClient.listPaperAccounts();
+          let account = accountsRes.data[0];
+          if (!account) {
+            const created = await apiClient.createPaperAccount('Virtual Desk', 100000);
+            account = created.data;
+          }
+          const baseSym = selected.symbol.split(' ')[0].toUpperCase();
+          const liveSpot = livePriceMap.get(baseSym)?.price ?? round2((selected.entryZone.min + selected.entryZone.max) / 2);
+          const orderRes = await apiClient.submitPaperOrder({
+            accountId: account.id,
+            symbol: baseSym,
+            side: selected.direction,
+            orderType: 'MARKET',
+            quantity,
+            requestedPrice: liveSpot,
+            stopLoss: selected.stopLoss,
+            targetPrice: selected.targets[0],
+            trailingSl: true,
+            clientOrderId: `apply-${selected.id}-${Date.now()}`,
+          });
+          paperMsg = ` Paper order ${orderRes.data.status} in ${account.name} (${baseSym} x${quantity} @ ₹${orderRes.data.fillPrice ?? liveSpot}).`;
+        } catch (paperErr) {
+          paperMsg = ` (Paper order note: ${(paperErr as Error).message})`;
+        }
+      }
       setApplyStatus(
-        `Added to My Trade Desk (Trade ID: ${res.data.tradeId}, Mode: ${res.data.mode}, Broker order placed: ${String(res.data.brokerOrderPlaced)}).`,
+        `Applied to My Trades (Trade ID: ${res.data.tradeId}, Mode: ${res.data.mode}).${paperMsg}`,
       );
       setSelected(null);
     } catch (err) {
@@ -1137,6 +1166,11 @@ export default function TradeDeskPage() {
                   <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
                   <span>I acknowledge the stop-loss, risk, and that no broker order is placed.</span>
                 </label>
+                {error && (
+                  <div style={{ fontSize: '0.8125rem', color: 'var(--bearish)' }}>
+                    {error}
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                   <button
                     type="button"

@@ -112,6 +112,25 @@ export class OptionsService {
     return (await this.nseOptionChain?.getLiveOptionQuote(clean, strike, optionType, expiry).catch(() => null)) ?? null;
   }
 
+  async getLiveQuotesBatch(
+    items: Array<{ symbol: string; strike: number; optionType: OptionType; expiry?: string }>,
+  ): Promise<Record<string, OptionContractQuoteDto>> {
+    const out: Record<string, OptionContractQuoteDto> = {};
+    if (!this.nseOptionChain || items.length === 0) return out;
+    const limited = items.slice(0, 15);
+    await Promise.all(
+      limited.map(async (item) => {
+        const sym = item.symbol.toUpperCase().trim();
+        if (!sym || !Number.isFinite(item.strike) || item.strike <= 0) return;
+        const quote = await this.nseOptionChain!.getLiveOptionQuote(sym, item.strike, item.optionType, item.expiry).catch(() => null);
+        if (quote) {
+          out[`${sym}:${item.strike}:${item.optionType}`] = quote;
+        }
+      }),
+    );
+    return out;
+  }
+
   async getLiveContracts(underlying = 'NIFTY', expiry?: string): Promise<OptionContractsResponse> {
     const fallback = this.getContracts(underlying, expiry);
     const clean = underlying.toUpperCase().trim() || 'NIFTY';

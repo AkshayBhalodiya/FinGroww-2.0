@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { SkipThrottle } from '@nestjs/throttler';
 import { IsArray, IsNumber, Min } from 'class-validator';
 import { OptionType, PayoffLegInput } from '@atp/types';
 import { OptionalJwtAuthGuard } from '../common/guards/auth.guards';
@@ -17,18 +18,21 @@ class PayoffDto {
 export class OptionsController {
   constructor(private readonly optionsService: OptionsService) {}
 
+  @SkipThrottle()
   @Get('chain')
   @ApiOperation({ summary: 'Read option chain snapshot with OI, IV, PCR and Greeks' })
   getChain(@Query('underlying') underlying = 'NIFTY', @Query('expiry') expiry?: string) {
     return this.optionsService.getLiveOrSimulatedChain(underlying, expiry);
   }
 
+  @SkipThrottle()
   @Get('contracts')
   @ApiOperation({ summary: 'Search eligible option contracts and expiries for an underlying' })
   getContracts(@Query('underlying') underlying = 'NIFTY', @Query('expiry') expiry?: string) {
     return this.optionsService.getLiveContracts(underlying, expiry);
   }
 
+  @SkipThrottle()
   @Get('quote')
   @ApiOperation({ summary: 'Read live NSE option contract quote (premium, bid/ask, OI, IV, expiry)' })
   getOptionQuote(
@@ -38,6 +42,27 @@ export class OptionsController {
     @Query('expiry') expiry?: string,
   ) {
     return this.optionsService.getLiveQuote(symbol, Number(strike), optionType, expiry);
+  }
+
+  @SkipThrottle()
+  @Get('quotes')
+  @ApiOperation({ summary: 'Batch read live NSE option contract quotes (comma-separated SYMBOL:STRIKE:TYPE[:EXPIRY])' })
+  getOptionQuotesBatch(@Query('items') items = '') {
+    const parsed = items
+      .split(',')
+      .map((raw) => raw.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const [symbol, strikeStr, optType, expiry] = entry.split(':');
+        return {
+          symbol: symbol ?? '',
+          strike: Number(strikeStr),
+          optionType: optType === OptionType.PE ? OptionType.PE : OptionType.CE,
+          expiry: expiry || undefined,
+        };
+      })
+      .filter((x) => x.symbol && Number.isFinite(x.strike) && x.strike > 0);
+    return this.optionsService.getLiveQuotesBatch(parsed);
   }
 
   @Get('greeks')
