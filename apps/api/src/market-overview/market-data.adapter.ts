@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataFreshness, MarketIndexItem, MarketOverviewData } from '@atp/types';
 import { FNO_UNIVERSE, IndexTag, sectorForSymbol } from './fno-universe';
+import { classifyQuoteAge } from '../market-data/quote-freshness';
 
 interface YahooChartMeta {
   symbol: string;
@@ -8,7 +9,7 @@ interface YahooChartMeta {
   regularMarketVolume?: number;
   chartPreviousClose?: number;
   previousClose?: number;
-  marketState?: string;
+  regularMarketTime?: number;
 }
 
 const INDEX_SYMBOLS = [
@@ -26,6 +27,15 @@ const CORE_STOCKS = FNO_UNIVERSE.filter(
 const EXTENDED_FNO_STOCKS = FNO_UNIVERSE.filter(
   (s) => !s.indices.includes('NIFTY50') && !s.indices.includes('BANKNIFTY') && !s.indices.includes('SENSEX'),
 );
+
+/** A last trade older than this means the market is closed or the feed is lagging. */
+const LIVE_MAX_AGE_SECONDS = 120;
+
+/** Yahoo's chart endpoint sends no market state, so the last trade time is the only evidence of a live price. */
+function isLiveQuote(meta: YahooChartMeta | null | undefined): boolean {
+  if (!meta?.regularMarketTime) return false;
+  return classifyQuoteAge(new Date(meta.regularMarketTime * 1000), new Date(), LIVE_MAX_AGE_SECONDS) === DataFreshness.LIVE;
+}
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -139,7 +149,7 @@ export class LiveMarketDataAdapter {
         ]);
 
         const now = new Date().toISOString();
-        let anyRegular = false;
+        let anyLive = false;
 
         const indices: MarketIndexItem[] = INDEX_SYMBOLS.map((cfg, idx) => {
           const meta = indexResults[idx];
@@ -147,8 +157,8 @@ export class LiveMarketDataAdapter {
           const price = meta?.regularMarketPrice ?? prev;
           const change = prev > 0 ? round2(price - prev) : 0;
           const changePercent = prev > 0 ? round2((change / prev) * 100) : 0;
-          const isRegular = meta?.marketState === 'REGULAR';
-          if (isRegular) anyRegular = true;
+          const isLive = isLiveQuote(meta);
+          if (isLive) anyLive = true;
 
           return {
             symbol: cfg.symbol,
@@ -156,7 +166,7 @@ export class LiveMarketDataAdapter {
             lastPrice: round2(price),
             change,
             changePercent,
-            freshness: isRegular ? DataFreshness.LIVE : DataFreshness.DELAYED,
+            freshness: isLive ? DataFreshness.LIVE : DataFreshness.DELAYED,
             source: 'YAHOO_NSE_FEED',
             timestamp: now,
           };
@@ -167,7 +177,7 @@ export class LiveMarketDataAdapter {
           const prev = meta?.chartPreviousClose ?? meta?.previousClose ?? 0;
           const price = meta?.regularMarketPrice ?? prev;
           const changePercent = prev > 0 ? round2(((price - prev) / prev) * 100) : 0;
-          if (meta?.marketState === 'REGULAR') anyRegular = true;
+          if (isLiveQuote(meta)) anyLive = true;
           return {
             symbol: cfg.symbol,
             lastPrice: round2(price),
@@ -224,7 +234,7 @@ export class LiveMarketDataAdapter {
           topVolume,
           topSectors,
           stocks,
-          freshness: anyRegular ? DataFreshness.LIVE : DataFreshness.DELAYED,
+          freshness: anyLive ? DataFreshness.LIVE : DataFreshness.DELAYED,
           source: 'YAHOO_NSE_FEED',
           timestamp: now,
         };

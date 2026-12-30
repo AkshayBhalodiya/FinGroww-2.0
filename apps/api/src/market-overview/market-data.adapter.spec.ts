@@ -17,7 +17,7 @@ describe('LiveMarketDataAdapter', () => {
             meta: {
               regularMarketPrice: 25010,
               chartPreviousClose: 25000,
-              marketState: 'REGULAR',
+              regularMarketTime: Math.floor(Date.now() / 1000),
             },
           }],
         },
@@ -34,5 +34,29 @@ describe('LiveMarketDataAdapter', () => {
     expect(stale.freshness).toBe(DataFreshness.STALE);
     expect(stale.timestamp).toBe(fresh.timestamp);
     expect(stale.indices.every((index) => index.freshness === DataFreshness.STALE)).toBe(true);
+  });
+
+  it('derives LIVE or DELAYED from the last trade time, because Yahoo sends no marketState', async () => {
+    const freshnessFor = async (ageSeconds: number) => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          chart: {
+            result: [{
+              meta: {
+                regularMarketPrice: 25010,
+                chartPreviousClose: 25000,
+                regularMarketTime: Math.floor(Date.now() / 1000) - ageSeconds,
+              },
+            }],
+          },
+        }),
+      } as Response);
+      const overview = await new LiveMarketDataAdapter().fetchLiveOverview();
+      return [overview.freshness, overview.indices[0]?.freshness];
+    };
+
+    expect(await freshnessFor(10)).toEqual([DataFreshness.LIVE, DataFreshness.LIVE]);
+    expect(await freshnessFor(3600)).toEqual([DataFreshness.DELAYED, DataFreshness.DELAYED]);
   });
 });
