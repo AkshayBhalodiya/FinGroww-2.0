@@ -1,0 +1,212 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { SetupItem } from '@atp/types';
+import { Card, LoadingState } from '../../components/ui/Primitives';
+import { apiClient } from '../../lib/api';
+
+type RiskPreset = 'CONSERVATIVE' | 'MODERATE' | 'AGGRESSIVE';
+
+const PRESETS: Record<RiskPreset, { minOdds: number; slPct: number; riskPct: number; minScore: number }> = {
+  CONSERVATIVE: { minOdds: 70, slPct: 12, riskPct: 0.5, minScore: 80 },
+  MODERATE: { minOdds: 64, slPct: 15, riskPct: 1.0, minScore: 72 },
+  AGGRESSIVE: { minOdds: 58, slPct: 15, riskPct: 2.0, minScore: 65 },
+};
+
+export default function AiRadarPage() {
+  const [tab, setTab] = useState<'DESK' | 'MONITOR' | 'SETTINGS'>('DESK');
+  const [preset, setPreset] = useState<RiskPreset>('MODERATE');
+  const [setups, setSetups] = useState<SetupItem[]>([]);
+  const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof apiClient.getRadarMonitor>>['data'] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [scanning, setScanning] = useState(false);
+
+  async function loadAll() {
+    setLoading(true);
+    try {
+      const [sRes, mRes] = await Promise.all([apiClient.listSetups(), apiClient.getRadarMonitor()]);
+      setSetups(sRes.data);
+      setMonitor(mRes.data);
+    } catch {
+      // ignore
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  async function onRunScan() {
+    setScanning(true);
+    try {
+      await apiClient.scanLiveSetups();
+      await loadAll();
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  const cfg = PRESETS[preset];
+  const qualified = setups.filter((s) => s.score >= cfg.minScore);
+
+  return (
+    <div style={{ display: 'grid', gap: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI - Radar</h1>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+            F&amp;O scanner with RSI_EXHAUSTED, CLIMAX_EXTENDED, CHART_RESISTANCE_AHEAD, MACD_OPPOSING &amp; R:R gates
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={scanning}
+          onClick={() => void onRunScan()}
+          style={{
+            height: 36,
+            padding: '0 16px',
+            borderRadius: 8,
+            border: 'none',
+            backgroundColor: '#ededed',
+            color: '#141415',
+            fontWeight: 500,
+            fontSize: '0.875rem',
+          }}
+        >
+          {scanning ? 'Scanning...' : 'Run Radar Scan'}
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        {(['DESK', 'MONITOR', 'SETTINGS'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            style={{
+              height: 32,
+              padding: '0 12px',
+              borderRadius: 8,
+              border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+              backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
+              color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
+            }}
+          >
+            {t === 'DESK' ? 'AI Desk' : t === 'MONITOR' ? 'Radar Monitor' : 'Risk Settings'}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <LoadingState label="Loading AI Radar" />
+      ) : (
+        <>
+          {tab === 'DESK' && (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
+                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Universe</div>
+                  <div style={{ fontSize: '1.375rem', fontWeight: 500 }}>{monitor?.universeSize ?? 200} F&amp;O</div>
+                </div>
+                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Qualified ({preset})</div>
+                  <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--bullish)' }}>{qualified.length}</div>
+                </div>
+                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Gate Rejections</div>
+                  <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--bearish)' }}>{monitor?.rejected ?? 0}</div>
+                </div>
+              </div>
+
+              <Card title={`What the Radar Sees (${preset} · Score >= ${cfg.minScore})`} subtitle={`${qualified.length} setups passed all rejection gates`}>
+                <div style={{ display: 'grid', gap: 10 }} className="tabular-nums">
+                  {qualified.slice(0, 12).map((s) => (
+                    <div key={s.id} style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: '0.8125rem' }}>
+                      <div>
+                        <span style={{ fontWeight: 500 }}>{s.symbol}</span> ·{' '}
+                        <span style={{ color: s.direction === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{s.direction}</span> ·{' '}
+                        <span style={{ color: 'var(--text-secondary)' }}>{s.strategyType}</span>
+                      </div>
+                      <div>
+                        Tier {s.score >= 82 ? 'A' : 'B'} · Score {s.score}/100 · R:R {s.riskReward}:1
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </>
+          )}
+
+          {tab === 'MONITOR' && monitor && (
+            <>
+              <Card title="Rejection Gate Breakdown" subtitle="Why AI-Radar blocked low-probability or exhausted signals">
+                {monitor.gateBreakdown.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Run a Radar Scan to populate rejection gate telemetry.</div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }} className="tabular-nums">
+                    {monitor.gateBreakdown.map((g) => (
+                      <div key={g.gate} style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}>
+                        <div style={{ fontWeight: 500 }}>{g.gate}</div>
+                        <div style={{ color: 'var(--bearish)', fontSize: '1.125rem', fontWeight: 500, marginTop: 4 }}>{g.count}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              <Card title="Recent Radar Audit Log" subtitle={`${monitor.recentAudit.length} recent decisions`}>
+                <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
+                  {monitor.recentAudit.slice(0, 25).map((r, i) => (
+                    <div key={`${r.symbol}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                      <span>
+                        <strong style={{ fontWeight: 500 }}>{r.symbol}</strong> ·{' '}
+                        <span style={{ color: r.action === 'REJECTED' ? 'var(--bearish)' : 'var(--bullish)' }}>{r.action}</span>
+                      </span>
+                      <span style={{ color: 'var(--text-secondary)' }}>{r.reason}</span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </>
+          )}
+
+          {tab === 'SETTINGS' && (
+            <Card title="Risk Guardrail Presets" subtitle="Controls minimum score, win odds & SL cap on AI Desk">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+                {(Object.keys(PRESETS) as RiskPreset[]).map((k) => {
+                  const p = PRESETS[k];
+                  const active = preset === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setPreset(k)}
+                      style={{
+                        textAlign: 'left',
+                        padding: 16,
+                        borderRadius: 10,
+                        border: `1px solid ${active ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                        backgroundColor: active ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+                        color: 'var(--text-primary)',
+                        display: 'grid',
+                        gap: 4,
+                      }}
+                    >
+                      <span style={{ fontWeight: 500 }}>{k}</span>
+                      <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                        {p.minOdds}% Min Odds · {p.slPct}% SL · {p.riskPct}% Risk · Score {p.minScore}+
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

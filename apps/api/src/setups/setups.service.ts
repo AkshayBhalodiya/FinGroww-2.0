@@ -13,6 +13,9 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { buildDeterministicSignalKey, validateMarketCandles } from '../market-data/candle-validator';
 import { FNO_UNIVERSE } from '../market-overview/fno-universe';
 import { BreakoutStrategyService } from '../strategy/breakout-strategy.service';
+import { computeAtr, computeEma, round2 } from '../strategy/indicators';
+import { computeMacd, computeRsi } from '../strategy/indicators-extended';
+import { evaluateRadarGates } from '../strategy/radar-gates';
 import { CandidateCheck, PrecomputedSetup, ScanBar, ScanMode, verifyCandidate } from './verify-candidate';
 import { detectMarketRegime, TrendRegime } from '../strategy/market-regime.engine';
 import { OhlcvBar } from '../strategy/indicators';
@@ -90,6 +93,94 @@ export class SetupsService implements OnModuleInit {
 
   getSignalAuditLog(limit = 100) {
     return this.signalAuditLog.slice(-limit);
+  }
+
+  async getRadarMonitor() {
+    const activeCount = await this.setupModel.countDocuments({ status: { $in: OPEN_STATUSES } });
+    const logs = this.signalAuditLog.slice(-200).reverse();
+    const accepted = logs.filter((l) => l.action === 'ACCEPTED' || l.action === 'UPDATED').length;
+    const rejectedLogs = logs.filter((l) => l.action === 'REJECTED');
+    const gateCounts = new Map<string, number>();
+    for (const r of rejectedLogs) {
+      const gate = r.reason.split(':')[0].trim() || 'OTHER';
+      gateCounts.set(gate, (gateCounts.get(gate) ?? 0) + 1);
+    }
+    return {
+      universeSize: FNO_UNIVERSE.length,
+      activeSetups: activeCount,
+      accepted,
+      rejected: rejectedLogs.length,
+      gateBreakdown: [...gateCounts.entries()].map(([gate, count]) => ({ gate, count })).sort((a, b) => b.count - a.count),
+      recentAudit: logs.slice(0, 60),
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  async backtrackRejections() {
+    const rejected = this.signalAuditLog.filter((l) => l.action === 'REJECTED').slice(-40);
+    const results: Array<{
+      symbol: string;
+      gate: string;
+      reason: string;
+      at: string;
+      verdict: 'VALID_SAVED_LOSS' | 'FALSE_MISSED_WINNER' | 'NEUTRAL';
+      simulatedR: number;
+    }> = [];
+
+    if (this.marketData) {
+      const now = new Date();
+      const from = new Date(now.getTime() - 10 * 86_400_000);
+      for (const item of rejected.slice(0, 20)) {
+        const gate = item.reason.split(':')[0].trim() || 'OTHER';
+        const bars = await this.marketData.getCandles(item.symbol, '1d', from, now).catch(() => null);
+        if (!bars || bars.length < 2) {
+          results.push({ symbol: item.symbol, gate, reason: item.reason, at: item.timestamp, verdict: 'NEUTRAL', simulatedR: 0 });
+          continue;
+        }
+        const prev = bars[bars.length - 2];
+        const last = bars[bars.length - 1];
+        const range = Math.max(0.01, prev.high - prev.low);
+        const moveR = round2((last.close - prev.close) / range);
+        const verdict = moveR <= -0.25 ? 'VALID_SAVED_LOSS' : moveR >= 0.5 ? 'FALSE_MISSED_WINNER' : 'NEUTRAL';
+        results.push({ symbol: item.symbol, gate, reason: item.reason, at: item.timestamp, verdict, simulatedR: moveR });
+      }
+    }
+
+    const saved = results.filter((r) => r.verdict === 'VALID_SAVED_LOSS');
+    const missed = results.filter((r) => r.verdict === 'FALSE_MISSED_WINNER');
+    const denom = saved.length + missed.length;
+    const filterAccuracyPercent = denom > 0 ? round2((saved.length / denom) * 100) : 0;
+    const savedR = round2(saved.reduce((a, b) => a + Math.abs(b.simulatedR), 0));
+    const missedR = round2(missed.reduce((a, b) => a + Math.abs(b.simulatedR), 0));
+    const netIfTakenR = round2(missedR - savedR);
+
+    const byGateMap = new Map<string, { total: number; saved: number; missed: number; netR: number }>();
+    for (const r of results) {
+      const cur = byGateMap.get(r.gate) ?? { total: 0, saved: 0, missed: 0, netR: 0 };
+      cur.total += 1;
+      if (r.verdict === 'VALID_SAVED_LOSS') cur.saved += 1;
+      if (r.verdict === 'FALSE_MISSED_WINNER') cur.missed += 1;
+      cur.netR = round2(cur.netR + r.simulatedR);
+      byGateMap.set(r.gate, cur);
+    }
+
+    return {
+      totalEvaluated: results.length,
+      savedCount: saved.length,
+      missedCount: missed.length,
+      filterAccuracyPercent,
+      savedR,
+      missedR,
+      netIfTakenR,
+      verdict: netIfTakenR <= 0 ? 'NET_SAVED' : 'NEEDS_TUNING',
+      byGate: [...byGateMap.entries()].map(([gate, s]) => ({
+        gate,
+        ...s,
+        accuracyPercent: s.saved + s.missed > 0 ? round2((s.saved / (s.saved + s.missed)) * 100) : 0,
+      })),
+      items: results,
+      timestamp: new Date().toISOString(),
+    };
   }
 
   private recordAudit(entry: {
@@ -699,24 +790,59 @@ export class SetupsService implements OnModuleInit {
           indexTrendRegime: marketIndexRegime,
         });
         if (evalResult) {
-          candidatesFound += 1;
-          const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'DIRECTIONAL', evalResult);
-          if (check.passed) {
-            const note =
-              check.status === 'VERIFIED'
-                ? `2-Bar Confirmed · Historical check: ${check.winRate}% (${check.wins}W/${check.losses}L on prior bars)`
-                : `2-Bar Confirmed · INSUFFICIENT_EVIDENCE (${check.wins}W/${check.losses}L prior resolved bars; rule score ${evalResult.score}/100)`;
-            evalResult.rationale = [note, ...evalResult.rationale];
-            stockCandidates.push(Object.assign(evalResult, { barCloseTimeIso: latestBarIso }));
-          } else {
+          const last20 = mappedBars.slice(-20);
+          const recentHigh20 = last20.length ? Math.max(...last20.map((b) => b.high)) : evalResult.entryZone.max;
+          const recentLow20 = last20.length ? Math.min(...last20.map((b) => b.low)) : evalResult.entryZone.min;
+          const lastBar = mappedBars[mappedBars.length - 1];
+          const closes = mappedBars.map((b) => b.close);
+          const ema20Val = computeEma(closes, 20) ?? lastBar.close;
+          const atr14Val = computeAtr(mappedBars, 14) ?? lastBar.close * 0.01;
+          const rsiArr = computeRsi(closes, 14);
+          const rsi14Val = rsiArr[rsiArr.length - 1] ?? 55;
+          const histArr = computeMacd(closes).hist;
+          const macdVal = histArr[histArr.length - 1] ?? 0;
+          const gateRes = evaluateRadarGates({
+            direction: evalResult.direction,
+            price: evalResult.explanation?.entryPrice ?? lastBar.close,
+            ema20: ema20Val,
+            atr: atr14Val,
+            rsi: rsi14Val,
+            macdHist: macdVal,
+            target1: evalResult.targets[0] ?? lastBar.close,
+            stopLoss: evalResult.stopLoss,
+            recentHigh20,
+            recentLow20,
+            lastBarRange: lastBar ? lastBar.high - lastBar.low : 0,
+          });
+          if (!gateRes.passed) {
             rejectedLowProb += 1;
             this.recordAudit({
               signalKey: null,
               symbol: stock.symbol,
               category: SetupCategory.STOCKS,
               action: 'REJECTED',
-              reason: check.report?.reason ?? 'LOW_PROBABILITY_BACKTEST',
+              reason: `${gateRes.gate}: ${gateRes.reason}`,
             });
+          } else {
+            candidatesFound += 1;
+            const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'DIRECTIONAL', evalResult);
+            if (check.passed) {
+              const note =
+                check.status === 'VERIFIED'
+                  ? `2-Bar Confirmed · Historical check: ${check.winRate}% (${check.wins}W/${check.losses}L on prior bars)`
+                  : `2-Bar Confirmed · INSUFFICIENT_EVIDENCE (${check.wins}W/${check.losses}L prior resolved bars; rule score ${evalResult.score}/100)`;
+              evalResult.rationale = [note, ...evalResult.rationale];
+              stockCandidates.push(Object.assign(evalResult, { barCloseTimeIso: latestBarIso }));
+            } else {
+              rejectedLowProb += 1;
+              this.recordAudit({
+                signalKey: null,
+                symbol: stock.symbol,
+                category: SetupCategory.STOCKS,
+                action: 'REJECTED',
+                reason: check.report?.reason ?? 'LOW_PROBABILITY_BACKTEST',
+              });
+            }
           }
         }
         const swingResult = this.strategy!.evaluateSwingSetup(mappedBars, stock.symbol, {

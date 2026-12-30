@@ -71,9 +71,11 @@ const navGroups = [
     label: 'Trade & Research',
     items: [
       { href: '/trade-desk', label: 'AI Trade Signals', icon: Zap },
+      { href: '/ai-radar', label: 'AI - Radar', icon: Radar },
       { href: '/ai-zth', label: 'AI - ZTH', icon: Rocket },
       { href: '/comeback', label: 'ComeBack', icon: Radar },
       { href: '/tips', label: 'Trading Tips', icon: Newspaper },
+      { href: '/reports', label: 'AI Reports', icon: BarChart3 },
       { href: '/screeners', label: 'Stock Screeners', icon: SlidersHorizontal },
       { href: '/options', label: 'Options Chain', icon: Layers },
       { href: '/capital-guard', label: 'Position Calculator', icon: ShieldCheck },

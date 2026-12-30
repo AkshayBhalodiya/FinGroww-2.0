@@ -56,6 +56,20 @@ export class SetupsController {
     return this.setupsService.getPerformanceReport();
   }
 
+  @Get('setups/radar-monitor')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Inspect AI-Radar pipeline funnel, gate counts, and recent audit log' })
+  getRadarMonitor() {
+    return this.setupsService.getRadarMonitor();
+  }
+
+  @Get('setups/rejection-backtrack')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Backtrack rejected AI signals against subsequent market bars' })
+  getRejectionBacktrack() {
+    return this.setupsService.backtrackRejections();
+  }
+
   @Post('setups/scan-live')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Scan all F&O stocks using EMA/Supertrend/RSI/ATR strategy and publish top BUY & SELL setups' })

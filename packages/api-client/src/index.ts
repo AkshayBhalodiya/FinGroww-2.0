@@ -364,6 +364,32 @@ export class AtpApiClient {
   listSetupHistory(): Promise<ApiSuccessResponse<SetupItemDto[]>> { return this.request('/api/v1/setups/history'); }
   listSavedSetups(): Promise<ApiSuccessResponse<SetupItemDto[]>> { return this.request('/api/v1/setups/saved'); }
   getSetupPerformance(): Promise<ApiSuccessResponse<SetupPerformanceReportDto>> { return this.request('/api/v1/setups/performance'); }
+  getRadarMonitor(): Promise<ApiSuccessResponse<{
+    universeSize: number;
+    activeSetups: number;
+    accepted: number;
+    rejected: number;
+    gateBreakdown: Array<{ gate: string; count: number }>;
+    recentAudit: Array<{ timestamp: string; signalKey: string | null; symbol: string; category: string; action: 'ACCEPTED' | 'UPDATED' | 'REJECTED'; reason: string }>;
+    timestamp: string;
+  }>> {
+    return this.request('/api/v1/setups/radar-monitor');
+  }
+  getRejectionBacktrack(): Promise<ApiSuccessResponse<{
+    totalEvaluated: number;
+    savedCount: number;
+    missedCount: number;
+    filterAccuracyPercent: number;
+    savedR: number;
+    missedR: number;
+    netIfTakenR: number;
+    verdict: string;
+    byGate: Array<{ gate: string; total: number; saved: number; missed: number; netR: number; accuracyPercent: number }>;
+    items: Array<{ symbol: string; gate: string; reason: string; at: string; verdict: string; simulatedR: number }>;
+    timestamp: string;
+  }>> {
+    return this.request('/api/v1/setups/rejection-backtrack');
+  }
   scanLiveSetups(): Promise<ApiSuccessResponse<{ scanned: number; candidatesFound?: number; rejectedLowProb?: number; found: number; buyCount: number; sellCount: number; swingCount?: number }>> {
     return this.request('/api/v1/setups/scan-live', { method: 'POST' });
   }

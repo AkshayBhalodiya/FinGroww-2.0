@@ -16,6 +16,7 @@ export default function ComeBackPage() {
   const [capitalPool, setCapitalPool] = useState(100000);
   const [orbEnabled, setOrbEnabled] = useState(true);
   const [rangeEnabled, setRangeEnabled] = useState(true);
+  const [orbMode, setOrbMode] = useState<'TIERED' | 'HARD_1D' | 'HARD_5D'>('TIERED');
   const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
   const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -115,6 +116,27 @@ export default function ComeBackPage() {
                   <span>PCR {chain?.pcr ?? '—'}</span>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={!moduleOn || !chain}
+                    onClick={async () => {
+                      for (const off of [-1, 0, 1]) {
+                        await onDeployLeg(symbol, chain, off, optType);
+                      }
+                    }}
+                    style={{
+                      height: 32,
+                      padding: '0 12px',
+                      borderRadius: 8,
+                      border: 'none',
+                      backgroundColor: '#ededed',
+                      color: '#141415',
+                      fontWeight: 500,
+                      fontSize: '0.8125rem',
+                    }}
+                  >
+                    Deploy All 3 Legs ({optType})
+                  </button>
                   {[-1, 0, 1].map((off) => {
                     const label = off === 0 ? 'ATM' : off === -1 ? (bull ? 'ITM1' : 'OTM1') : (bull ? 'OTM1' : 'ITM1');
                     return (
@@ -145,13 +167,24 @@ export default function ComeBackPage() {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-        <Card title="5-Day High/Low + 15m ORB" subtitle="3-leg ITM1 / ATM / OTM1 · 15% SL">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8125rem' }}>
+        <Card title="5-Day High/Low + 15m ORB" subtitle="3-leg ITM1 / ATM / OTM1 · 15% SL · 2.0 R:R">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: '0.8125rem' }}>
             <span style={{ color: 'var(--text-secondary)' }}>Tiered 5D breakout with 15m opening range</span>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <input type="checkbox" checked={orbEnabled} onChange={(e) => setOrbEnabled(e.target.checked)} />
-              <span>{orbEnabled ? 'Active' : 'Paused'}</span>
-            </label>
+            <div style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>
+              <select
+                value={orbMode}
+                onChange={(e) => setOrbMode(e.target.value as 'TIERED' | 'HARD_1D' | 'HARD_5D')}
+                style={{ height: 30, padding: '0 8px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontSize: '0.75rem' }}
+              >
+                <option value="TIERED">TIERED</option>
+                <option value="HARD_1D">HARD_1D</option>
+                <option value="HARD_5D">HARD_5D</option>
+              </select>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <input type="checkbox" checked={orbEnabled} onChange={(e) => setOrbEnabled(e.target.checked)} />
+                <span>{orbEnabled ? 'Active' : 'Paused'}</span>
+              </label>
+            </div>
           </div>
         </Card>
         <Card title="Intraday Movement & Range Detection" subtitle="MTF confirmation + sideways chop filter">

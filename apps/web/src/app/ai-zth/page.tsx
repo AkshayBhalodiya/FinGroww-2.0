@@ -24,6 +24,9 @@ export default function AiZthPage() {
   const [enabled, setEnabled] = useState(true);
   const [capitalCap, setCapitalCap] = useState(200000);
   const [tab, setTab] = useState<'DESK' | 'HISTORY' | 'SETTINGS'>('DESK');
+  const [modules, setModules] = useState({ writerSqueeze: true, expiryWallTrap: true, gammaSqueeze: false });
+  const [breakoutSlPct, setBreakoutSlPct] = useState(45);
+  const [trapSlPct, setTrapSlPct] = useState(55);
   const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
   const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
@@ -254,25 +257,37 @@ export default function AiZthPage() {
       )}
 
       {tab === 'SETTINGS' && (
-        <Card title="ZTH Capital Cap" subtitle="Isolated risk pool for asymmetric expiry-window trades">
-          <label style={{ display: 'grid', gap: 6, maxWidth: 280, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-            <span>Capital Pool (₹)</span>
-            <input
-              type="number"
-              min={10000}
-              step={10000}
-              value={capitalCap}
-              onChange={(e) => setCapitalCap(Math.max(10000, Number(e.target.value)))}
-              style={{
-                height: 36,
-                padding: '0 12px',
-                borderRadius: 8,
-                backgroundColor: 'var(--bg-elevated)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            />
-          </label>
+        <Card title="ZTH Modules & SL Caps" subtitle="Isolated risk pool for asymmetric expiry-window trades">
+          <div style={{ display: 'grid', gap: 14, fontSize: '0.8125rem' }}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="checkbox" checked={modules.writerSqueeze} onChange={(e) => setModules((m) => ({ ...m, writerSqueeze: e.target.checked }))} />
+                <span>Index Writer-Squeeze Breakout (VWAP + EMA 9/21 + ORB)</span>
+              </label>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="checkbox" checked={modules.expiryWallTrap} onChange={(e) => setModules((m) => ({ ...m, expiryWallTrap: e.target.checked }))} />
+                <span>Expiry Wall Trap — Exhaustion Reversal (ATM OI wall &gt;= 12% buildup)</span>
+              </label>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="checkbox" checked={modules.gammaSqueeze} onChange={(e) => setModules((m) => ({ ...m, gammaSqueeze: e.target.checked }))} />
+                <span>Afternoon Gamma Squeeze (12:45+ · High Risk)</span>
+              </label>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, maxWidth: 600 }}>
+              <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
+                <span>Capital Pool (₹)</span>
+                <input type="number" min={10000} step={10000} value={capitalCap} onChange={(e) => setCapitalCap(Math.max(10000, Number(e.target.value)))} style={{ height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
+                <span>Breakout SL Cap (%)</span>
+                <input type="number" min={15} max={60} value={breakoutSlPct} onChange={(e) => setBreakoutSlPct(Number(e.target.value))} style={{ height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
+                <span>Trap SL Cap (%)</span>
+                <input type="number" min={20} max={70} value={trapSlPct} onChange={(e) => setTrapSlPct(Number(e.target.value))} style={{ height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+              </label>
+            </div>
+          </div>
         </Card>
       )}
     </div>

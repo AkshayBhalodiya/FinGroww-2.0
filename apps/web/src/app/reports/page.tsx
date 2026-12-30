@@ -1,0 +1,116 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Card, LoadingState } from '../../components/ui/Primitives';
+import { apiClient } from '../../lib/api';
+
+export default function ReportsPage() {
+  const [data, setData] = useState<Awaited<ReturnType<typeof apiClient.getRejectionBacktrack>>['data'] | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await apiClient.getRejectionBacktrack();
+      setData(res.data);
+    } catch {
+      // ignore
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <div style={{ display: 'grid', gap: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Reports — Rejection Backtracking</h1>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+            Audits rejected AI signals against subsequent market bars to measure filter accuracy
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          style={{
+            height: 36,
+            padding: '0 16px',
+            borderRadius: 8,
+            border: 'none',
+            backgroundColor: '#ededed',
+            color: '#141415',
+            fontWeight: 500,
+            fontSize: '0.875rem',
+          }}
+        >
+          Run Backtrack Now
+        </button>
+      </div>
+
+      {loading ? (
+        <LoadingState label="Running rejection backtrack" />
+      ) : data ? (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
+            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Filter Accuracy</div>
+              <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>{data.filterAccuracyPercent}%</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{data.savedCount} saved · {data.missedCount} missed</div>
+            </div>
+            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Saved Loss (R)</div>
+              <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--bullish)', marginTop: 4 }}>+{data.savedR}R</div>
+            </div>
+            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Missed Winners (R)</div>
+              <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--warning)', marginTop: 4 }}>{data.missedR}R</div>
+            </div>
+            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Verdict</div>
+              <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4, color: data.verdict === 'NET_SAVED' ? 'var(--bullish)' : 'var(--warning)' }}>
+                {data.verdict}
+              </div>
+            </div>
+          </div>
+
+          <Card title="Gate-by-Gate Audit" subtitle={`${data.totalEvaluated} rejected signals evaluated`}>
+            {data.byGate.length === 0 ? (
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No rejected signals logged yet — run a Radar Scan first.</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                      <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>GATE</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>EVALUATED</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>SAVED</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>MISSED</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>ACCURACY</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>NET R</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.byGate.map((g) => (
+                      <tr key={g.gate} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: 8, fontWeight: 500 }}>{g.gate}</td>
+                        <td style={{ padding: 8, textAlign: 'right' }}>{g.total}</td>
+                        <td style={{ padding: 8, textAlign: 'right', color: 'var(--bullish)' }}>{g.saved}</td>
+                        <td style={{ padding: 8, textAlign: 'right', color: 'var(--warning)' }}>{g.missed}</td>
+                        <td style={{ padding: 8, textAlign: 'right' }}>{g.accuracyPercent}%</td>
+                        <td style={{ padding: 8, textAlign: 'right' }}>{g.netR}R</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </>
+      ) : null}
+    </div>
+  );
+}
