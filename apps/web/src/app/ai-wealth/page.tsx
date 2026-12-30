@@ -36,7 +36,12 @@ export default function AiWealthPage() {
           s.changePercent <= -1 ? 'Ideal Entry Now (Dip)' :
           s.changePercent <= 1.2 ? 'Accumulate' : 'Wait for Pullback';
         const classification = score >= 82 ? 'STRONG CANDIDATE' : score >= 72 ? 'ACCUMULATE' : 'HOLD';
-        const target3y = Math.round(s.lastPrice * Math.pow(1 + (isCore ? 0.14 : 0.17), 3) * 100) / 100;
+        const cagrRate = isCore ? 0.14 : 0.17;
+        const target3y = Math.round(s.lastPrice * Math.pow(1 + cagrRate, 3) * 100) / 100;
+        const fairValue = Math.round(s.lastPrice * (1 + (score - 65) * 0.008) * 100) / 100;
+        const mosPct = fairValue > 0 ? Math.round(((fairValue - s.lastPrice) / fairValue) * 1000) / 10 : 0;
+        const sectorName = s.sector ?? 'Diversified';
+        const isBfsi = /bank|fin|nbfc|insur/i.test(sectorName);
         return {
           ...s,
           score,
@@ -47,7 +52,11 @@ export default function AiWealthPage() {
           timing,
           classification,
           target3y,
-          sectorName: s.sector ?? 'Diversified',
+          fairValue,
+          mosPct,
+          cagrPct: Math.round(cagrRate * 1000) / 10,
+          isBfsi,
+          sectorName,
         };
       })
       .filter((c) => (sectorFilter === 'ALL' || c.sectorName === sectorFilter) && (classFilter === 'ALL' || c.classification === classFilter) && c.score >= minScore)
@@ -164,8 +173,15 @@ export default function AiWealthPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }} className="tabular-nums">
           {candidates.slice(0, 18).map((c) => (
             <div key={c.symbol} style={{ padding: 14, borderRadius: 10, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'grid', gap: 8, fontSize: '0.8125rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 500, fontSize: '0.9375rem' }}>{c.symbol}</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontWeight: 500, fontSize: '0.9375rem' }}>
+                  {c.symbol}
+                  {c.isBfsi && (
+                    <span style={{ marginLeft: 6, fontSize: '0.6875rem', padding: '1px 5px', borderRadius: 4, backgroundColor: 'rgba(96,165,250,0.14)', color: '#60a5fa' }}>
+                      BFSI
+                    </span>
+                  )}
+                </span>
                 <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>Score {c.score}/100</span>
               </div>
               <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
@@ -173,7 +189,11 @@ export default function AiWealthPage() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>CMP ₹{fmt2(c.lastPrice)}</span>
-                <span style={{ color: 'var(--bullish)' }}>3Y Target ₹{fmt2(c.target3y)}</span>
+                <span style={{ color: 'var(--bullish)' }}>3Y ₹{fmt2(c.target3y)} ({c.cagrPct}% CAGR)</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                <span>Fair Value ₹{fmt2(c.fairValue)}</span>
+                <span style={{ color: c.mosPct >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>MoS {c.mosPct >= 0 ? '+' : ''}{c.mosPct}%</span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button

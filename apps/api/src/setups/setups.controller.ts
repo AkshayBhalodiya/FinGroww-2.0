@@ -70,6 +70,20 @@ export class SetupsController {
     return this.setupsService.backtrackRejections();
   }
 
+  @Get('setups/zth/scan')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Run AI-ZTH (Zero-to-Hero) NIFTY & BANKNIFTY VWAP/PCR/OI squeeze scan' })
+  scanZth() {
+    return this.setupsService.scanZth();
+  }
+
+  @Get('setups/comeback/scan')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'Run ComeBack 5D High/Low + 15m ORB + Efficiency telemetry scan' })
+  scanComeBack() {
+    return this.setupsService.scanComeBack();
+  }
+
   @Post('setups/scan-live')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Scan all F&O stocks using EMA/Supertrend/RSI/ATR strategy and publish top BUY & SELL setups' })

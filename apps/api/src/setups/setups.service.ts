@@ -27,6 +27,7 @@ import {
   AccuracyBucket,
   ApplySetupRequest,
   ApplySetupResponse,
+  CandleInterval,
   DataFreshness,
   InstrumentType,
   IntradayBacktestTrade,
@@ -1313,6 +1314,232 @@ export class SetupsService implements OnModuleInit {
         avgReturnPercent: btAvgRet,
         recentTrades: intradayTrades.sort((a, b) => b.entryTime.localeCompare(a.entryTime)).slice(0, 25),
       },
+    };
+  }
+
+  /**
+   * AI - ZTH (Zero-to-Hero) scanner for NIFTY & BANKNIFTY:
+   * Evaluates 09:20-14:40 IST window, VWAP, PCR, and Writer Squeeze / Expiry Wall Trap setups.
+   */
+  async scanZth() {
+    const now = new Date();
+    const ist = new Date(now.getTime() + 5.5 * 3600 * 1000);
+    const day = ist.getUTCDay();
+    const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+    const windowOpen = day !== 0 && day !== 6 && mins >= 9 * 60 + 20 && mins <= 14 * 60 + 40;
+    const windowLabel =
+      day === 0 || day === 6
+        ? 'Weekend · ZTH window 09:20-14:40 IST'
+        : windowOpen
+          ? 'ZTH Active Window (09:20-14:40 IST)'
+          : 'OUTSIDE_ZTH_HOURS (09:20-14:40 IST)';
+
+    const from = new Date(now.getTime() - 3 * DAY_MS);
+    const scans: Array<{ symbol: string; status: 'READY' | 'REJECTED'; reason: string; barTime: string }> = [];
+    const indices: Array<{
+      underlying: string;
+      spot: number;
+      vwap: number | null;
+      pcr: number | null;
+      maxPain: number | null;
+      barTime: string;
+      status: string;
+      reason: string;
+      candidate: {
+        strike: number;
+        optionType: OptionType;
+        expiry: string;
+        ltp: number;
+        lotSize: number;
+        sl: number;
+        t1: number;
+        t2: number;
+        strategy: string;
+      } | null;
+    }> = [];
+
+    for (const underlying of ['NIFTY', 'BANKNIFTY']) {
+      const [candles, chain] = await Promise.all([
+        this.marketData ? this.marketData.getCandles(underlying, '5m', from, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
+        this.optionsService ? this.optionsService.getLiveOrSimulatedChain(underlying).catch(() => null) : Promise.resolve(null),
+      ]);
+
+      const latest = candles[candles.length - 1];
+      const barTime = latest?.time ? latest.time.toISOString() : now.toISOString();
+      const spot = chain?.spotPrice ?? latest?.close ?? 0;
+
+      // Compute session VWAP from latest 40 5m bars
+      const sessionBars = candles.slice(-40);
+      let pv = 0;
+      let vol = 0;
+      for (const b of sessionBars) {
+        const v = Math.max(1, b.volume ?? 0);
+        pv += ((b.high + b.low + b.close) / 3) * v;
+        vol += v;
+      }
+      const vwap = vol > 0 ? round2(pv / vol) : null;
+      const pcr = chain?.pcr ?? null;
+      const maxPain = chain?.maxPain ?? null;
+
+      let candidate: (typeof indices)[number]['candidate'] = null;
+      let reason = windowOpen ? 'NO_SQUEEZE_WALL' : 'OUTSIDE_ZTH_HOURS (09:20-14:40 IST)';
+      let status = windowOpen ? 'SCANNING' : 'OUTSIDE WINDOW';
+
+      if (chain && chain.strikes.length > 0) {
+        const bullishSqueeze = (vwap === null || spot >= vwap) && (pcr === null || pcr >= 1.05);
+        const bearishSqueeze = (vwap === null || spot <= vwap) && (pcr === null || pcr <= 0.88);
+        const optType = bullishSqueeze ? OptionType.CE : bearishSqueeze ? OptionType.PE : pcr !== null && pcr >= 1 ? OptionType.CE : OptionType.PE;
+        const step = underlying === 'BANKNIFTY' ? 100 : 50;
+        const targetStrike = Math.round(spot / step) * step + (optType === OptionType.CE ? step : -step);
+        const row = [...chain.strikes].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
+        const leg = optType === OptionType.CE ? row?.ce : row?.pe;
+        if (row && leg && leg.ltp > 0) {
+          const strategy = bullishSqueeze || bearishSqueeze ? 'Writer Squeeze Breakout' : 'Expiry Wall Trap';
+          candidate = {
+            strike: row.strike,
+            optionType: optType,
+            expiry: chain.expiry,
+            ltp: leg.ltp,
+            lotSize: chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
+            sl: Math.max(0.5, round2(leg.ltp * 0.65)),
+            t1: round2(leg.ltp * 1.6),
+            t2: round2(leg.ltp * 2.4),
+            strategy,
+          };
+          if (windowOpen && (bullishSqueeze || bearishSqueeze)) {
+            status = 'SQUEEZE_CONFIRMED';
+            reason = `${strategy} (${optType} ${row.strike})`;
+          }
+        }
+      }
+
+      scans.push({
+        symbol: underlying,
+        status: windowOpen && status === 'SQUEEZE_CONFIRMED' ? 'READY' : 'REJECTED',
+        reason,
+        barTime,
+      });
+
+      indices.push({
+        underlying,
+        spot: round2(spot),
+        vwap,
+        pcr,
+        maxPain,
+        barTime,
+        status,
+        reason,
+        candidate,
+      });
+    }
+
+    return {
+      evaluatedAt: now.toISOString(),
+      windowOpen,
+      windowLabel,
+      indices,
+      scans,
+    };
+  }
+
+  /**
+   * ComeBack multi-strategy telemetry for NIFTY & BANKNIFTY:
+   * Computes 5D High/Low, 1D High/Low, 15m ORB, MTF alignment (5m/15m/1h),
+   * Directional Efficiency (>= 0.35), and Bar Flips (<= 3).
+   */
+  async scanComeBack() {
+    const now = new Date();
+    const from7d = new Date(now.getTime() - 7 * DAY_MS);
+
+    const indices = await Promise.all(
+      ['NIFTY', 'BANKNIFTY'].map(async (underlying) => {
+        const [m5, m15, h1, chain] = await Promise.all([
+          this.marketData ? this.marketData.getCandles(underlying, '5m', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
+          this.marketData ? this.marketData.getCandles(underlying, '15m', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
+          this.marketData ? this.marketData.getCandles(underlying, '1h', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
+          this.optionsService ? this.optionsService.getLiveOrSimulatedChain(underlying).catch(() => null) : Promise.resolve(null),
+        ]);
+
+        const spot = round2(chain?.spotPrice ?? m5[m5.length - 1]?.close ?? 0);
+        const fiveDayHigh = m15.length > 0 ? round2(Math.max(...m15.map((c) => c.high))) : spot;
+        const fiveDayLow = m15.length > 0 ? round2(Math.min(...m15.map((c) => c.low))) : spot;
+
+        // Latest session day bars
+        const latestDay = m15[m15.length - 1]?.time ? m15[m15.length - 1].time.toISOString().slice(0, 10) : '';
+        const dayM15 = latestDay ? m15.filter((c) => c.time.toISOString().startsWith(latestDay)) : m15.slice(-25);
+        const oneDayHigh = dayM15.length > 0 ? round2(Math.max(...dayM15.map((c) => c.high))) : spot;
+        const oneDayLow = dayM15.length > 0 ? round2(Math.min(...dayM15.map((c) => c.low))) : spot;
+        const orbHigh = dayM15[0] ? round2(dayM15[0].high) : spot;
+        const orbLow = dayM15[0] ? round2(dayM15[0].low) : spot;
+
+        const dirOf = (arr: typeof m5) => {
+          if (arr.length < 2) return 'FLAT' as const;
+          const prev = arr[arr.length - 2].close;
+          const curr = arr[arr.length - 1].close;
+          return curr > prev ? ('UP' as const) : curr < prev ? ('DOWN' as const) : ('FLAT' as const);
+        };
+        const mtf = { m5: dirOf(m5), m15: dirOf(m15), h1: dirOf(h1) };
+
+        // Efficiency & Bar Flips on last 12 5m bars
+        const recent = m5.slice(-12);
+        let pathSum = 0;
+        let flips = 0;
+        let lastSign = 0;
+        for (let i = 1; i < recent.length; i += 1) {
+          const d = recent[i].close - recent[i - 1].close;
+          pathSum += Math.abs(d);
+          const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
+          if (sign !== 0 && lastSign !== 0 && sign !== lastSign) flips += 1;
+          if (sign !== 0) lastSign = sign;
+        }
+        const netMove = recent.length >= 2 ? Math.abs(recent[recent.length - 1].close - recent[0].close) : 0;
+        const efficiency = pathSum > 0 ? round2(netMove / pathSum) : 0;
+
+        const orbBreakout = spot > orbHigh ? 'CE' : spot < orbLow ? 'PE' : mtf.m15 === 'UP' ? 'CE' : 'PE';
+        const optionType = orbBreakout === 'CE' ? OptionType.CE : OptionType.PE;
+        const step = underlying === 'BANKNIFTY' ? 100 : 50;
+        const atmStrike = Math.round(spot / step) * step;
+
+        const legs = ([-1, 0, 1] as const).map((off) => {
+          const strike = atmStrike + off * step;
+          const row = chain?.strikes.find((r) => r.strike === strike) ??
+            chain?.strikes.slice().sort((a, b) => Math.abs(a.strike - strike) - Math.abs(b.strike - strike))[0];
+          const leg = optionType === OptionType.CE ? row?.ce : row?.pe;
+          const label = off === 0 ? 'ATM' : off === -1 ? (optionType === OptionType.CE ? 'ITM1' : 'OTM1') : (optionType === OptionType.CE ? 'OTM1' : 'ITM1');
+          return {
+            label,
+            strike: row?.strike ?? strike,
+            optionType,
+            ltp: leg?.ltp ?? 0,
+            expiry: chain?.expiry ?? '',
+            lotSize: chain?.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
+          };
+        });
+
+        return {
+          underlying,
+          spot,
+          fiveDayHigh,
+          fiveDayLow,
+          oneDayHigh,
+          oneDayLow,
+          orbHigh,
+          orbLow,
+          mtf,
+          efficiency,
+          barFlips: flips,
+          efficiencyPass: efficiency >= 0.35 && flips <= 3,
+          dayRangePts: round2(oneDayHigh - oneDayLow),
+          pcr: chain?.pcr ?? null,
+          recommendedType: optionType,
+          legs,
+        };
+      }),
+    );
+
+    return {
+      evaluatedAt: now.toISOString(),
+      indices,
     };
   }
 }

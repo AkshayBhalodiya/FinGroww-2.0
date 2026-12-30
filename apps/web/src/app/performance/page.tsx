@@ -11,6 +11,7 @@ function fmt2(n: number): string {
 
 interface ClosedRow {
   symbol: string;
+  service: 'AI_RADAR' | 'AI_ZTH' | 'MANUAL';
   quantity: number;
   buyPrice: number;
   sellPrice: number;
@@ -61,13 +62,15 @@ export default function PerformancePage() {
 
   const closedTrades = useMemo<ClosedRow[]>(() => {
     const filled = [...orders].filter((o) => o.status === 'FILLED').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    const lots = new Map<string, Array<{ qty: number; price: number; charges: number }>>();
+    const lots = new Map<string, Array<{ qty: number; price: number; charges: number; service: 'AI_RADAR' | 'AI_ZTH' | 'MANUAL' }>>();
     const out: ClosedRow[] = [];
     for (const o of filled) {
       const px = o.fillPrice ?? o.requestedPrice;
+      const strat = (o.why?.strategy ?? '').toUpperCase();
+      const service: 'AI_RADAR' | 'AI_ZTH' | 'MANUAL' = strat.includes('ZTH') ? 'AI_ZTH' : o.why ? 'AI_RADAR' : 'MANUAL';
       if (o.side === 'BUY') {
         const q = lots.get(o.symbol) ?? [];
-        q.push({ qty: o.quantity, price: px, charges: o.charges });
+        q.push({ qty: o.quantity, price: px, charges: o.charges, service });
         lots.set(o.symbol, q);
       } else {
         const q = lots.get(o.symbol) ?? [];
@@ -79,6 +82,7 @@ export default function PerformancePage() {
           const pnl = (px - head.price) * take - chg;
           out.push({
             symbol: o.symbol,
+            service: head.service,
             quantity: take,
             buyPrice: head.price,
             sellPrice: px,
@@ -97,16 +101,21 @@ export default function PerformancePage() {
   }, [orders]);
 
   const filteredTrades = useMemo(() => {
-    if (timeframe === 'ALL') return closedTrades;
     const now = Date.now();
     const cutoff =
       timeframe === 'TODAY'
         ? new Date(new Date().setHours(0, 0, 0, 0)).getTime()
         : timeframe === '7D'
           ? now - 7 * 86_400_000
-          : now - 30 * 86_400_000;
-    return closedTrades.filter((t) => new Date(t.soldAt).getTime() >= cutoff);
-  }, [closedTrades, timeframe]);
+          : timeframe === '30D'
+            ? now - 30 * 86_400_000
+            : 0;
+    return closedTrades.filter((t) => {
+      if (cutoff > 0 && new Date(t.soldAt).getTime() < cutoff) return false;
+      if (serviceFilter !== 'ALL' && t.service !== serviceFilter) return false;
+      return true;
+    });
+  }, [closedTrades, timeframe, serviceFilter]);
 
   const metrics = useMemo(() => {
     const wins = filteredTrades.filter((t) => t.pnl > 0);
@@ -117,7 +126,10 @@ export default function PerformancePage() {
     const winRate = filteredTrades.length > 0 ? (wins.length / filteredTrades.length) * 100 : 0;
     const profitFactor = grossLoss > 0 ? grossWin / grossLoss : grossWin > 0 ? 99 : 0;
     const charges = filteredTrades.reduce((a, b) => a + b.charges, 0);
-    return { wins: wins.length, losses: losses.length, netPnl, winRate, profitFactor, charges };
+    const expectancy = filteredTrades.length > 0 ? netPnl / filteredTrades.length : 0;
+    const avgWin = wins.length > 0 ? grossWin / wins.length : 0;
+    const avgLoss = losses.length > 0 ? grossLoss / losses.length : 0;
+    return { wins: wins.length, losses: losses.length, netPnl, winRate, profitFactor, charges, expectancy, avgWin, avgLoss };
   }, [filteredTrades]);
 
   function onDownloadCsv() {
@@ -279,8 +291,11 @@ export default function PerformancePage() {
               <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>{metrics.profitFactor.toFixed(2)}</div>
             </div>
             <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Total Charges</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Total Charges &amp; Expectancy</div>
               <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(metrics.charges)}</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                Exp {metrics.expectancy >= 0 ? '+' : ''}₹{fmt2(metrics.expectancy)}/trade · Avg W/L ₹{fmt2(metrics.avgWin)} / ₹{fmt2(metrics.avgLoss)}
+              </div>
             </div>
           </div>
 

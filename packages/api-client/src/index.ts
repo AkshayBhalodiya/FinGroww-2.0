@@ -393,6 +393,65 @@ export class AtpApiClient {
   scanLiveSetups(): Promise<ApiSuccessResponse<{ scanned: number; candidatesFound?: number; rejectedLowProb?: number; found: number; buyCount: number; sellCount: number; swingCount?: number }>> {
     return this.request('/api/v1/setups/scan-live', { method: 'POST' });
   }
+  scanZth(): Promise<ApiSuccessResponse<{
+    evaluatedAt: string;
+    windowOpen: boolean;
+    windowLabel: string;
+    indices: Array<{
+      underlying: string;
+      spot: number;
+      vwap: number | null;
+      pcr: number | null;
+      maxPain: number | null;
+      barTime: string;
+      status: string;
+      reason: string;
+      candidate: {
+        strike: number;
+        optionType: OptionType;
+        expiry: string;
+        ltp: number;
+        lotSize: number;
+        sl: number;
+        t1: number;
+        t2: number;
+        strategy: string;
+      } | null;
+    }>;
+    scans: Array<{ symbol: string; status: 'READY' | 'REJECTED'; reason: string; barTime: string }>;
+  }>> {
+    return this.request('/api/v1/setups/zth/scan');
+  }
+  scanComeBack(): Promise<ApiSuccessResponse<{
+    evaluatedAt: string;
+    indices: Array<{
+      underlying: string;
+      spot: number;
+      fiveDayHigh: number;
+      fiveDayLow: number;
+      oneDayHigh: number;
+      oneDayLow: number;
+      orbHigh: number;
+      orbLow: number;
+      mtf: { m5: 'UP' | 'DOWN' | 'FLAT'; m15: 'UP' | 'DOWN' | 'FLAT'; h1: 'UP' | 'DOWN' | 'FLAT' };
+      efficiency: number;
+      barFlips: number;
+      efficiencyPass: boolean;
+      dayRangePts: number;
+      pcr: number | null;
+      recommendedType: OptionType;
+      legs: Array<{
+        label: string;
+        strike: number;
+        optionType: OptionType;
+        ltp: number;
+        expiry: string;
+        lotSize: number;
+      }>;
+    }>;
+  }>> {
+    return this.request('/api/v1/setups/comeback/scan');
+  }
   getOptionContracts(underlying: string, expiry?: string): Promise<ApiSuccessResponse<OptionContractsResponse>> {
     const q = new URLSearchParams({ underlying, ...(expiry ? { expiry } : {}) });
     return this.request(`/api/v1/options/contracts?${q.toString()}`);

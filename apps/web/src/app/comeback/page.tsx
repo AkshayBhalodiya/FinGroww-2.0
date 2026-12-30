@@ -20,18 +20,21 @@ export default function ComeBackPage() {
   const [execMode, setExecMode] = useState<'MANUAL' | 'AUTO'>('MANUAL');
   const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
   const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
+  const [cbScan, setCbScan] = useState<Awaited<ReturnType<typeof apiClient.scanComeBack>>['data'] | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     const load = async () => {
-      const [n, b] = await Promise.all([
+      const [n, b, cb] = await Promise.all([
         apiClient.getOptionChain('NIFTY', undefined, 5).then((r) => r.data).catch(() => null),
         apiClient.getOptionChain('BANKNIFTY', undefined, 5).then((r) => r.data).catch(() => null),
+        apiClient.scanComeBack().then((r) => r.data).catch(() => null),
       ]);
       if (!alive) return;
       if (n) setNiftyChain(n);
       if (b) setBankChain(b);
+      if (cb) setCbScan(cb);
     };
     void load();
     const timer = setInterval(() => void load(), 10_000);
@@ -149,16 +152,25 @@ export default function ComeBackPage() {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }} className="tabular-nums">
         {indices.map(({ symbol, chain, idx }) => {
-          const spot = idx?.lastPrice ?? chain?.spotPrice ?? 0;
+          const scan = cbScan?.indices.find((i) => i.underlying === symbol);
+          const spot = idx?.lastPrice ?? scan?.spot ?? chain?.spotPrice ?? 0;
           const chg = idx?.changePercent ?? 0;
-          const bull = chg >= 0;
+          const bull = scan ? scan.recommendedType === OptionType.CE : chg >= 0;
           const optType = bull ? OptionType.CE : OptionType.PE;
           return (
             <Card key={symbol} title={`${symbol} Telemetry`} subtitle={`Spot ₹${fmt2(spot)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)`}>
               <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
+                {scan && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                    <span>5D: {fmt2(scan.fiveDayLow)}–{fmt2(scan.fiveDayHigh)}</span>
+                    <span>15m ORB: {fmt2(scan.orbLow)}–{fmt2(scan.orbHigh)}</span>
+                    <span>Efficiency: <strong style={{ color: scan.efficiencyPass ? 'var(--bullish)' : 'var(--warning)' }}>{scan.efficiency}</strong> (min 0.35)</span>
+                    <span>Bar Flips: <strong>{scan.barFlips}</strong> (max 3)</span>
+                  </div>
+                )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                  <span>MTF 5m / 15m / 1h: {bull ? '↑ ↑ ↑' : '↓ ↓ ↓'}</span>
-                  <span>PCR {chain?.pcr ?? '—'}</span>
+                  <span>MTF 5m/15m/1h: {scan ? `${scan.mtf.m5} · ${scan.mtf.m15} · ${scan.mtf.h1}` : bull ? '↑ ↑ ↑' : '↓ ↓ ↓'}</span>
+                  <span>PCR {scan?.pcr ?? chain?.pcr ?? '—'}</span>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button

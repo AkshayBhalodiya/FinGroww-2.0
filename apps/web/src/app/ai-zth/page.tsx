@@ -29,6 +29,7 @@ export default function AiZthPage() {
   const [trapSlPct, setTrapSlPct] = useState(55);
   const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
   const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
+  const [zthScan, setZthScan] = useState<Awaited<ReturnType<typeof apiClient.scanZth>>['data'] | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [positions, setPositions] = useState<PaperPositionDto[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -38,13 +39,15 @@ export default function AiZthPage() {
   useEffect(() => {
     let alive = true;
     const load = async () => {
-      const [n, b] = await Promise.all([
+      const [n, b, z] = await Promise.all([
         apiClient.getOptionChain('NIFTY', undefined, 5).then((r) => r.data).catch(() => null),
         apiClient.getOptionChain('BANKNIFTY', undefined, 5).then((r) => r.data).catch(() => null),
+        apiClient.scanZth().then((r) => r.data).catch(() => null),
       ]);
       if (!alive) return;
       if (n) setNiftyChain(n);
       if (b) setBankChain(b);
+      if (z) setZthScan(z);
 
       try {
         const accRes = await apiClient.listPaperAccounts();
@@ -191,12 +194,17 @@ export default function AiZthPage() {
       </div>
 
       {tab === 'SCANS' && (
-        <Card title="ZTH Window & Rejection Gate Telemetry" subtitle={windowStatus.label}>
-          <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-            <div>• Active Window: 09:20–14:40 IST (blocks entries outside window).</div>
-            <div>• Writer Squeeze Breakout: {modules.writerSqueeze ? 'Enabled' : 'Disabled'} · SL {breakoutSlPct}%</div>
-            <div>• Expiry Wall Trap: {modules.expiryWallTrap ? 'Enabled' : 'Disabled'} · SL {trapSlPct}%</div>
-            <div>• Gamma Squeeze: {modules.gammaSqueeze ? 'Enabled' : 'Disabled'}</div>
+        <Card title="ZTH Window & Rejection Gate Telemetry" subtitle={zthScan?.windowLabel ?? windowStatus.label}>
+          <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
+            {(zthScan?.scans ?? []).map((s, i) => (
+              <div key={`${s.symbol}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)' }}>
+                <span><strong style={{ fontWeight: 500 }}>{s.symbol}</strong> · <span style={{ color: s.status === 'READY' ? 'var(--bullish)' : 'var(--warning)' }}>{s.status}</span></span>
+                <span style={{ color: 'var(--text-secondary)' }}>{s.reason}</span>
+              </div>
+            ))}
+            <div style={{ color: 'var(--text-secondary)', marginTop: 4 }}>
+              • Active Window: 09:20–14:40 IST · Writer Squeeze: {modules.writerSqueeze ? 'ON' : 'OFF'} (SL {breakoutSlPct}%) · Expiry Wall Trap: {modules.expiryWallTrap ? 'ON' : 'OFF'} (SL {trapSlPct}%)
+            </div>
           </div>
         </Card>
       )}
@@ -212,12 +220,13 @@ export default function AiZthPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }} className="tabular-nums">
             {zthCandidates.map((c) => {
               const liveIdx = overview?.indices.find((i) => i.symbol === c.underlying);
-              const spot = liveIdx?.lastPrice ?? c.spot;
+              const scanIdx = zthScan?.indices.find((i) => i.underlying === c.underlying);
+              const spot = liveIdx?.lastPrice ?? scanIdx?.spot ?? c.spot;
               return (
                 <Card
                   key={c.underlying}
                   title={`${c.underlying} ZTH Setup`}
-                  subtitle={`Spot ₹${fmt2(spot)} · PCR ${c.pcr} · Exp ${c.expiry}`}
+                  subtitle={`Spot ₹${fmt2(spot)} · VWAP ${scanIdx?.vwap ? `₹${fmt2(scanIdx.vwap)}` : '—'} · PCR ${scanIdx?.pcr ?? c.pcr} · ${scanIdx?.status ?? 'SCANNING'}`}
                 >
                   <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
