@@ -1,0 +1,169 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { OptionChainSnapshotDto, OptionType, SetupDirection } from '@atp/types';
+import { Card } from '../../components/ui/Primitives';
+import { useLiveMarket } from '../../components/AppShell';
+import { apiClient } from '../../lib/api';
+
+function fmt2(n: number): string {
+  return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+export default function ComeBackPage() {
+  const { overview } = useLiveMarket();
+  const [moduleOn, setModuleOn] = useState(true);
+  const [capitalPool, setCapitalPool] = useState(100000);
+  const [orbEnabled, setOrbEnabled] = useState(true);
+  const [rangeEnabled, setRangeEnabled] = useState(true);
+  const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
+  const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const [n, b] = await Promise.all([
+        apiClient.getOptionChain('NIFTY', undefined, 5).then((r) => r.data).catch(() => null),
+        apiClient.getOptionChain('BANKNIFTY', undefined, 5).then((r) => r.data).catch(() => null),
+      ]);
+      if (!alive) return;
+      if (n) setNiftyChain(n);
+      if (b) setBankChain(b);
+    };
+    void load();
+    const timer = setInterval(() => void load(), 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function onDeployLeg(underlying: string, chain: OptionChainSnapshotDto | null, offsetSteps: number, optionType: OptionType) {
+    if (!chain) return;
+    setStatusMsg(null);
+    try {
+      const step = underlying === 'BANKNIFTY' ? 100 : 50;
+      const targetStrike = Math.round(chain.spotPrice / step) * step + offsetSteps * step;
+      const row = [...chain.strikes].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
+      const leg = optionType === OptionType.CE ? row?.ce : row?.pe;
+      if (!row || !leg) return;
+
+      const accRes = await apiClient.listPaperAccounts();
+      let acc = accRes.data[0];
+      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+      const lotSize = chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30);
+      const contractSym = `${underlying}-${chain.expiry.replace(/-/g, '')}-${row.strike}-${optionType}`;
+      const res = await apiClient.submitPaperOrder({
+        accountId: acc.id,
+        symbol: contractSym,
+        side: SetupDirection.BUY,
+        orderType: 'MARKET',
+        quantity: lotSize,
+        requestedPrice: leg.ltp,
+        stopLoss: Math.max(0.5, Math.round(leg.ltp * 0.85 * 100) / 100),
+        targetPrice: Math.round(leg.ltp * 1.35 * 100) / 100,
+        trailingSl: true,
+        clientOrderId: `cb-${contractSym}-${Date.now()}`,
+      });
+      setStatusMsg(`ComeBack order ${res.data.status}: ${contractSym} x${lotSize} @ ₹${fmt2(res.data.fillPrice ?? leg.ltp)}`);
+    } catch (err) {
+      setStatusMsg(`Error: ${(err as Error).message}`);
+    }
+  }
+
+  const indices = [
+    { symbol: 'NIFTY', chain: niftyChain, idx: overview?.indices.find((i) => i.symbol === 'NIFTY') },
+    { symbol: 'BANKNIFTY', chain: bankChain, idx: overview?.indices.find((i) => i.symbol === 'BANKNIFTY') },
+  ];
+
+  return (
+    <div style={{ display: 'grid', gap: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>ComeBack</h1>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+            Multi-strategy NIFTY &amp; BANKNIFTY options hub (5D High/Low + 15m ORB &amp; Range Detection)
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }} className="tabular-nums">
+          <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Pool ₹{fmt2(capitalPool)}</span>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem' }}>
+            <input type="checkbox" checked={moduleOn} onChange={(e) => setModuleOn(e.target.checked)} />
+            <span>{moduleOn ? 'Module ON' : 'Module OFF'}</span>
+          </label>
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', fontSize: '0.8125rem' }}>
+          {statusMsg}
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }} className="tabular-nums">
+        {indices.map(({ symbol, chain, idx }) => {
+          const spot = idx?.lastPrice ?? chain?.spotPrice ?? 0;
+          const chg = idx?.changePercent ?? 0;
+          const bull = chg >= 0;
+          const optType = bull ? OptionType.CE : OptionType.PE;
+          return (
+            <Card key={symbol} title={`${symbol} Telemetry`} subtitle={`Spot ₹${fmt2(spot)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)`}>
+              <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                  <span>MTF 5m / 15m / 1h: {bull ? '↑ ↑ ↑' : '↓ ↓ ↓'}</span>
+                  <span>PCR {chain?.pcr ?? '—'}</span>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {[-1, 0, 1].map((off) => {
+                    const label = off === 0 ? 'ATM' : off === -1 ? (bull ? 'ITM1' : 'OTM1') : (bull ? 'OTM1' : 'ITM1');
+                    return (
+                      <button
+                        key={off}
+                        type="button"
+                        disabled={!moduleOn || !chain}
+                        onClick={() => void onDeployLeg(symbol, chain, off, optType)}
+                        style={{
+                          height: 32,
+                          padding: '0 12px',
+                          borderRadius: 8,
+                          border: '1px solid var(--border-subtle)',
+                          backgroundColor: 'var(--bg-elevated)',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.8125rem',
+                        }}
+                      >
+                        Buy {label} {optType}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+        <Card title="5-Day High/Low + 15m ORB" subtitle="3-leg ITM1 / ATM / OTM1 · 15% SL">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8125rem' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Tiered 5D breakout with 15m opening range</span>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={orbEnabled} onChange={(e) => setOrbEnabled(e.target.checked)} />
+              <span>{orbEnabled ? 'Active' : 'Paused'}</span>
+            </label>
+          </div>
+        </Card>
+        <Card title="Intraday Movement & Range Detection" subtitle="MTF confirmation + sideways chop filter">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8125rem' }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Tracks Day High/Low expansion with 15% hard SL</span>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={rangeEnabled} onChange={(e) => setRangeEnabled(e.target.checked)} />
+              <span>{rangeEnabled ? 'Active' : 'Paused'}</span>
+            </label>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}

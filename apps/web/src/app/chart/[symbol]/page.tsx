@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, ShieldCheck, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
-import { CandleInterval, MarketCandleDto, SetupItem } from '@atp/types';
+import { CandleInterval, MarketCandleDto, SetupDirection, SetupItem } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card } from '../../../components/ui/Primitives';
 import { CandlestickChart, ChartSetupOverlay } from '../../../components/ui/CandlestickChart';
@@ -39,6 +39,11 @@ export default function SymbolChartPage() {
   const [instrumentName, setInstrumentName] = useState<string>(rawSymbol);
   const [activeSetup, setActiveSetup] = useState<SetupItem | null>(null);
   const [showSetupLines, setShowSetupLines] = useState(true);
+  const [ticketSide, setTicketSide] = useState<SetupDirection>(SetupDirection.BUY);
+  const [ticketQty, setTicketQty] = useState(1);
+  const [ticketSl, setTicketSl] = useState('');
+  const [ticketTarget, setTicketTarget] = useState('');
+  const [ticketMsg, setTicketMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -229,7 +234,139 @@ export default function SymbolChartPage() {
           </div>
         )}
 
-        <CandlestickChart candles={candles} height={460} setupOverlay={setupOverlay} />
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 280px', gap: 16, alignItems: 'start' }}>
+          <CandlestickChart candles={candles} height={460} setupOverlay={setupOverlay} />
+
+          <div
+            className="tabular-nums"
+            style={{
+              padding: 16,
+              borderRadius: 12,
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-subtle)',
+              display: 'grid',
+              gap: 10,
+              fontSize: '0.8125rem',
+            }}
+          >
+            <div style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Quick Paper Ticket</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {[SetupDirection.BUY, SetupDirection.SELL].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setTicketSide(s)}
+                  style={{
+                    height: 32,
+                    borderRadius: 6,
+                    border: `1px solid ${ticketSide === s ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                    backgroundColor: ticketSide === s ? (s === SetupDirection.BUY ? 'rgba(76,195,138,0.16)' : 'rgba(229,72,77,0.16)') : 'transparent',
+                    color: s === SetupDirection.BUY ? 'var(--bullish)' : 'var(--bearish)',
+                    fontWeight: 500,
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
+              <span>Qty</span>
+              <input
+                type="number"
+                min={1}
+                value={ticketQty}
+                onChange={(e) => setTicketQty(Math.max(1, Number(e.target.value)))}
+                style={{ height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+              />
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
+                <span>SL (opt)</span>
+                <input
+                  type="number"
+                  placeholder="0"
+                  value={ticketSl}
+                  onChange={(e) => setTicketSl(e.target.value)}
+                  style={{ height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+                />
+              </label>
+              <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
+                <span>Target (opt)</span>
+                <input
+                  type="number"
+                  placeholder="0"
+                  value={ticketTarget}
+                  onChange={(e) => setTicketTarget(e.target.value)}
+                  style={{ height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+                />
+              </label>
+            </div>
+            {ticketMsg && <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{ticketMsg}</div>}
+            <button
+              type="button"
+              onClick={async () => {
+                setTicketMsg(null);
+                try {
+                  const accRes = await apiClient.listPaperAccounts();
+                  let acc = accRes.data[0];
+                  if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+                  const ref = livePrice ?? candles[candles.length - 1]?.close ?? 100;
+                  const res = await apiClient.submitPaperOrder({
+                    accountId: acc.id,
+                    symbol: rawSymbol,
+                    side: ticketSide,
+                    orderType: 'MARKET',
+                    quantity: ticketQty,
+                    requestedPrice: ref,
+                    stopLoss: Number(ticketSl) > 0 ? Number(ticketSl) : undefined,
+                    targetPrice: Number(ticketTarget) > 0 ? Number(ticketTarget) : undefined,
+                    trailingSl: Number(ticketSl) > 0,
+                    clientOrderId: `chart-${rawSymbol}-${Date.now()}`,
+                  });
+                  setTicketMsg(`Order ${res.data.status} @ ₹${res.data.fillPrice ?? ref}`);
+                } catch (err) {
+                  setTicketMsg((err as Error).message);
+                }
+              }}
+              style={{
+                height: 36,
+                borderRadius: 8,
+                border: 'none',
+                backgroundColor: '#ededed',
+                color: '#141415',
+                fontWeight: 500,
+              }}
+            >
+              Place Paper {ticketSide}
+            </button>
+          </div>
+        </div>
+
+        {candles.length >= 20 && (() => {
+          const closes = candles.map((c) => c.close);
+          const last = closes[closes.length - 1];
+          const sma20 = closes.slice(-20).reduce((a, b) => a + b, 0) / 20;
+          const prevHigh = Math.max(...candles.slice(-20, -1).map((c) => c.high));
+          const prevLow = Math.min(...candles.slice(-20, -1).map((c) => c.low));
+          const lenses = [
+            { name: 'Trend (SMA20)', val: last >= sma20 ? 'BULL' : 'BEAR' },
+            { name: 'Structure (20-bar)', val: last > prevHigh ? 'BREAKOUT' : last < prevLow ? 'BREAKDOWN' : 'RANGE' },
+            { name: 'Momentum', val: last >= closes[Math.max(0, closes.length - 5)] ? 'BULL' : 'BEAR' },
+            { name: 'Setup Signal', val: activeSetup ? `${activeSetup.direction} (${activeSetup.score})` : 'NEUTRAL' },
+          ];
+          return (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginTop: 14 }} className="tabular-nums">
+              {lenses.map((l) => (
+                <div key={l.name} style={{ padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>{l.name}</div>
+                  <div style={{ fontWeight: 500, marginTop: 2, color: l.val.includes('BULL') || l.val.includes('BUY') || l.val === 'BREAKOUT' ? 'var(--bullish)' : l.val.includes('BEAR') || l.val.includes('SELL') || l.val === 'BREAKDOWN' ? 'var(--bearish)' : 'var(--text-primary)' }}>
+                    {l.val}
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </Card>
     </div>
   );

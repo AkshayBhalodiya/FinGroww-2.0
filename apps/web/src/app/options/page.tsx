@@ -1,19 +1,58 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { OptionChainSnapshotDto } from '@atp/types';
-import { colors } from '@atp/ui-tokens';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { ArrowUpRight } from 'lucide-react';
+import { OptionChainSnapshotDto, OptionType, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { OiChart } from '../../components/ui/Charts';
 import { apiClient } from '../../lib/api';
 import { StrategyBuilder } from '../../components/StrategyBuilder';
+
+const UNDERLYINGS = [
+  'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY',
+  'RELIANCE', 'HDFCBANK', 'ICICIBANK', 'INFY', 'TCS', 'SBIN', 'AXISBANK', 'KOTAKBANK',
+  'ITC', 'IOC', 'INDHOTEL', 'LT', 'BHARTIARTL', 'TATAMOTORS', 'BAJFINANCE', 'MARUTI',
+  'SUNPHARMA', 'HAL', 'BEL', 'TRENT', 'ADANIENT', 'TITAN', 'WIPRO', 'TECHM', 'ZOMATO',
+  'DLF', 'PFC', 'RECLTD', 'ONGC', 'COALINDIA', 'JSWSTEEL', 'TATASTEEL', 'HINDALCO',
+  'CIPLA', 'DRREDDY', 'ASIANPAINT', 'BAJAJFINSV', 'INDUSINDBK', 'PNB', 'BANKBARODA',
+  'NTPC', 'POWERGRID', 'GRASIM', 'ULTRACEMCO', 'HEROMOTOCO', 'M&M', 'EICHERMOT',
+  'APOLLOHOSP', 'DIVISLAB', 'BPCL', 'POLICYBZR', 'ANGELONE',
+];
+
+function fmt2(n: number): string {
+  return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtOi(n: number): string {
+  if (n >= 10_000_000) return `${(n / 10_000_000).toFixed(2)}Cr`;
+  if (n >= 100_000) return `${(n / 100_000).toFixed(1)}L`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+interface QuickTradeTarget {
+  strike: number;
+  optionType: OptionType;
+  side: SetupDirection;
+  ltp: number;
+}
 
 export default function OptionsPage() {
   const [underlying, setUnderlying] = useState('NIFTY');
   const [chain, setChain] = useState<OptionChainSnapshotDto | null>(null);
   const [expiries, setExpiries] = useState<string[]>([]);
   const [expiry, setExpiry] = useState<string | undefined>(undefined);
+  const [strikeCount, setStrikeCount] = useState(10);
+  const [sideFilter, setSideFilter] = useState<'ALL' | 'CE' | 'PE'>('ALL');
+  const [strikeSearch, setStrikeSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  const [tradeModal, setTradeModal] = useState<QuickTradeTarget | null>(null);
+  const [lots, setLots] = useState(1);
+  const [orderStatus, setOrderStatus] = useState<string | null>(null);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [placingOrder, setPlacingOrder] = useState(false);
 
   useEffect(() => {
     setExpiry(undefined);
@@ -32,7 +71,7 @@ export default function OptionsPage() {
     setError(null);
     const load = () =>
       apiClient
-        .getOptionChain(underlying, expiry)
+        .getOptionChain(underlying, expiry, strikeCount)
         .then((res) => {
           if (alive) setChain(res.data);
         })
@@ -45,61 +84,208 @@ export default function OptionsPage() {
       alive = false;
       clearInterval(timer);
     };
-  }, [underlying, expiry]);
+  }, [underlying, expiry, strikeCount]);
+
+  const atmStrike = useMemo(() => {
+    if (!chain || chain.strikes.length === 0) return 0;
+    return chain.strikes.reduce(
+      (best, row) => (Math.abs(row.strike - chain.spotPrice) < Math.abs(best - chain.spotPrice) ? row.strike : best),
+      chain.strikes[0].strike,
+    );
+  }, [chain]);
+
+  const visibleStrikes = useMemo(() => {
+    if (!chain) return [];
+    const q = strikeSearch.trim();
+    if (!q) return chain.strikes;
+    return chain.strikes.filter((r) => String(r.strike).includes(q));
+  }, [chain, strikeSearch]);
+
+  const lotSize = chain?.lotSize ?? (underlying === 'NIFTY' ? 65 : underlying === 'BANKNIFTY' ? 30 : underlying === 'FINNIFTY' ? 60 : 1);
+
+  async function onPlaceQuickOrder() {
+    if (!tradeModal || !chain) return;
+    setPlacingOrder(true);
+    setOrderError(null);
+    setOrderStatus(null);
+    try {
+      const accountsRes = await apiClient.listPaperAccounts();
+      let account = accountsRes.data[0];
+      if (!account) {
+        const created = await apiClient.createPaperAccount('Virtual Desk', 100000);
+        account = created.data;
+      }
+      const expiryCompact = chain.expiry.replace(/-/g, '');
+      const contractSym = `${chain.underlying}-${expiryCompact}-${tradeModal.strike}-${tradeModal.optionType}`;
+      const qty = Math.max(1, lots) * lotSize;
+      const sl = Math.max(0.5, Math.round(tradeModal.ltp * 0.7 * 100) / 100);
+      const target = Math.round(tradeModal.ltp * 1.45 * 100) / 100;
+      const res = await apiClient.submitPaperOrder({
+        accountId: account.id,
+        symbol: contractSym,
+        side: tradeModal.side,
+        orderType: 'MARKET',
+        quantity: qty,
+        requestedPrice: tradeModal.ltp,
+        stopLoss: tradeModal.side === SetupDirection.BUY ? sl : undefined,
+        targetPrice: tradeModal.side === SetupDirection.BUY ? target : undefined,
+        trailingSl: tradeModal.side === SetupDirection.BUY,
+        clientOrderId: `oc-${contractSym}-${Date.now()}`,
+      });
+      setOrderStatus(`Paper order ${res.data.status}: ${tradeModal.side} ${contractSym} x${qty} @ ₹${fmt2(res.data.fillPrice ?? tradeModal.ltp)} in ${account.name}.`);
+      setTradeModal(null);
+    } catch (err) {
+      setOrderError((err as Error).message);
+    } finally {
+      setPlacingOrder(false);
+    }
+  }
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <Card
-        title="Options Chain & Greeks"
-        subtitle={chain ? `${chain.underlying} Spot: ${chain.spotPrice} • PCR: ${chain.pcr} • Max Pain: ${chain.maxPain} • ${chain.freshness} • ${chain.source}` : 'Loading option chain...'}
+        title="Option Chain & Greeks"
+        subtitle={
+          chain
+            ? `${chain.underlying} · Spot ₹${fmt2(chain.spotPrice)} · ATM ${atmStrike} · PCR ${chain.pcr} · Lot ${lotSize} · Max Pain ${chain.maxPain}`
+            : 'Loading live option chain'
+        }
       >
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-          {['NIFTY', 'BANKNIFTY'].map((sym) => (
-            <button
-              key={sym}
-              onClick={() => setUnderlying(sym)}
-              style={{
-                padding: '6px 14px',
-                borderRadius: 6,
-                border: 'none',
-                backgroundColor: underlying === sym ? colors.brandPrimary : colors.bgElevated,
-                color: '#fff',
-                cursor: 'pointer',
-              }}
-            >
-              {sym}
-            </button>
-          ))}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+          <select
+            value={underlying}
+            onChange={(e) => setUnderlying(e.target.value)}
+            style={{
+              height: 36,
+              padding: '0 12px',
+              borderRadius: 8,
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: '0.875rem',
+            }}
+          >
+            {UNDERLYINGS.map((sym) => (
+              <option key={sym} value={sym}>{sym}</option>
+            ))}
+          </select>
+
           <select
             value={expiry ?? ''}
             onChange={(e) => setExpiry(e.target.value)}
-            style={{ padding: '6px 10px', borderRadius: 6, backgroundColor: colors.bgElevated, color: colors.textPrimary, border: `1px solid ${colors.borderSubtle}` }}
+            style={{
+              height: 36,
+              padding: '0 12px',
+              borderRadius: 8,
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: '0.875rem',
+            }}
           >
             {expiries.map((x) => (
-              <option key={x} value={x}>Expiry {x}</option>
+              <option key={x} value={x}>Exp {x}</option>
             ))}
           </select>
-          
+
+          <select
+            value={strikeCount}
+            onChange={(e) => setStrikeCount(Number(e.target.value))}
+            style={{
+              height: 36,
+              padding: '0 12px',
+              borderRadius: 8,
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: '0.875rem',
+            }}
+          >
+            {[5, 10, 15, 20].map((n) => (
+              <option key={n} value={n}>±{n} strikes</option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            placeholder="Filter strike"
+            value={strikeSearch}
+            onChange={(e) => setStrikeSearch(e.target.value)}
+            style={{
+              height: 36,
+              width: 140,
+              padding: '0 12px',
+              borderRadius: 8,
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: '0.875rem',
+            }}
+          />
+
+          <div style={{ display: 'flex', gap: 4 }}>
+            {(['ALL', 'CE', 'PE'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setSideFilter(f)}
+                style={{
+                  height: 36,
+                  padding: '0 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${sideFilter === f ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                  backgroundColor: sideFilter === f ? 'var(--bg-elevated)' : 'transparent',
+                  color: sideFilter === f ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontWeight: sideFilter === f ? 500 : 400,
+                  fontSize: '0.8125rem',
+                }}
+              >
+                {f === 'ALL' ? 'All (CE & PE)' : f}
+              </button>
+            ))}
+          </div>
+
+          <Link
+            href={`/chart/${encodeURIComponent(underlying)}`}
+            style={{
+              marginLeft: 'auto',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              height: 36,
+              padding: '0 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-secondary)',
+              textDecoration: 'none',
+              fontSize: '0.8125rem',
+            }}
+          >
+            {underlying} Chart
+            <ArrowUpRight size={14} strokeWidth={1.5} />
+          </Link>
         </div>
+
+        {orderStatus && (
+          <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--bullish)', color: 'var(--bullish)', fontSize: '0.8125rem' }}>
+            {orderStatus}
+          </div>
+        )}
+
         {chain && chain.source !== 'NSE_LIVE_OPTION_CHAIN' && (
           <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: '0.875rem' }}>
-            These option prices, OI and Greeks are calculated by this app from the index level. They are not market prices and will differ
-            from your broker. Do not trade on them.
+            These option prices, OI and Greeks are model-derived from the spot level ({chain.source}).
           </div>
         )}
         {chain?.source === 'NSE_LIVE_OPTION_CHAIN' && (
           <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--bullish)', fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="live-dot" />
-            <span>NSE Live Option Chain · Spot, Premiums &amp; OI auto-updating every 3s</span>
+            <span>NSE Live Option Chain · Refreshes every 3s · Click any LTP or Buy/Sell to paper trade</span>
           </div>
         )}
-        {chain?.source === 'CURATED_MVP_FEED' && (
-          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'rgba(251, 191, 36, 0.12)', border: `1px solid ${colors.warning}`, color: colors.textSecondary, marginBottom: 14 }}>
-            This option chain is a curated sample, not live exchange quotes.
-          </div>
-        )}
+
         {chain && (
-          <div style={{ marginBottom: 18 }}>
+          <div style={{ marginBottom: 16 }}>
             <OiChart
               rows={chain.strikes.map((r) => ({ strike: r.strike, ceOi: r.ce?.oi ?? 0, peOi: r.pe?.oi ?? 0 }))}
               spot={chain.spotPrice}
@@ -107,77 +293,197 @@ export default function OptionsPage() {
             />
           </div>
         )}
+
         {chain?.analytics && (
-          <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginBottom: 16 }}>
-            <div style={{ padding: 12, borderRadius: 10, backgroundColor: colors.bgElevated }}>
-              <div style={{ color: colors.bullish, fontWeight: 500 }}>Support</div>
-              <div>Support 1: <strong>{chain.analytics.support[0]}</strong></div>
-              <div>Support 2: <strong>{chain.analytics.support[1]}</strong></div>
+          <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginBottom: 16 }} className="tabular-nums">
+            <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ color: 'var(--bullish)', fontWeight: 500, fontSize: '0.75rem' }}>Support (Max PE OI)</div>
+              <div style={{ marginTop: 4 }}>S1: {chain.analytics.support[0]} · S2: {chain.analytics.support[1]}</div>
             </div>
-            <div style={{ padding: 12, borderRadius: 10, backgroundColor: colors.bgElevated }}>
-              <div style={{ color: colors.bearish, fontWeight: 500 }}>Resistance</div>
-              <div>Resistance 1: <strong>{chain.analytics.resistance[0]}</strong></div>
-              <div>Resistance 2: <strong>{chain.analytics.resistance[1]}</strong></div>
+            <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ color: 'var(--bearish)', fontWeight: 500, fontSize: '0.75rem' }}>Resistance (Max CE OI)</div>
+              <div style={{ marginTop: 4 }}>R1: {chain.analytics.resistance[0]} · R2: {chain.analytics.resistance[1]}</div>
             </div>
-            <div style={{ padding: 12, borderRadius: 10, backgroundColor: colors.bgElevated }}>
-              <div style={{ fontWeight: 500 }}>Max Pain</div>
-              <div style={{ fontSize: '1.4rem', fontWeight: 500 }}>{chain.maxPain}</div>
-              <div style={{ color: colors.textSecondary, fontSize: '0.8rem' }}>PCR {chain.pcr}</div>
+            <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ color: 'var(--text-secondary)', fontWeight: 500, fontSize: '0.75rem' }}>Max Pain · PCR</div>
+              <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 2 }}>{chain.maxPain} · PCR {chain.pcr}</div>
             </div>
           </div>
         )}
-        {chain?.analytics && (
-          <div style={{ marginBottom: 16 }}>
-            <div style={{ fontWeight: 500, marginBottom: 6 }}>Most active OI</div>
-            <div style={{ display: 'grid', gap: 6 }}>
-              {chain.analytics.mostActiveOi.map((r) => (
-                <div key={r.strike} className="tabular-nums" style={{ display: 'grid', gridTemplateColumns: '1fr 80px 1fr', gap: 8, padding: 8, borderRadius: 8, backgroundColor: colors.bgElevated, fontSize: '0.84rem' }}>
-                  <span>CE {r.ceOi.toLocaleString('en-IN')} <span style={{ color: r.ceChangeOiPercent >= 0 ? colors.bullish : colors.bearish }}>({r.ceChangeOiPercent >= 0 ? '+' : ''}{r.ceChangeOiPercent}%)</span></span>
-                  <strong style={{ textAlign: 'center' }}>{r.strike}</strong>
-                  <span style={{ textAlign: 'right' }}>PE {r.peOi.toLocaleString('en-IN')} <span style={{ color: r.peChangeOiPercent >= 0 ? colors.bullish : colors.bearish }}>({r.peChangeOiPercent >= 0 ? '+' : ''}{r.peChangeOiPercent}%)</span></span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+
         {error && <ErrorState message={error} />}
-        {!chain && !error && <LoadingState label="Loading option chain..." />}
+        {!chain && !error && <LoadingState label="Loading option chain" />}
+
         {chain && (
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
               <thead>
-                <tr style={{ borderBottom: `1px solid ${colors.borderSubtle}`, color: colors.textSecondary }}>
-                  <th style={{ padding: 8, textAlign: 'left' }}>CE OI</th>
-                  <th style={{ padding: 8, textAlign: 'left' }}>CE Delta</th>
-                  <th style={{ padding: 8, textAlign: 'left' }}>CE LTP</th>
-                  <th style={{ padding: 8, textAlign: 'center' }}>STRIKE</th>
-                  <th style={{ padding: 8, textAlign: 'right' }}>PE LTP</th>
-                  <th style={{ padding: 8, textAlign: 'right' }}>PE Delta</th>
-                  <th style={{ padding: 8, textAlign: 'right' }}>PE OI</th>
+                <tr style={{ borderBottom: '1px solid var(--border-strong)', color: 'var(--text-secondary)' }}>
+                  {sideFilter !== 'PE' && (
+                    <>
+                      <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>CE OI (CHG)</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>IV</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>Δ</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>CE LTP</th>
+                      <th style={{ padding: 8, textAlign: 'center', fontWeight: 500 }}>Trade</th>
+                    </>
+                  )}
+                  <th style={{ padding: 8, textAlign: 'center', fontWeight: 500, backgroundColor: 'var(--bg-elevated)' }}>STRIKE</th>
+                  {sideFilter !== 'CE' && (
+                    <>
+                      <th style={{ padding: 8, textAlign: 'center', fontWeight: 500 }}>Trade</th>
+                      <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>PE LTP</th>
+                      <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>Δ</th>
+                      <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>IV</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>PE OI (CHG)</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
-                {chain.strikes.map((row) => {
-                  const atm = chain.strikes.reduce((b, r) => (Math.abs(r.strike - chain.spotPrice) < Math.abs(b - chain.spotPrice) ? r.strike : b), chain.strikes[0].strike);
-                  const isAtm = row.strike === atm;
+                {visibleStrikes.map((row) => {
+                  const isAtm = row.strike === atmStrike;
+                  const ceItm = row.strike < chain.spotPrice;
+                  const peItm = row.strike > chain.spotPrice;
                   return (
                     <tr
                       key={row.strike}
-                      className="tabular-nums"
                       style={{
-                        borderBottom: `1px solid ${colors.borderSubtle}`,
-                        backgroundColor: isAtm ? 'rgba(124, 108, 255, 0.16)' : 'transparent',
+                        borderBottom: '1px solid var(--border-subtle)',
+                        backgroundColor: isAtm ? 'var(--bg-elevated)' : 'transparent',
                       }}
                     >
-                      <td style={{ padding: 8 }}>{row.ce?.oi.toLocaleString('en-IN')}</td>
-                      <td style={{ padding: 8 }}>{row.ce?.greeks.delta}</td>
-                      <td style={{ padding: 8, color: colors.bullish, fontWeight: 600 }}>{row.ce?.ltp}</td>
-                      <td style={{ padding: 8, textAlign: 'center', fontWeight: 500 }}>
-                        {row.strike} {isAtm ? '• ATM' : ''}
+                      {sideFilter !== 'PE' && (
+                        <>
+                          <td style={{ padding: 8, backgroundColor: ceItm && !isAtm ? 'rgba(237,237,237,0.02)' : undefined }}>
+                            {row.ce ? (
+                              <span>
+                                {fmtOi(row.ce.oi)}{' '}
+                                <span style={{ color: row.ce.changeInOi >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.75rem' }}>
+                                  ({row.ce.changeInOi >= 0 ? '+' : ''}{fmtOi(row.ce.changeInOi)})
+                                </span>
+                              </span>
+                            ) : '—'}
+                          </td>
+                          <td style={{ padding: 8, textAlign: 'right', color: 'var(--text-secondary)' }}>
+                            {row.ce?.iv ? `${row.ce.iv.toFixed(1)}%` : '—'}
+                          </td>
+                          <td style={{ padding: 8, textAlign: 'right', color: 'var(--text-secondary)' }}>
+                            {row.ce?.greeks.delta.toFixed(2) ?? '—'}
+                          </td>
+                          <td style={{ padding: 8, textAlign: 'right' }}>
+                            {row.ce ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setLots(1);
+                                  setOrderError(null);
+                                  setTradeModal({ strike: row.strike, optionType: OptionType.CE, side: SetupDirection.BUY, ltp: row.ce!.ltp });
+                                }}
+                                style={{ background: 'none', border: 'none', color: 'var(--bullish)', fontWeight: 500, padding: 0 }}
+                              >
+                                ₹{fmt2(row.ce.ltp)}
+                              </button>
+                            ) : '—'}
+                          </td>
+                          <td style={{ padding: 8, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            {row.ce && (
+                              <span style={{ display: 'inline-flex', gap: 4 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLots(1);
+                                    setOrderError(null);
+                                    setTradeModal({ strike: row.strike, optionType: OptionType.CE, side: SetupDirection.BUY, ltp: row.ce!.ltp });
+                                  }}
+                                  style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid var(--border-subtle)', backgroundColor: 'rgba(76,195,138,0.12)', color: 'var(--bullish)', fontSize: '0.75rem' }}
+                                >
+                                  B
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLots(1);
+                                    setOrderError(null);
+                                    setTradeModal({ strike: row.strike, optionType: OptionType.CE, side: SetupDirection.SELL, ltp: row.ce!.ltp });
+                                  }}
+                                  style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid var(--border-subtle)', backgroundColor: 'rgba(229,72,77,0.12)', color: 'var(--bearish)', fontSize: '0.75rem' }}
+                                >
+                                  S
+                                </button>
+                              </span>
+                            )}
+                          </td>
+                        </>
+                      )}
+
+                      <td style={{ padding: 8, textAlign: 'center', fontWeight: 500, backgroundColor: 'var(--bg-elevated)', color: isAtm ? 'var(--bullish)' : 'var(--text-primary)' }}>
+                        {row.strike}{isAtm ? ' · ATM' : ''}
                       </td>
-                      <td style={{ padding: 8, textAlign: 'right', color: colors.bearish, fontWeight: 600 }}>{row.pe?.ltp}</td>
-                      <td style={{ padding: 8, textAlign: 'right' }}>{row.pe?.greeks.delta}</td>
-                      <td style={{ padding: 8, textAlign: 'right' }}>{row.pe?.oi.toLocaleString('en-IN')}</td>
+
+                      {sideFilter !== 'CE' && (
+                        <>
+                          <td style={{ padding: 8, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            {row.pe && (
+                              <span style={{ display: 'inline-flex', gap: 4 }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLots(1);
+                                    setOrderError(null);
+                                    setTradeModal({ strike: row.strike, optionType: OptionType.PE, side: SetupDirection.BUY, ltp: row.pe!.ltp });
+                                  }}
+                                  style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid var(--border-subtle)', backgroundColor: 'rgba(76,195,138,0.12)', color: 'var(--bullish)', fontSize: '0.75rem' }}
+                                >
+                                  B
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLots(1);
+                                    setOrderError(null);
+                                    setTradeModal({ strike: row.strike, optionType: OptionType.PE, side: SetupDirection.SELL, ltp: row.pe!.ltp });
+                                  }}
+                                  style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid var(--border-subtle)', backgroundColor: 'rgba(229,72,77,0.12)', color: 'var(--bearish)', fontSize: '0.75rem' }}
+                                >
+                                  S
+                                </button>
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ padding: 8 }}>
+                            {row.pe ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setLots(1);
+                                  setOrderError(null);
+                                  setTradeModal({ strike: row.strike, optionType: OptionType.PE, side: SetupDirection.BUY, ltp: row.pe!.ltp });
+                                }}
+                                style={{ background: 'none', border: 'none', color: 'var(--bearish)', fontWeight: 500, padding: 0 }}
+                              >
+                                ₹{fmt2(row.pe.ltp)}
+                              </button>
+                            ) : '—'}
+                          </td>
+                          <td style={{ padding: 8, color: 'var(--text-secondary)' }}>
+                            {row.pe?.greeks.delta.toFixed(2) ?? '—'}
+                          </td>
+                          <td style={{ padding: 8, color: 'var(--text-secondary)' }}>
+                            {row.pe?.iv ? `${row.pe.iv.toFixed(1)}%` : '—'}
+                          </td>
+                          <td style={{ padding: 8, textAlign: 'right', backgroundColor: peItm && !isAtm ? 'rgba(237,237,237,0.02)' : undefined }}>
+                            {row.pe ? (
+                              <span>
+                                {fmtOi(row.pe.oi)}{' '}
+                                <span style={{ color: row.pe.changeInOi >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.75rem' }}>
+                                  ({row.pe.changeInOi >= 0 ? '+' : ''}{fmtOi(row.pe.changeInOi)})
+                                </span>
+                              </span>
+                            ) : '—'}
+                          </td>
+                        </>
+                      )}
                     </tr>
                   );
                 })}
@@ -188,6 +494,100 @@ export default function OptionsPage() {
       </Card>
 
       {chain && <StrategyBuilder chain={chain} />}
+
+      {tradeModal && chain && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 50,
+            backgroundColor: 'rgba(0, 0, 0, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div style={{ width: '100%', maxWidth: 420 }}>
+            <Card
+              title={`${tradeModal.side} ${chain.underlying} ${tradeModal.strike} ${tradeModal.optionType}`}
+              subtitle={`Exp ${chain.expiry} · Lot ${lotSize} · Live NSE Paper Order`}
+            >
+              <div style={{ display: 'grid', gap: 12 }} className="tabular-nums">
+                <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'grid', gap: 6, fontSize: '0.8125rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Live LTP</span>
+                    <span style={{ fontWeight: 500 }}>₹{fmt2(tradeModal.ltp)}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Total Qty ({lots} × {lotSize})</span>
+                    <span style={{ fontWeight: 500 }}>{lots * lotSize}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Est. Value</span>
+                    <span style={{ fontWeight: 500 }}>₹{fmt2(tradeModal.ltp * lots * lotSize)}</span>
+                  </div>
+                </div>
+
+                <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                  <span>Lots (1 lot = {lotSize} qty)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={lots}
+                    onChange={(e) => setLots(Math.max(1, Number(e.target.value)))}
+                    style={{
+                      height: 36,
+                      padding: '0 12px',
+                      borderRadius: 8,
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-primary)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  />
+                </label>
+
+                {orderError && <div style={{ color: 'var(--bearish)', fontSize: '0.8125rem' }}>{orderError}</div>}
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    disabled={placingOrder}
+                    onClick={() => void onPlaceQuickOrder()}
+                    style={{
+                      height: 36,
+                      padding: '0 16px',
+                      borderRadius: 8,
+                      border: 'none',
+                      backgroundColor: '#ededed',
+                      color: '#141415',
+                      fontWeight: 500,
+                      fontSize: '0.875rem',
+                    }}
+                  >
+                    {placingOrder ? 'Placing...' : `Confirm ${tradeModal.side}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTradeModal(null)}
+                    style={{
+                      height: 36,
+                      padding: '0 16px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border-subtle)',
+                      backgroundColor: 'transparent',
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.875rem',
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </Card>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

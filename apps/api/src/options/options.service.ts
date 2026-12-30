@@ -86,11 +86,12 @@ export class OptionsService {
     };
   }
 
-  async getLiveOrSimulatedChain(underlying = 'NIFTY', expiry?: string): Promise<OptionChainSnapshotDto> {
+  async getLiveOrSimulatedChain(underlying = 'NIFTY', expiry?: string, strikeCount = 10): Promise<OptionChainSnapshotDto> {
     const clean = underlying.toUpperCase().trim() || 'NIFTY';
+    const count = Math.min(20, Math.max(5, Math.floor(strikeCount) || 10));
     const live = await this.nseOptionChain?.fetchLiveChain(clean, expiry).catch(() => null);
     if (live) {
-      return this.buildChainFromNseLive(live);
+      return this.buildChainFromNseLive(live, count);
     }
 
     const targetExpiry = expiry ?? OptionsService.nextExpiry();
@@ -149,10 +150,11 @@ export class OptionsService {
     };
   }
 
-  private buildChainFromNseLive(live: NseLiveChainResult): OptionChainSnapshotDto {
+  private async buildChainFromNseLive(live: NseLiveChainResult, strikeCount = 10): Promise<OptionChainSnapshotDto> {
     const spot = live.spotPrice;
     const dte = Math.max(1, Math.round((new Date(live.expiryIso).getTime() - Date.now()) / 86400000));
-    // Focus on +-10 strikes around ATM for display, while keeping full strikes sorted
+    const lotSize = (await this.nseOptionChain?.getLotSize(live.underlying).catch(() => 1)) ?? 1;
+    // Focus on +-strikeCount strikes around ATM for display, while keeping full strikes sorted
     let atmIdx = 0;
     let bestDiff = Infinity;
     for (let i = 0; i < live.rows.length; i++) {
@@ -162,8 +164,8 @@ export class OptionsService {
         atmIdx = i;
       }
     }
-    const start = Math.max(0, atmIdx - 10);
-    const end = Math.min(live.rows.length, atmIdx + 11);
+    const start = Math.max(0, atmIdx - strikeCount);
+    const end = Math.min(live.rows.length, atmIdx + strikeCount + 1);
     const windowRows = live.rows.slice(start, end);
 
     const strikes: OptionStrikeRow[] = windowRows.map((r) => {
@@ -209,6 +211,7 @@ export class OptionsService {
       label: 'NSE_LIVE',
       underlying: live.underlying,
       spotPrice: spot,
+      lotSize,
       expiry: live.expiryIso,
       expiries: live.expiriesIso,
       pcr: round2(totalPeOi / Math.max(1, totalCeOi)),

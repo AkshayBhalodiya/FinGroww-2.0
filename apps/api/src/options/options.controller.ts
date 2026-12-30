@@ -21,8 +21,12 @@ export class OptionsController {
   @SkipThrottle()
   @Get('chain')
   @ApiOperation({ summary: 'Read option chain snapshot with OI, IV, PCR and Greeks' })
-  getChain(@Query('underlying') underlying = 'NIFTY', @Query('expiry') expiry?: string) {
-    return this.optionsService.getLiveOrSimulatedChain(underlying, expiry);
+  getChain(
+    @Query('underlying') underlying = 'NIFTY',
+    @Query('expiry') expiry?: string,
+    @Query('strikeCount') strikeCount?: string,
+  ) {
+    return this.optionsService.getLiveOrSimulatedChain(underlying, expiry, strikeCount ? Number(strikeCount) : 10);
   }
 
   @SkipThrottle()

@@ -414,8 +414,11 @@ export class AtpApiClient {
     return this.request(`/api/v1/scanners/${id}/run`, { method: 'POST' });
   }
 
-  getOptionChain(underlying = 'NIFTY', expiry?: string): Promise<ApiSuccessResponse<OptionChainSnapshotDto>> {
-    return this.request(`/api/v1/options/chain?underlying=${encodeURIComponent(underlying)}${expiry ? `&expiry=${encodeURIComponent(expiry)}` : ''}`);
+  getOptionChain(underlying = 'NIFTY', expiry?: string, strikeCount?: number): Promise<ApiSuccessResponse<OptionChainSnapshotDto>> {
+    const qs = new URLSearchParams({ underlying });
+    if (expiry) qs.set('expiry', expiry);
+    if (strikeCount) qs.set('strikeCount', String(strikeCount));
+    return this.request(`/api/v1/options/chain?${qs.toString()}`);
   }
   getOptionQuote(
     symbol: string,

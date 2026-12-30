@@ -1,0 +1,280 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { OptionChainSnapshotDto, OptionType, PaperOrderDto, PaperPositionDto, SetupDirection } from '@atp/types';
+import { Card } from '../../components/ui/Primitives';
+import { useLiveMarket } from '../../components/AppShell';
+import { apiClient } from '../../lib/api';
+
+function fmt2(n: number): string {
+  return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function isZthWindowOpen(): { open: boolean; label: string } {
+  const ist = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const day = ist.getUTCDay();
+  const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  if (day === 0 || day === 6) return { open: false, label: 'Weekend · ZTH window 09:20–14:40 IST' };
+  if (mins >= 9 * 60 + 20 && mins <= 14 * 60 + 40) return { open: true, label: 'ZTH Active Window (09:20–14:40 IST)' };
+  return { open: false, label: 'Outside ZTH Window (09:20–14:40 IST)' };
+}
+
+export default function AiZthPage() {
+  const { overview } = useLiveMarket();
+  const [enabled, setEnabled] = useState(true);
+  const [capitalCap, setCapitalCap] = useState(200000);
+  const [tab, setTab] = useState<'DESK' | 'HISTORY' | 'SETTINGS'>('DESK');
+  const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
+  const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
+  const [orders, setOrders] = useState<PaperOrderDto[]>([]);
+  const [positions, setPositions] = useState<PaperPositionDto[]>([]);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const windowStatus = isZthWindowOpen();
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const [n, b] = await Promise.all([
+        apiClient.getOptionChain('NIFTY', undefined, 5).then((r) => r.data).catch(() => null),
+        apiClient.getOptionChain('BANKNIFTY', undefined, 5).then((r) => r.data).catch(() => null),
+      ]);
+      if (!alive) return;
+      if (n) setNiftyChain(n);
+      if (b) setBankChain(b);
+
+      try {
+        const accRes = await apiClient.listPaperAccounts();
+        const acc = accRes.data[0];
+        if (acc && alive) {
+          const [ordRes, posRes] = await Promise.all([
+            apiClient.listPaperOrders(acc.id),
+            apiClient.listPaperPositions(acc.id),
+          ]);
+          if (!alive) return;
+          setOrders(ordRes.data.filter((o) => o.symbol.startsWith('NIFTY-') || o.symbol.startsWith('BANKNIFTY-')));
+          setPositions(posRes.data.filter((p) => p.quantity > 0 && (p.symbol.startsWith('NIFTY-') || p.symbol.startsWith('BANKNIFTY-'))));
+        }
+      } catch {
+        // Signed out
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const zthCandidates = useMemo(() => {
+    const pickFromChain = (chain: OptionChainSnapshotDto | null, idxName: string) => {
+      if (!chain || chain.strikes.length === 0) return null;
+      const pcrBullish = chain.pcr >= 1.05;
+      const optionType = pcrBullish ? OptionType.CE : OptionType.PE;
+      const targetOffset = pcrBullish ? 100 : -100;
+      const targetStrike = chain.spotPrice + targetOffset;
+      const row = [...chain.strikes].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
+      const leg = optionType === OptionType.CE ? row?.ce : row?.pe;
+      if (!row || !leg) return null;
+      return {
+        underlying: idxName,
+        spot: chain.spotPrice,
+        pcr: chain.pcr,
+        expiry: chain.expiry,
+        strike: row.strike,
+        optionType,
+        ltp: leg.ltp,
+        lotSize: chain.lotSize ?? (idxName === 'NIFTY' ? 65 : 30),
+        sl: Math.max(0.5, Math.round(leg.ltp * 0.65 * 100) / 100),
+        t1: Math.round(leg.ltp * 1.6 * 100) / 100,
+        t2: Math.round(leg.ltp * 2.4 * 100) / 100,
+      };
+    };
+    return [pickFromChain(niftyChain, 'NIFTY'), pickFromChain(bankChain, 'BANKNIFTY')].filter(
+      (x): x is NonNullable<typeof x> => x !== null,
+    );
+  }, [niftyChain, bankChain]);
+
+  async function onEnterZth(c: (typeof zthCandidates)[number]) {
+    setStatusMsg(null);
+    try {
+      const accRes = await apiClient.listPaperAccounts();
+      let acc = accRes.data[0];
+      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+      const contractSym = `${c.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
+      const res = await apiClient.submitPaperOrder({
+        accountId: acc.id,
+        symbol: contractSym,
+        side: SetupDirection.BUY,
+        orderType: 'MARKET',
+        quantity: c.lotSize,
+        requestedPrice: c.ltp,
+        stopLoss: c.sl,
+        targetPrice: c.t1,
+        trailingSl: true,
+        clientOrderId: `zth-${contractSym}-${Date.now()}`,
+      });
+      setStatusMsg(`ZTH order ${res.data.status}: ${contractSym} x${c.lotSize} @ ₹${fmt2(res.data.fillPrice ?? c.ltp)}`);
+    } catch (err) {
+      setStatusMsg(`Error: ${(err as Error).message}`);
+    }
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI - ZTH (Zero-to-Hero)</h1>
+          <div style={{ fontSize: '0.8125rem', color: windowStatus.open ? 'var(--bullish)' : 'var(--text-secondary)', marginTop: 4 }}>
+            {windowStatus.label} · Asymmetric index options engine (NIFTY &amp; BANKNIFTY)
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }} className="tabular-nums">
+          <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Cap ₹{fmt2(capitalCap)}</span>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem' }}>
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            <span>{enabled ? 'Engine ON' : 'Engine OFF'}</span>
+          </label>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        {(['DESK', 'HISTORY', 'SETTINGS'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            style={{
+              height: 32,
+              padding: '0 12px',
+              borderRadius: 8,
+              border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+              backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
+              color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
+            }}
+          >
+            {t === 'DESK' ? 'Live Desk' : t === 'HISTORY' ? 'ZTH History' : 'Settings'}
+          </button>
+        ))}
+      </div>
+
+      {statusMsg && (
+        <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', fontSize: '0.8125rem' }}>
+          {statusMsg}
+        </div>
+      )}
+
+      {tab === 'DESK' && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }} className="tabular-nums">
+            {zthCandidates.map((c) => {
+              const liveIdx = overview?.indices.find((i) => i.symbol === c.underlying);
+              const spot = liveIdx?.lastPrice ?? c.spot;
+              return (
+                <Card
+                  key={c.underlying}
+                  title={`${c.underlying} ZTH Setup`}
+                  subtitle={`Spot ₹${fmt2(spot)} · PCR ${c.pcr} · Exp ${c.expiry}`}
+                >
+                  <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <span style={{ fontSize: '1rem', fontWeight: 500 }}>{c.strike} {c.optionType}</span>
+                      <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--bullish)' }}>₹{fmt2(c.ltp)}</span>
+                    </div>
+                    <div style={{ color: 'var(--text-secondary)' }}>
+                      Lot {c.lotSize} · Value ₹{fmt2(c.ltp * c.lotSize)}
+                    </div>
+                    <div style={{ display: 'flex', gap: 16 }}>
+                      <span style={{ color: 'var(--bearish)' }}>SL ₹{fmt2(c.sl)}</span>
+                      <span style={{ color: 'var(--bullish)' }}>T1 ₹{fmt2(c.t1)} · T2 ₹{fmt2(c.t2)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!enabled}
+                      onClick={() => void onEnterZth(c)}
+                      style={{
+                        height: 36,
+                        borderRadius: 8,
+                        border: 'none',
+                        backgroundColor: '#ededed',
+                        color: '#141415',
+                        fontWeight: 500,
+                        fontSize: '0.875rem',
+                      }}
+                    >
+                      Paper Buy 1 Lot ({c.lotSize} qty)
+                    </button>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+
+          <Card title="Open ZTH Runners" subtitle={`${positions.length} active index option positions`}>
+            {positions.length === 0 ? (
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No open index option positions.</div>
+            ) : (
+              <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+                {positions.map((p) => {
+                  const ltp = p.lastPrice ?? p.averagePrice;
+                  const pnl = (ltp - p.averagePrice) * p.quantity;
+                  return (
+                    <div key={p.symbol} style={{ display: 'flex', justifyContent: 'space-between', padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                      <span style={{ fontWeight: 500 }}>{p.symbol} · {p.quantity} qty</span>
+                      <span>Avg ₹{fmt2(p.averagePrice)} · LTP ₹{fmt2(ltp)}</span>
+                      <span style={{ color: pnl >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
+                        {pnl >= 0 ? '+' : ''}₹{fmt2(pnl)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+
+      {tab === 'HISTORY' && (
+        <Card title="ZTH Order History" subtitle={`${orders.length} index derivative orders`}>
+          {orders.length === 0 ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No ZTH orders yet.</div>
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+              {orders.map((o) => (
+                <div key={o.id} style={{ display: 'flex', justifyContent: 'space-between', padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                  <span>{o.symbol} · {o.side} x{o.quantity}</span>
+                  <span>₹{fmt2(o.fillPrice ?? o.requestedPrice)} · {o.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab === 'SETTINGS' && (
+        <Card title="ZTH Capital Cap" subtitle="Isolated risk pool for asymmetric expiry-window trades">
+          <label style={{ display: 'grid', gap: 6, maxWidth: 280, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+            <span>Capital Pool (₹)</span>
+            <input
+              type="number"
+              min={10000}
+              step={10000}
+              value={capitalCap}
+              onChange={(e) => setCapitalCap(Math.max(10000, Number(e.target.value)))}
+              style={{
+                height: 36,
+                padding: '0 12px',
+                borderRadius: 8,
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            />
+          </label>
+        </Card>
+      )}
+    </div>
+  );
+}

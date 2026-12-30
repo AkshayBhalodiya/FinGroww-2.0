@@ -92,6 +92,7 @@ export interface OptionChainSnapshotDto {
   label?: string;
   underlying: string;
   spotPrice: number;
+  lotSize?: number;
   expiry: string;
   expiries?: string[];
   analytics?: OptionChainAnalytics;
