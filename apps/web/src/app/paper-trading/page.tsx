@@ -181,13 +181,19 @@ export default function PaperTradingPage() {
   const loadAccountData = useCallback(async (accountId?: string) => {
     const accountResponse = await apiClient.listPaperAccounts();
     setAccounts(accountResponse.data);
-    const selected = accountResponse.data.find((item) => item.id === accountId) ?? accountResponse.data[0];
+    const storedId =
+      typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') ?? undefined : undefined;
+    const targetId = accountId ?? storedId;
+    const selected = accountResponse.data.find((item) => item.id === targetId) ?? accountResponse.data[0];
     if (!selected) {
       setAccount(null);
       setOrders([]);
       setPositions([]);
       setFills([]);
       return;
+    }
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('atp_active_paper_account', selected.id);
     }
 
     const [accountResult, orderResult, positionResult, fillResult] = await Promise.all([

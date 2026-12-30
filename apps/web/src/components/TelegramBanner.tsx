@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Send, X } from 'lucide-react';
 import { safeTelegramUrl } from '@atp/types';
 
@@ -86,20 +87,21 @@ export function TelegramBanner() {
           Join now
         </a>
       ) : (
-        <span
-          title="Set NEXT_PUBLIC_TELEGRAM_URL to enable"
+        <Link
+          href="/tips"
           style={{
-            padding: '8px 12px',
+            padding: '8px 14px',
             borderRadius: 8,
-            border: '1px solid var(--border-subtle)',
+            border: '1px solid var(--border-strong)',
             backgroundColor: 'var(--bg-elevated)',
-            color: 'var(--text-muted)',
-            fontWeight: 400,
-            fontSize: '0.75rem',
+            color: 'var(--text-primary)',
+            fontWeight: 500,
+            fontSize: '0.8125rem',
+            textDecoration: 'none',
           }}
         >
-          Link coming soon
-        </span>
+          Open Tip Parser
+        </Link>
       )}
       <button
         aria-label="Dismiss Telegram banner"

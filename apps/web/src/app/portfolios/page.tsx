@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { PaperAccountDto } from '@atp/types';
 import { Card, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
@@ -22,11 +23,14 @@ export default function PortfoliosManagerPage() {
   const [balance, setBalance] = useState(500000);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [activeId, setActiveId] = useState<string>('');
 
   async function load() {
     try {
       const res = await apiClient.listPaperAccounts();
       setAccounts(res.data);
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') : null;
+      setActiveId(saved ?? res.data[0]?.id ?? '');
     } catch {
       // ignore
     } finally {
@@ -126,6 +130,46 @@ export default function PortfoliosManagerPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-secondary)' }}>Charges Paid</span>
                   <span>₹{fmt2(a.totalChargesPaid)}</span>
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveId(a.id);
+                      if (typeof window !== 'undefined') window.localStorage.setItem('atp_active_paper_account', a.id);
+                    }}
+                    style={{
+                      flex: 1,
+                      height: 30,
+                      borderRadius: 6,
+                      border: `1px solid ${activeId === a.id ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                      backgroundColor: activeId === a.id ? 'var(--bg-elevated)' : 'transparent',
+                      color: activeId === a.id ? 'var(--bullish)' : 'var(--text-primary)',
+                      fontSize: '0.75rem',
+                      fontWeight: 500,
+                    }}
+                  >
+                    {activeId === a.id ? 'Active Portfolio' : 'Set Active'}
+                  </button>
+                  <Link
+                    href="/paper-trading"
+                    onClick={() => {
+                      if (typeof window !== 'undefined') window.localStorage.setItem('atp_active_paper_account', a.id);
+                    }}
+                    style={{
+                      height: 30,
+                      padding: '0 10px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.75rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Open Desk →
+                  </Link>
                 </div>
               </div>
             </Card>
