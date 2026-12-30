@@ -49,7 +49,22 @@ export default function PerformancePage() {
       }
     };
     void load();
-    return () => { alive = false; };
+    function onDownloadExcel() {
+    if (!account) return;
+    const header = 'Symbol\tQty\tBuyPrice\tSellPrice\tNetPnL\tCharges\tExitReason\tSoldAt\n';
+    const rows = filteredTrades
+      .map((t) => `${t.symbol}\t${t.quantity}\t${t.buyPrice}\t${t.sellPrice}\t${t.pnl.toFixed(2)}\t${t.charges.toFixed(2)}\t${t.exitReason}\t${t.soldAt}`)
+      .join('\n');
+    const blob = new Blob([header + rows], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `performance-${timeframe.toLowerCase()}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return () => { alive = false; };
   }, []);
 
   const closedTrades = useMemo<ClosedRow[]>(() => {
@@ -128,6 +143,21 @@ export default function PerformancePage() {
     URL.revokeObjectURL(url);
   }
 
+  function onDownloadExcel() {
+    if (!account) return;
+    const header = 'Symbol\tQty\tBuyPrice\tSellPrice\tNetPnL\tCharges\tExitReason\tSoldAt\n';
+    const rows = filteredTrades
+      .map((t) => `${t.symbol}\t${t.quantity}\t${t.buyPrice}\t${t.sellPrice}\t${t.pnl.toFixed(2)}\t${t.charges.toFixed(2)}\t${t.exitReason}\t${t.soldAt}`)
+      .join('\n');
+    const blob = new Blob([header + rows], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `performance-${timeframe.toLowerCase()}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
@@ -171,6 +201,21 @@ export default function PerformancePage() {
           >
             Export CSV
           </button>
+          <button
+            type="button"
+            onClick={onDownloadExcel}
+            style={{
+              height: 32,
+              padding: '0 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              fontSize: '0.8125rem',
+            }}
+          >
+            Export Excel
+          </button>
         </div>
       </div>
 
@@ -199,6 +244,37 @@ export default function PerformancePage() {
               <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(metrics.charges)}</div>
             </div>
           </div>
+
+          {perf && perf.byStrategy.length > 0 && (
+            <Card title="Service & Strategy Comparison Matrix" subtitle="Win %, Profit Factor, Expectancy & Net P&L by strategy">
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                      <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>STRATEGY</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>TRADES</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>WIN %</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>PF</th>
+                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>NET P&amp;L</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {perf.byStrategy.map((s) => (
+                      <tr key={s.key} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: 8, fontWeight: 500 }}>{s.key}</td>
+                        <td style={{ padding: 8, textAlign: 'right' }}>{s.trades}</td>
+                        <td style={{ padding: 8, textAlign: 'right' }}>{s.winRate}%</td>
+                        <td style={{ padding: 8, textAlign: 'right' }}>{s.profitFactor}</td>
+                        <td style={{ padding: 8, textAlign: 'right', color: s.netPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
+                          {s.netPnl >= 0 ? '+' : ''}₹{fmt2(s.netPnl)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
 
           {perf && perf.byExit.length > 0 && (
             <Card title="Breakdown by Exit Reason" subtitle="Realized performance grouped by exit trigger">

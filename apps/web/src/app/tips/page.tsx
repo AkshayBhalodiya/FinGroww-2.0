@@ -1,9 +1,21 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { OptionType, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
+
+interface TipFeedItem {
+  id: string;
+  channel: 'AI-ZTH' | 'COMEBACK' | 'PASTED';
+  text: string;
+  createdAt: string;
+}
+
+const DEFAULT_TIPS: TipFeedItem[] = [
+  { id: 't1', channel: 'AI-ZTH', text: 'BUY NIFTY 25100 CE @ 145 SL 110 T1 190 T2 230', createdAt: 'Today 09:42' },
+  { id: 't2', channel: 'COMEBACK', text: 'BUY RELIANCE @ 1320 SL 1295 T1 1360 T2 1395', createdAt: 'Today 10:15' },
+];
 
 interface ParsedTip {
   side: SetupDirection;
@@ -44,10 +56,26 @@ export default function TipsPage() {
   const [autoExecute, setAutoExecute] = useState(false);
   const [amountPerTrade, setAmountPerTrade] = useState(25000);
   const [trailingMode, setTrailingMode] = useState<'OFF' | 'STEP_UP' | 'TO_COST_T1'>('TO_COST_T1');
+  const [channelTab, setChannelTab] = useState<'ALL' | 'AI-ZTH' | 'COMEBACK' | 'PASTED'>('ALL');
+  const [tipFeed, setTipFeed] = useState<TipFeedItem[]>(DEFAULT_TIPS);
+  const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
 
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('atp_tip_history');
+      if (saved) setTipFeed(JSON.parse(saved) as TipFeedItem[]);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const parsed = useMemo(() => parseTipText(rawTip), [rawTip]);
+  const visibleFeed = useMemo(
+    () => (channelTab === 'ALL' ? tipFeed : tipFeed.filter((t) => t.channel === channelTab)),
+    [tipFeed, channelTab],
+  );
 
   async function onPlaceParsedTip() {
     if (!parsed) return;
@@ -85,6 +113,19 @@ export default function TipsPage() {
         clientOrderId: `tip-${orderSymbol}-${Date.now()}`,
       });
       setStatusMsg(`Tip order ${res.data.status}: ${parsed.side} ${orderSymbol} x${qty} @ ₹${res.data.fillPrice ?? price}`);
+      const newEntry: TipFeedItem = {
+        id: `tip-${Date.now()}`,
+        channel: 'PASTED',
+        text: rawTip.trim(),
+        createdAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      };
+      const nextFeed: TipFeedItem[] = [newEntry, ...tipFeed].slice(0, 20);
+      setTipFeed(nextFeed);
+      try {
+        localStorage.setItem('atp_tip_history', JSON.stringify(nextFeed));
+      } catch {
+        // ignore
+      }
     } catch (err) {
       setStatusMsg(`Error: ${(err as Error).message}`);
     } finally {
@@ -153,6 +194,28 @@ export default function TipsPage() {
             >
               {placing ? 'Placing...' : 'Place Paper Order'}
             </button>
+
+            <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 10, display: 'grid', gap: 8 }}>
+              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                Upload Tip Screenshot (Telegram / WhatsApp)
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) setScreenshotUrl(URL.createObjectURL(file));
+                  }}
+                  style={{ display: 'block', marginTop: 6, fontSize: '0.75rem', color: 'var(--text-primary)' }}
+                />
+              </label>
+              {screenshotUrl && (
+                <img
+                  src={screenshotUrl}
+                  alt="Uploaded tip preview"
+                  style={{ maxHeight: 160, borderRadius: 8, border: '1px solid var(--border-subtle)', objectFit: 'contain' }}
+                />
+              )}
+            </div>
           </div>
         </Card>
 
@@ -195,6 +258,55 @@ export default function TipsPage() {
           </div>
         </Card>
       </div>
+
+      <Card title="Channel Feed & Tip History" subtitle="Click any tip to load it into the parser">
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+          {(['ALL', 'AI-ZTH', 'COMEBACK', 'PASTED'] as const).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setChannelTab(c)}
+              style={{
+                height: 30,
+                padding: '0 10px',
+                borderRadius: 6,
+                border: `1px solid ${channelTab === c ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                backgroundColor: channelTab === c ? 'var(--bg-elevated)' : 'transparent',
+                color: channelTab === c ? 'var(--text-primary)' : 'var(--text-secondary)',
+                fontSize: '0.75rem',
+              }}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+          {visibleFeed.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setRawTip(item.text)}
+              style={{
+                textAlign: 'left',
+                padding: 10,
+                borderRadius: 8,
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-primary)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                gap: 12,
+                fontSize: '0.8125rem',
+              }}
+            >
+              <span>
+                <strong style={{ fontWeight: 500, color: 'var(--text-secondary)' }}>[{item.channel}]</strong> {item.text}
+              </span>
+              <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{item.createdAt}</span>
+            </button>
+          ))}
+        </div>
+      </Card>
     </div>
   );
 }

@@ -15,7 +15,7 @@ function fmt2(n: number): string {
 export default function MarketsPage() {
   const { overview } = useLiveMarket();
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO' | 'INDEX_FNO'>('ALL');
   const [selectedSym, setSelectedSym] = useState<string | null>(null);
   const [side, setSide] = useState<SetupDirection>(SetupDirection.BUY);
   const [product, setProduct] = useState<'NRML' | 'MIS'>('NRML');
@@ -30,12 +30,18 @@ export default function MarketsPage() {
     const q = search.trim().toUpperCase();
     return stocks
       .filter((s) => {
-        if (filter !== 'ALL' && !s.indices.includes(filter)) return false;
+        const effectiveFilter = filter === 'INDEX_FNO' ? 'FNO' : filter;
+        if (effectiveFilter !== 'ALL' && !s.indices.includes(effectiveFilter)) return false;
         if (q && !s.symbol.toUpperCase().includes(q)) return false;
         return true;
       })
       .slice(0, 60);
   }, [overview, search, filter]);
+
+  const indexQuotes = useMemo(
+    () => (overview?.indices ?? []).filter((idx) => idx.symbol === 'NIFTY' || idx.symbol === 'BANKNIFTY' || idx.symbol === 'FINNIFTY'),
+    [overview],
+  );
 
   const activeRow = useMemo(
     () => (overview?.stocks ?? []).find((s) => s.symbol === selectedSym) ?? null,
@@ -96,7 +102,7 @@ export default function MarketsPage() {
             fontSize: '0.875rem',
           }}
         />
-        {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX', 'FNO'] as const).map((f) => (
+        {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX', 'FNO', 'INDEX_FNO'] as const).map((f) => (
           <button
             key={f}
             type="button"
@@ -111,10 +117,40 @@ export default function MarketsPage() {
               fontSize: '0.8125rem',
             }}
           >
-            {f}
+            {f === 'INDEX_FNO' ? 'Index F&O' : f}
           </button>
         ))}
       </div>
+
+      {filter === 'INDEX_FNO' && indexQuotes.length > 0 && (
+        <Card title="Index F&O Quick Chain" subtitle="ATM strike jump for active index derivatives">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }} className="tabular-nums">
+            {indexQuotes.map((idx) => {
+              const step = idx.symbol === 'BANKNIFTY' ? 100 : 50;
+              const atm = Math.round(idx.lastPrice / step) * step;
+              return (
+                <div key={idx.symbol} style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'grid', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontWeight: 500 }}>{idx.symbol}</span>
+                    <span style={{ color: idx.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.75rem' }}>
+                      {idx.changePercent >= 0 ? '+' : ''}{idx.changePercent.toFixed(2)}%
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.9375rem', fontWeight: 500 }}>Spot ₹{fmt2(idx.lastPrice)} · ATM {atm}</div>
+                  <div style={{ display: 'flex', gap: 8, fontSize: '0.75rem' }}>
+                    <Link href={`/options?symbol=${encodeURIComponent(idx.symbol === 'FINNIFTY' ? 'NIFTY' : idx.symbol)}`} style={{ color: 'var(--bullish)', textDecoration: 'none' }}>
+                      Open {atm} CE/PE →
+                    </Link>
+                    <Link href={`/chart/${encodeURIComponent(idx.symbol)}`} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>
+                      Chart →
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       {statusMsg && (
         <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', fontSize: '0.8125rem' }}>
@@ -175,6 +211,12 @@ export default function MarketsPage() {
         {activeRow && (
           <Card title={`${activeRow.symbol} · NSE`} subtitle={`LTP ₹${fmt2(activeRow.lastPrice)} (${activeRow.changePercent >= 0 ? '+' : ''}${activeRow.changePercent.toFixed(2)}%)`}>
             <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }} className="tabular-nums">
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                <span>Sector: {activeRow.sector ?? 'Equity'}</span>
+                <Link href={`/chart/${encodeURIComponent(activeRow.symbol)}`} style={{ color: 'var(--text-primary)', textDecoration: 'none' }}>
+                  Full Chart ↗
+                </Link>
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                 {[SetupDirection.BUY, SetupDirection.SELL].map((s) => (
                   <button

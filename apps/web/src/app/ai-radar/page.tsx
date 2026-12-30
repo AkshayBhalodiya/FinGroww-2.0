@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { SetupItem } from '@atp/types';
+import { PaperOrderDto, SetupItem } from '@atp/types';
 import { Card, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 
@@ -14,10 +14,11 @@ const PRESETS: Record<RiskPreset, { minOdds: number; slPct: number; riskPct: num
 };
 
 export default function AiRadarPage() {
-  const [tab, setTab] = useState<'DESK' | 'MONITOR' | 'SETTINGS'>('DESK');
+  const [tab, setTab] = useState<'DESK' | 'MONITOR' | 'COMPARISON' | 'SETTINGS'>('DESK');
   const [preset, setPreset] = useState<RiskPreset>('MODERATE');
   const [setups, setSetups] = useState<SetupItem[]>([]);
   const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof apiClient.getRadarMonitor>>['data'] | null>(null);
+  const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [selectedSetup, setSelectedSetup] = useState<SetupItem | null>(null);
@@ -26,9 +27,18 @@ export default function AiRadarPage() {
   async function loadAll() {
     setLoading(true);
     try {
-      const [sRes, mRes] = await Promise.all([apiClient.listSetups(), apiClient.getRadarMonitor()]);
+      const [sRes, mRes, accRes] = await Promise.all([
+        apiClient.listSetups(),
+        apiClient.getRadarMonitor(),
+        apiClient.listPaperAccounts().catch(() => ({ data: [] })),
+      ]);
       setSetups(sRes.data);
       setMonitor(mRes.data);
+      const firstAcc = accRes.data[0];
+      if (firstAcc) {
+        const oRes = await apiClient.listPaperOrders(firstAcc.id).catch(() => ({ data: [] }));
+        setOrders(oRes.data);
+      }
     } catch {
       // ignore
     } finally {
@@ -81,8 +91,8 @@ export default function AiRadarPage() {
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: 8 }}>
-        {(['DESK', 'MONITOR', 'SETTINGS'] as const).map((t) => (
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {(['DESK', 'MONITOR', 'COMPARISON', 'SETTINGS'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -97,7 +107,7 @@ export default function AiRadarPage() {
               fontSize: '0.8125rem',
             }}
           >
-            {t === 'DESK' ? 'AI Desk' : t === 'MONITOR' ? 'Radar Monitor' : 'Risk Settings'}
+            {t === 'DESK' ? 'AI Desk' : t === 'MONITOR' ? 'Radar Monitor' : t === 'COMPARISON' ? 'AI vs Manual' : 'Risk Settings'}
           </button>
         ))}
       </div>
@@ -203,6 +213,45 @@ export default function AiRadarPage() {
               </Card>
             </>
           )}
+
+          {tab === 'COMPARISON' && (() => {
+            const buckets = [
+              { label: 'AI Engine (Radar / ZTH / ComeBack)', match: (o: PaperOrderDto) => Boolean(o.why) },
+              { label: 'Bracket / Tip Orders (Trailing SL)', match: (o: PaperOrderDto) => !o.why && Boolean(o.trailingSl) },
+              { label: 'Manual Trades (Chart / Markets / Desk)', match: (o: PaperOrderDto) => !o.why && !o.trailingSl },
+            ].map((b) => {
+              const rows = orders.filter(b.match);
+              const executed = rows.filter((o) => o.status === 'FILLED');
+              const notional = executed.reduce((acc, o) => acc + (o.fillPrice ?? o.requestedPrice) * o.quantity, 0);
+              return { ...b, total: rows.length, executed: executed.length, notional };
+            });
+            return (
+              <Card title="AI vs Telegram vs Manual Comparison" subtitle="Execution breakdown across your active Paper Trading account">
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                        <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>SOURCE</th>
+                        <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>ORDERS</th>
+                        <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>EXECUTED</th>
+                        <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>NOTIONAL VOLUME</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {buckets.map((b) => (
+                        <tr key={b.label} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                          <td style={{ padding: 8, fontWeight: 500 }}>{b.label}</td>
+                          <td style={{ padding: 8, textAlign: 'right' }}>{b.total}</td>
+                          <td style={{ padding: 8, textAlign: 'right', color: 'var(--bullish)' }}>{b.executed}</td>
+                          <td style={{ padding: 8, textAlign: 'right' }}>₹{b.notional.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            );
+          })()}
 
           {tab === 'SETTINGS' && (
             <Card title="Risk Guardrail Presets" subtitle="Controls minimum score, win odds & SL cap on AI Desk">

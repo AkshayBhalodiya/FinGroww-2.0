@@ -5,6 +5,7 @@ import { Card, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 
 export default function ReportsPage() {
+  const [tab, setTab] = useState<'DAILY' | 'WEEKLY'>('DAILY');
   const [data, setData] = useState<Awaited<ReturnType<typeof apiClient.getRejectionBacktrack>>['data'] | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -51,6 +52,27 @@ export default function ReportsPage() {
         </button>
       </div>
 
+      <div style={{ display: 'flex', gap: 8 }}>
+        {(['DAILY', 'WEEKLY'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            style={{
+              height: 32,
+              padding: '0 12px',
+              borderRadius: 8,
+              border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+              backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
+              color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
+            }}
+          >
+            {t === 'DAILY' ? 'Daily Report' : 'Weekly Combined'}
+          </button>
+        ))}
+      </div>
+
       {loading ? (
         <LoadingState label="Running rejection backtrack" />
       ) : data ? (
@@ -77,7 +99,14 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          <Card title="Gate-by-Gate Audit" subtitle={`${data.totalEvaluated} rejected signals evaluated`}>
+          <Card title={tab === 'WEEKLY' ? 'Weekly Combined Gate Audit (7-Day Rolling)' : 'Gate-by-Gate Audit'} subtitle={`${data.totalEvaluated} rejected signals evaluated`}>
+            {tab === 'WEEKLY' && (
+              <div style={{ padding: 12, marginBottom: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, fontSize: '0.8125rem' }} className="tabular-nums">
+                <span>Rolling Net Edge: <strong style={{ color: data.savedR >= data.missedR ? 'var(--bullish)' : 'var(--warning)' }}>{(data.savedR - data.missedR).toFixed(2)}R</strong></span>
+                <span>Gates Active: <strong>{data.byGate.length}</strong></span>
+                <span>Filter Verdict: <strong>{data.verdict}</strong></span>
+              </div>
+            )}
             {data.byGate.length === 0 ? (
               <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No rejected signals logged yet — run a Radar Scan first.</div>
             ) : (

@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, ShieldCheck, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
+import { ArrowLeft, Camera, Layers, ShieldCheck, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import { CandleInterval, MarketCandleDto, SetupDirection, SetupItem } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card } from '../../../components/ui/Primitives';
@@ -28,12 +28,52 @@ const INTERVAL_LOOKBACK_DAYS: Record<CandleInterval, number> = {
   [CandleInterval.D1]: 180,
 };
 
+function toHeikinAshi(candles: MarketCandleDto[]): MarketCandleDto[] {
+  if (candles.length === 0) return [];
+  const out: MarketCandleDto[] = [];
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    const haClose = Number(((c.open + c.high + c.low + c.close) / 4).toFixed(2));
+    const haOpen =
+      i === 0
+        ? Number(((c.open + c.close) / 2).toFixed(2))
+        : Number(((out[i - 1].open + out[i - 1].close) / 2).toFixed(2));
+    const haHigh = Math.max(c.high, haOpen, haClose);
+    const haLow = Math.min(c.low, haOpen, haClose);
+    out.push({ ...c, open: haOpen, high: haHigh, low: haLow, close: haClose });
+  }
+  return out;
+}
+
+function calcEma(values: number[], period: number): number | null {
+  if (values.length < period) return null;
+  const k = 2 / (period + 1);
+  let ema = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  for (let i = period; i < values.length; i += 1) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+function calcVwap(candles: MarketCandleDto[]): number | null {
+  let pv = 0;
+  let vol = 0;
+  for (const c of candles) {
+    const v = Math.max(1, c.volume ?? 0);
+    const typical = (c.high + c.low + c.close) / 3;
+    pv += typical * v;
+    vol += v;
+  }
+  return vol > 0 ? pv / vol : null;
+}
+
 export default function SymbolChartPage() {
   const params = useParams<{ symbol: string }>();
   const rawSymbol = decodeURIComponent(params?.symbol ?? 'NIFTY').toUpperCase();
   const { overview } = useLiveMarket();
 
   const [interval, setInterval] = useState<CandleInterval>(CandleInterval.D1);
+  const [chartMode, setChartMode] = useState<'CANDLES' | 'HEIKIN_ASHI'>('CANDLES');
   const [candles, setCandles] = useState<MarketCandleDto[]>([]);
   const [meta, setMeta] = useState('Loading real OHLCV candles...');
   const [instrumentName, setInstrumentName] = useState<string>(rawSymbol);
@@ -44,6 +84,21 @@ export default function SymbolChartPage() {
   const [ticketSl, setTicketSl] = useState('');
   const [ticketTarget, setTicketTarget] = useState('');
   const [ticketMsg, setTicketMsg] = useState<string | null>(null);
+
+  const displayCandles = useMemo(
+    () => (chartMode === 'HEIKIN_ASHI' ? toHeikinAshi(candles) : candles),
+    [candles, chartMode],
+  );
+
+  function exportChartPng() {
+    const canvas = document.querySelector('canvas');
+    if (!canvas) return;
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${rawSymbol}-${interval}-${chartMode.toLowerCase()}.png`;
+    a.click();
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -186,23 +241,78 @@ export default function SymbolChartPage() {
             ))}
           </div>
 
-          {activeSetup && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            {(['CANDLES', 'HEIKIN_ASHI'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setChartMode(mode)}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 6,
+                  border: `1px solid ${chartMode === mode ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                  backgroundColor: chartMode === mode ? 'var(--bg-elevated)' : 'transparent',
+                  color: chartMode === mode ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontSize: '0.75rem',
+                  fontWeight: 500,
+                }}
+              >
+                {mode === 'CANDLES' ? 'Candles' : 'Heikin-Ashi'}
+              </button>
+            ))}
             <button
               type="button"
-              onClick={() => setShowSetupLines((v) => !v)}
+              onClick={exportChartPng}
               style={{
-                padding: '6px 12px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '6px 10px',
                 borderRadius: 6,
-                border: `1px solid ${showSetupLines ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-                backgroundColor: showSetupLines ? 'var(--bg-elevated)' : 'transparent',
-                color: 'var(--text-primary)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'transparent',
+                color: 'var(--text-secondary)',
                 fontSize: '0.75rem',
                 fontWeight: 500,
               }}
             >
-              {showSetupLines ? 'Hide setup levels' : 'Show setup levels'}
+              <Camera size={12} strokeWidth={1.5} /> Export PNG
             </button>
-          )}
+            <Link
+              href={`/options?symbol=${encodeURIComponent(rawSymbol === 'BANKNIFTY' || rawSymbol === 'NIFTY' ? rawSymbol : 'NIFTY')}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '6px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-secondary)',
+                fontSize: '0.75rem',
+                fontWeight: 500,
+                textDecoration: 'none',
+              }}
+            >
+              <Layers size={12} strokeWidth={1.5} /> Strike Jump
+            </Link>
+            {activeSetup && (
+              <button
+                type="button"
+                onClick={() => setShowSetupLines((v) => !v)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: `1px solid ${showSetupLines ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                  backgroundColor: showSetupLines ? 'var(--bg-elevated)' : 'transparent',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.75rem',
+                  fontWeight: 500,
+                }}
+              >
+                {showSetupLines ? 'Hide setup levels' : 'Show setup levels'}
+              </button>
+            )}
+          </div>
         </div>
 
         {activeSetup && showSetupLines && (
@@ -235,7 +345,7 @@ export default function SymbolChartPage() {
         )}
 
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 280px', gap: 16, alignItems: 'start' }}>
-          <CandlestickChart candles={candles} height={460} setupOverlay={setupOverlay} />
+          <CandlestickChart candles={displayCandles} height={460} setupOverlay={setupOverlay} />
 
           <div
             className="tabular-nums"
@@ -346,10 +456,15 @@ export default function SymbolChartPage() {
           const closes = candles.map((c) => c.close);
           const last = closes[closes.length - 1];
           const sma20 = closes.slice(-20).reduce((a, b) => a + b, 0) / 20;
+          const ema9 = calcEma(closes, 9);
+          const ema21 = calcEma(closes, 21);
+          const vwap = calcVwap(candles.slice(-20));
           const prevHigh = Math.max(...candles.slice(-20, -1).map((c) => c.high));
           const prevLow = Math.min(...candles.slice(-20, -1).map((c) => c.low));
           const lenses = [
             { name: 'Trend (SMA20)', val: last >= sma20 ? 'BULL' : 'BEAR' },
+            { name: 'EMA 9 / 21', val: ema9 !== null && ema21 !== null ? `₹${ema9.toFixed(1)} / ₹${ema21.toFixed(1)}` : '—' },
+            { name: 'VWAP (20-bar)', val: vwap !== null ? `₹${vwap.toFixed(2)}` : '—' },
             { name: 'Structure (20-bar)', val: last > prevHigh ? 'BREAKOUT' : last < prevLow ? 'BREAKDOWN' : 'RANGE' },
             { name: 'Momentum', val: last >= closes[Math.max(0, closes.length - 5)] ? 'BULL' : 'BEAR' },
             { name: 'Setup Signal', val: activeSetup ? `${activeSetup.direction} (${activeSetup.score})` : 'NEUTRAL' },

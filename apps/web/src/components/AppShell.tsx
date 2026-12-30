@@ -39,7 +39,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { InstrumentItem, MarketOverviewData } from '@atp/types';
+import { InstrumentItem, MarketOverviewData, PaperAccountDto, PaperOrderDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { apiClient } from '../lib/api';
 import { PwaInstall } from './PwaInstall';
@@ -103,6 +103,7 @@ const navGroups = [
       { href: '/alerts', label: 'Alerts', icon: Bell },
       { href: '/brokers', label: 'Brokers & Tax', icon: Link2 },
       { href: '/live', label: 'Live & Safety', icon: ShieldCheck },
+      { href: '/settings', label: 'Settings', icon: SlidersHorizontal },
       { href: '/account', label: 'Account & 2FA', icon: UserCog },
       { href: '/support', label: 'Support Desk', icon: LifeBuoy },
     ],
@@ -139,6 +140,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchResults, setSearchResults] = useState<InstrumentItem[]>([]);
   const [alertToast, setAlertToast] = useState<string | null>(null);
   const [showMoreTools, setShowMoreTools] = useState(() => moreToolItems.some((item) => item.href === pathname));
+  const [paperAccounts, setPaperAccounts] = useState<PaperAccountDto[]>([]);
+  const [activeAccountId, setActiveAccountId] = useState<string>('');
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [recentActivity, setRecentActivity] = useState<PaperOrderDto[]>([]);
 
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -159,6 +164,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setSignedIn(Boolean(window.localStorage.getItem('atp_access_token')));
+    apiClient
+      .listPaperAccounts()
+      .then((res) => {
+        setPaperAccounts(res.data);
+        const saved = window.localStorage.getItem('atp_active_paper_account');
+        const chosen = res.data.find((a) => a.id === saved)?.id ?? res.data[0]?.id ?? '';
+        setActiveAccountId(chosen);
+        if (chosen) {
+          void apiClient.listPaperOrders(chosen).then((o) => setRecentActivity(o.data.slice(0, 15))).catch(() => {});
+        }
+      })
+      .catch(() => {});
   }, [pathname]);
 
   useEffect(() => {
@@ -480,6 +497,64 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
+              <Link
+                href="/live"
+                style={{
+                  fontSize: '0.75rem',
+                  fontWeight: 500,
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--warning)',
+                  textDecoration: 'none',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                SANDBOX
+              </Link>
+
+              {paperAccounts.length > 0 && (
+                <select
+                  aria-label="Active portfolio"
+                  value={activeAccountId}
+                  onChange={(e) => {
+                    setActiveAccountId(e.target.value);
+                    window.localStorage.setItem('atp_active_paper_account', e.target.value);
+                  }}
+                  style={{
+                    height: 30,
+                    padding: '0 8px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.75rem',
+                  }}
+                >
+                  {paperAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setActivityOpen((v) => !v)}
+                style={{
+                  height: 30,
+                  padding: '0 10px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.75rem',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Activity ({recentActivity.length})
+              </button>
+
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', flexShrink: 0 }}>
                 <span
                   className="live-dot"
@@ -517,6 +592,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <main className="page-main">
             {children}
           </main>
+
+          {activityOpen && (
+            <div
+              style={{
+                position: 'fixed',
+                top: 56,
+                right: 16,
+                width: 340,
+                maxHeight: '70vh',
+                overflowY: 'auto',
+                zIndex: 60,
+                padding: 16,
+                borderRadius: 12,
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-strong)',
+                display: 'grid',
+                gap: 8,
+              }}
+              className="tabular-nums"
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontWeight: 500, fontSize: '0.875rem' }}>Live Activity Log</span>
+                <button type="button" onClick={() => setActivityOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Close</button>
+              </div>
+              {recentActivity.length === 0 ? (
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No recent paper activity.</div>
+              ) : (
+                recentActivity.map((o) => (
+                  <div key={o.id} style={{ padding: 8, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.75rem', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <span><strong>{o.symbol}</strong> · {o.side} x{o.quantity}</span>
+                    <span style={{ color: o.status === 'FILLED' ? 'var(--bullish)' : 'var(--text-secondary)' }}>{o.status}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
 
         <nav className="bottom-nav" aria-label="Main">

@@ -18,6 +18,7 @@ export default function AiWealthPage() {
   const [years, setYears] = useState(5);
   const [cagr, setCagr] = useState(15);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
 
   const candidates = useMemo(() => {
     const stocks = overview?.stocks ?? [];
@@ -159,17 +160,78 @@ export default function AiWealthPage() {
                 <span>CMP ₹{fmt2(c.lastPrice)}</span>
                 <span style={{ color: 'var(--bullish)' }}>3Y Target ₹{fmt2(c.target3y)}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => void onBuyCnc(c.symbol, c.lastPrice)}
-                style={{ height: 32, borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, fontSize: '0.8125rem' }}
-              >
-                Buy CNC (Paper ₹25K)
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => void onBuyCnc(c.symbol, c.lastPrice)}
+                  style={{ flex: 1, height: 32, borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, fontSize: '0.8125rem' }}
+                >
+                  Buy CNC (Paper ₹25K)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSymbol(c.symbol)}
+                  style={{ height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'transparent', color: 'var(--text-primary)', fontSize: '0.8125rem' }}
+                >
+                  Dossier
+                </button>
+              </div>
             </div>
           ))}
         </div>
       </Card>
+
+      {selectedSymbol && (() => {
+        const d = candidates.find((c) => c.symbol === selectedSymbol);
+        if (!d) return null;
+        return (
+          <div style={{ position: 'fixed', inset: 0, zIndex: 50, backgroundColor: 'rgba(0,0,0,0.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+            <div style={{ width: '100%', maxWidth: 520 }}>
+              <Card title={`${d.symbol} · Stock Dossier`} subtitle={`${d.sectorName} · ${d.classification} (${d.score}/100)`}>
+                <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }} className="tabular-nums">
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <div style={{ padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)' }}>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>Fundamentals / Core</div>
+                      <div style={{ fontWeight: 500 }}>{d.fundScore}/25</div>
+                    </div>
+                    <div style={{ padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)' }}>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>Valuation Pullback</div>
+                      <div style={{ fontWeight: 500 }}>{d.valScore}/25</div>
+                    </div>
+                    <div style={{ padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)' }}>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>Momentum &amp; Liquidity</div>
+                      <div style={{ fontWeight: 500 }}>{d.techScore + d.dataScore}/50</div>
+                    </div>
+                    <div style={{ padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)' }}>
+                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>3Y Compounding Target</div>
+                      <div style={{ fontWeight: 500, color: 'var(--bullish)' }}>₹{fmt2(d.target3y)}</div>
+                    </div>
+                  </div>
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    Timing verdict: <strong style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{d.timing}</strong> · Suggested CNC SL: ₹{fmt2(d.lastPrice * 0.88)}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => { void onBuyCnc(d.symbol, d.lastPrice); setSelectedSymbol(null); }}
+                      style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500 }}
+                    >
+                      Buy CNC (Paper ₹25K)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSymbol(null)}
+                      style={{ height: 34, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'transparent', color: 'var(--text-primary)' }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </Card>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
