@@ -75,6 +75,7 @@ const navGroups = [
       { href: '/ai-radar', label: 'AI - Radar', icon: Radar },
       { href: '/ai-zth', label: 'AI - ZTH', icon: Rocket },
       { href: '/comeback', label: 'ComeBack', icon: Radar },
+      { href: '/chart/NIFTY', label: 'Charts PRO', icon: BarChart3 },
       { href: '/ai-wealth', label: 'AI - Wealth', icon: TrendingUp },
       { href: '/tips', label: 'Trading Tips', icon: Newspaper },
       { href: '/reports', label: 'AI Reports', icon: BarChart3 },
@@ -497,22 +498,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
-              <Link
-                href="/live"
-                style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
-                  padding: '4px 8px',
-                  borderRadius: 6,
-                  border: '1px solid var(--border-subtle)',
-                  backgroundColor: 'var(--bg-surface)',
-                  color: 'var(--warning)',
-                  textDecoration: 'none',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                SANDBOX
-              </Link>
+              <div style={{ display: 'inline-flex', borderRadius: 6, border: '1px solid var(--border-subtle)', overflow: 'hidden' }}>
+                <Link
+                  href="/live"
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    padding: '4px 8px',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--warning)',
+                    textDecoration: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  SANDBOX
+                </Link>
+                <Link
+                  href="/live"
+                  title="Live trading is locked in Sandbox mode"
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    padding: '4px 8px',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-muted)',
+                    textDecoration: 'none',
+                    whiteSpace: 'nowrap',
+                    borderLeft: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  LIVE
+                </Link>
+              </div>
 
               {paperAccounts.length > 0 && (
                 <select
@@ -554,6 +571,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 Activity ({recentActivity.length})
               </button>
+
+              <Link
+                href="/alerts"
+                aria-label="Alerts & notifications"
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 6,
+                  border: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Bell size={14} strokeWidth={1.5} />
+              </Link>
+
+              <Link
+                href="/account"
+                aria-label="Account & 2FA"
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 6,
+                  border: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <UserCog size={14} strokeWidth={1.5} />
+              </Link>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', flexShrink: 0 }}>
                 <span
