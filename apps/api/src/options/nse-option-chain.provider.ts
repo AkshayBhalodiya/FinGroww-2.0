@@ -15,11 +15,12 @@ const CHAIN_CACHE_TTL_MS = 2_000;
 const BACKOFF_MS = 30_000;
 
 const LOT_SIZES: Record<string, number> = {
-  NIFTY: 75,
+  NIFTY: 65,
   BANKNIFTY: 30,
-  FINNIFTY: 65,
+  FINNIFTY: 60,
   MIDCPNIFTY: 120,
 };
+const MKT_LOTS_TTL_MS = 6 * 60 * 60 * 1000;
 
 const MONTHS: Record<string, string> = {
   JAN: '01',
@@ -93,6 +94,9 @@ export class NseOptionChainProvider {
   private readonly chainCache = new Map<string, { at: number; data: NseLiveChainResult }>();
   private readonly contractInfoCache = new Map<string, { at: number; expiriesNse: string[] }>();
   private readonly inflight = new Map<string, Promise<NseLiveChainResult | null>>();
+  private lotSizeMap = new Map<string, number>(Object.entries(LOT_SIZES));
+  private lotSizesFetchedAt = 0;
+  private lotSizesInflight: Promise<void> | null = null;
 
   private isAllowed(): boolean {
     return process.env.NODE_ENV !== 'production' || process.env.MARKET_DATA_ALLOW_UNLICENSED === 'true';
@@ -159,6 +163,43 @@ export class NseOptionChainProvider {
       this.backoffUntil = Date.now() + BACKOFF_MS;
       return null;
     }
+  }
+
+  async getLotSize(underlying: string): Promise<number> {
+    const clean = underlying.toUpperCase().trim();
+    if (!this.isAllowed() || process.env.NODE_ENV === 'test') {
+      return this.lotSizeMap.get(clean) ?? 1;
+    }
+    if (Date.now() - this.lotSizesFetchedAt > MKT_LOTS_TTL_MS) {
+      if (!this.lotSizesInflight) {
+        this.lotSizesInflight = (async () => {
+          try {
+            const csv = await this.curlText('https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv', {
+              'User-Agent': NSE_UA,
+            });
+            const next = new Map<string, number>(Object.entries(LOT_SIZES));
+            for (const line of csv.split(/\r?\n/)) {
+              const cols = line.split(',').map((c) => c.trim());
+              if (cols.length < 3) continue;
+              const sym = cols[1]?.toUpperCase();
+              if (!sym || sym === 'SYMBOL') continue;
+              const lot = cols.slice(2).map((v) => Number(v)).find((n) => Number.isFinite(n) && n > 0);
+              if (lot) next.set(sym, Math.round(lot));
+            }
+            if (next.size > 10) {
+              this.lotSizeMap = next;
+              this.lotSizesFetchedAt = Date.now();
+            }
+          } catch (err) {
+            this.logger.debug(`NSE fo_mktlots.csv fetch failed: ${(err as Error).message}`);
+          } finally {
+            this.lotSizesInflight = null;
+          }
+        })();
+      }
+      await this.lotSizesInflight;
+    }
+    return this.lotSizeMap.get(clean) ?? 1;
   }
 
   async getExpiries(underlying: string): Promise<string[]> {
@@ -265,6 +306,7 @@ export class NseOptionChainProvider {
     if (!row || !leg) return null;
 
     const ltp = leg.lastPrice && leg.lastPrice > 0 ? leg.lastPrice : leg.buyPrice1 || leg.sellPrice1 || 0;
+    const lotSize = await this.getLotSize(chain.underlying);
     const isLive = getNseMarketSession().open;
     return {
       underlying: chain.underlying,
@@ -272,7 +314,7 @@ export class NseOptionChainProvider {
       strike: row.strike,
       optionType,
       expiry: chain.expiryIso,
-      lotSize: LOT_SIZES[chain.underlying] ?? 1,
+      lotSize,
       ltp: round2(ltp),
       change: round2(leg.change ?? 0),
       changePercent: round2(leg.pChange ?? 0),

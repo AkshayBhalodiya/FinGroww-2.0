@@ -366,9 +366,10 @@ export class PaperTradingService {
   /** Positions with the server's price, which the browser cannot derive for options and futures. */
   async listPositionsWithPrices(userId: string, accountId: string): Promise<PaperPositionDto[]> {
     const positions = await this.listPositions(userId, accountId);
+    const stockOptRe = /^[A-Z0-9&-]+-\d{4}\d{2}\d{2}-\d+(?:\.\d+)?-(CE|PE)$/;
     return Promise.all(
       positions.map(async (p) => {
-        if (p.quantity <= 0 || !parseContract(p.symbol)) return p;
+        if (p.quantity <= 0 || (!parseContract(p.symbol) && !stockOptRe.test(p.symbol))) return p;
         const quote = await this.quote(p.symbol).catch(() => null);
         if (!quote) return p;
         const invested = investedValue(p.symbol, p.quantity, p.averagePrice);
@@ -485,20 +486,39 @@ export class PaperTradingService {
     }
   }
 
-  /** Index options and futures: MARKET only, and a BUY must be a listed expiry/strike in whole lots. */
+  /** Index options, futures, and stock options: MARKET only, and a BUY must be in whole lots. */
   private async assertContractAllowed(
     symbol: string,
     payload: { side: SetupDirection; orderType: 'MARKET' | 'LIMIT'; quantity: number },
   ): Promise<void> {
-    const contract = parseContract(symbol);
-    if (!contract) return;
-    let problem: string | null = null;
-    if (payload.orderType !== 'MARKET') problem = 'Options and futures support MARKET orders only';
-    else if (payload.side === SetupDirection.BUY) {
-      const spot = await this.marketData.getQuote(contract.underlying);
-      problem = spot ? contractProblem(contract, payload.quantity, spot.price, new Date()) : 'Index level unavailable';
+    const clean = symbol.toUpperCase().trim();
+    const contract = parseContract(clean);
+    if (contract) {
+      let problem: string | null = null;
+      if (payload.orderType !== 'MARKET') problem = 'Options and futures support MARKET orders only';
+      else if (payload.side === SetupDirection.BUY) {
+        const spot = await this.marketData.getQuote(contract.underlying);
+        problem = spot ? contractProblem(contract, payload.quantity, spot.price, new Date()) : 'Index level unavailable';
+      }
+      if (problem) throw new BadRequestException({ code: 'INVALID_CONTRACT', message: problem });
+      return;
     }
-    if (problem) throw new BadRequestException({ code: 'INVALID_CONTRACT', message: problem });
+
+    const stockOpt = /^([A-Z0-9&-]+)-(\d{4})(\d{2})(\d{2})-(\d+(?:\.\d+)?)-(CE|PE)$/.exec(clean);
+    if (stockOpt) {
+      if (payload.orderType !== 'MARKET') {
+        throw new BadRequestException({ code: 'INVALID_CONTRACT', message: 'Options support MARKET orders only' });
+      }
+      if (payload.side === SetupDirection.BUY && this.nseOptionChain) {
+        const lotSize = await this.nseOptionChain.getLotSize(stockOpt[1]).catch(() => 1);
+        if (lotSize > 1 && payload.quantity % lotSize !== 0) {
+          throw new BadRequestException({
+            code: 'INVALID_CONTRACT',
+            message: `${stockOpt[1]} options must be traded in whole lots of ${lotSize} (got ${payload.quantity})`,
+          });
+        }
+      }
+    }
   }
 
   /**

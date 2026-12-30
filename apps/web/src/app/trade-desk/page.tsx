@@ -351,7 +351,7 @@ export default function TradeDeskPage() {
       try {
         res = await apiClient.applySetup(selected.id, {
           mode,
-          quantity: totalQty,
+          quantity,
           userAcknowledgedRisk: acknowledged,
           idempotencyKey: `${selected.id}-${Date.now()}`,
         });
@@ -361,7 +361,7 @@ export default function TradeDeskPage() {
           await apiClient.updateRiskSettings({ maxOpenPositions: 20 });
           res = await apiClient.applySetup(selected.id, {
             mode,
-            quantity: totalQty,
+            quantity,
             userAcknowledgedRisk: acknowledged,
             idempotencyKey: `${selected.id}-${Date.now()}-r`,
           });
@@ -1069,6 +1069,18 @@ export default function TradeDeskPage() {
                     setError(null);
                     setSelected(s);
                     setAcknowledged(false);
+                    if (hasOpt && s.legs?.[0]?.strike && s.legs?.[0]?.optionType) {
+                      const sym = s.symbol.split(' ')[0].toUpperCase();
+                      const key = `${sym}:${s.legs[0].strike}:${s.legs[0].optionType}`;
+                      if (!optionQuotes[key]) {
+                        void apiClient
+                          .getOptionQuote(sym, s.legs[0].strike, s.legs[0].optionType as OptionType, s.legs[0].expiry)
+                          .then((r) => {
+                            if (r.data) setOptionQuotes((prev) => ({ ...prev, [key]: r.data! }));
+                          })
+                          .catch(() => {});
+                      }
+                    }
                   }}
                   style={{
                     height: 32,
