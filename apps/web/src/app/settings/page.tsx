@@ -4,10 +4,12 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Card } from '../../components/ui/Primitives';
 
-type SettingsTab = 'TRADING' | 'TIPS' | 'ALERTS' | 'LIVE' | 'ACCOUNT';
+type SettingsTab = 'CONNECTIONS' | 'TRADING' | 'TIPS' | 'ALERTS' | 'LIVE' | 'ACCOUNT';
 
 export default function SettingsPage() {
-  const [tab, setTab] = useState<SettingsTab>('TRADING');
+  const [tab, setTab] = useState<SettingsTab>('CONNECTIONS');
+  const [tgApiId, setTgApiId] = useState('');
+  const [tgApiHash, setTgApiHash] = useState('');
   const [defaultProduct, setDefaultProduct] = useState<'NRML' | 'MIS'>('NRML');
   const [confirmBeforePlace, setConfirmBeforePlace] = useState(true);
   const [soundChime, setSoundChime] = useState(true);
@@ -23,14 +25,15 @@ export default function SettingsPage() {
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Settings</div>
         <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Settings</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-          Platform trading, tips, alerts, live safety, and account preferences
+          Everything here is yours alone: connections, trading defaults, tips, alerts, live safety, and account
         </div>
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {(['TRADING', 'TIPS', 'ALERTS', 'LIVE', 'ACCOUNT'] as const).map((t) => (
+        {(['CONNECTIONS', 'TRADING', 'TIPS', 'ALERTS', 'LIVE', 'ACCOUNT'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -51,6 +54,50 @@ export default function SettingsPage() {
       </div>
 
       {savedNote && <div style={{ fontSize: '0.8125rem', color: 'var(--bullish)' }}>{savedNote}</div>}
+
+      {tab === 'CONNECTIONS' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <Card title="Broker Connections (Upstox & Angel One)" subtitle="Manage read-only market data and broker session credentials">
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.875rem' }}>
+              <Link href="/brokers" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
+                Open Broker Account &amp; Tax Settings →
+              </Link>
+              <Link href="/live" style={{ color: 'var(--text-secondary)', textDecoration: 'underline' }}>
+                Open Live Trading &amp; Pre-flight →
+              </Link>
+            </div>
+          </Card>
+
+          <Card title="Your Telegram App" subtitle="Optional API ID & Hash for personal channel ingestion">
+            <div style={{ display: 'grid', gap: 10, maxWidth: 420, fontSize: '0.8125rem' }}>
+              <input
+                type="text"
+                placeholder="Telegram API ID"
+                value={tgApiId}
+                onChange={(e) => setTgApiId(e.target.value)}
+                style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+              />
+              <input
+                type="password"
+                placeholder="Telegram API Hash"
+                value={tgApiHash}
+                onChange={(e) => setTgApiHash(e.target.value)}
+                style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  window.localStorage.setItem('atp_tg_api_id', tgApiId);
+                  setSavedNote('Telegram API settings saved locally.');
+                }}
+                style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}
+              >
+                Save Telegram Settings
+              </button>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {tab === 'TRADING' && (
         <Card title="Trading Preferences" subtitle="Order ticket & execution defaults">

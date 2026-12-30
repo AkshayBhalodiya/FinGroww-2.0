@@ -17,6 +17,7 @@ export default function ComeBackPage() {
   const [orbEnabled, setOrbEnabled] = useState(true);
   const [rangeEnabled, setRangeEnabled] = useState(true);
   const [orbMode, setOrbMode] = useState<'TIERED' | 'HARD_1D' | 'HARD_5D'>('TIERED');
+  const [execMode, setExecMode] = useState<'MANUAL' | 'AUTO'>('MANUAL');
   const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
   const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -82,6 +83,14 @@ export default function ComeBackPage() {
     <div style={{ display: 'grid', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+            <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, backgroundColor: moduleOn ? 'rgba(76,195,138,0.14)' : 'var(--bg-elevated)', color: moduleOn ? 'var(--bullish)' : 'var(--text-secondary)', fontWeight: 500 }}>
+              {moduleOn ? 'Active' : 'Paused'}
+            </span>
+            <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, border: '1px solid var(--border-subtle)', color: 'var(--warning)' }}>
+              SANDBOX · COMEBACK TAG
+            </span>
+          </div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>ComeBack</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
             Multi-strategy NIFTY &amp; BANKNIFTY options hub (5D High/Low + 15m ORB &amp; Range Detection)
@@ -93,6 +102,42 @@ export default function ComeBackPage() {
             <input type="checkbox" checked={moduleOn} onChange={(e) => setModuleOn(e.target.checked)} />
             <span>{moduleOn ? 'Module ON' : 'Module OFF'}</span>
           </label>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
+        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Capital Pool</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(capitalPool)}</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Free ₹{fmt2(capitalPool)}</div>
+        </div>
+        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Active Strategies</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>{(orbEnabled ? 1 : 0) + (rangeEnabled ? 1 : 0)} / 2</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>5D Mode: {orbMode}</div>
+        </div>
+        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Default Execution</div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+            {(['MANUAL', 'AUTO'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setExecMode(m)}
+                style={{
+                  flex: 1,
+                  height: 28,
+                  borderRadius: 6,
+                  border: `1px solid ${execMode === m ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                  backgroundColor: execMode === m ? 'var(--bg-elevated)' : 'transparent',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.75rem',
+                }}
+              >
+                {m === 'MANUAL' ? 'Manual' : 'Auto'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

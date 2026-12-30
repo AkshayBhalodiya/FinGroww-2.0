@@ -21,51 +21,43 @@ interface ClosedRow {
 }
 
 export default function PerformancePage() {
-  const [account, setAccount] = useState<PaperAccountDto | null>(null);
+  const [accounts, setAccounts] = useState<PaperAccountDto[]>([]);
+  const [selectedAccId, setSelectedAccId] = useState<string>('');
   const [perf, setPerf] = useState<PaperPerformanceDto | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [timeframe, setTimeframe] = useState<'TODAY' | '7D' | '30D' | 'ALL'>('ALL');
+  const [serviceFilter, setServiceFilter] = useState<'ALL' | 'AI_RADAR' | 'AI_ZTH' | 'MANUAL'>('ALL');
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const accRes = await apiClient.listPaperAccounts();
-        const acc = accRes.data[0];
-        if (!acc || !alive) return;
-        setAccount(acc);
-        const [perfRes, ordRes] = await Promise.all([
-          apiClient.getPaperPerformance(acc.id),
-          apiClient.listPaperOrders(acc.id),
-        ]);
-        if (!alive) return;
-        setPerf(perfRes.data);
-        setOrders(ordRes.data);
-      } catch {
-        // Signed out
-      } finally {
-        if (alive) setLoading(false);
-      }
-    };
-    void load();
-    function onDownloadExcel() {
-    if (!account) return;
-    const header = 'Symbol\tQty\tBuyPrice\tSellPrice\tNetPnL\tCharges\tExitReason\tSoldAt\n';
-    const rows = filteredTrades
-      .map((t) => `${t.symbol}\t${t.quantity}\t${t.buyPrice}\t${t.sellPrice}\t${t.pnl.toFixed(2)}\t${t.charges.toFixed(2)}\t${t.exitReason}\t${t.soldAt}`)
-      .join('\n');
-    const blob = new Blob([header + rows], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `performance-${timeframe.toLowerCase()}.xls`;
-    a.click();
-    URL.revokeObjectURL(url);
+  async function loadPerf(overrideId?: string) {
+    setLoading(true);
+    try {
+      const accRes = await apiClient.listPaperAccounts();
+      setAccounts(accRes.data);
+      const savedId =
+        overrideId ??
+        (typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') ?? undefined : undefined);
+      const acc = accRes.data.find((a) => a.id === savedId) ?? accRes.data[0];
+      if (!acc) return;
+      setSelectedAccId(acc.id);
+      const [perfRes, ordRes] = await Promise.all([
+        apiClient.getPaperPerformance(acc.id),
+        apiClient.listPaperOrders(acc.id),
+      ]);
+      setPerf(perfRes.data);
+      setOrders(ordRes.data);
+    } catch {
+      // Signed out
+    } finally {
+      setLoading(false);
+    }
   }
 
-  return () => { alive = false; };
+  useEffect(() => {
+    void loadPerf();
   }, []);
+
+  const account = accounts.find((a) => a.id === selectedAccId) ?? accounts[0] ?? null;
 
   const closedTrades = useMemo<ClosedRow[]>(() => {
     const filled = [...orders].filter((o) => o.status === 'FILLED').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -162,12 +154,31 @@ export default function PerformancePage() {
     <div style={{ display: 'grid', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Performance Analytics</h1>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Performance</div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Performance</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
             {account ? `${account.name} · ${orders.length} total orders · Max DD ₹${fmt2(perf?.maxDrawdown ?? 0)}` : 'Sign in to view paper performance'}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {accounts.length > 0 && (
+            <select
+              value={selectedAccId}
+              onChange={(e) => void loadPerf(e.target.value)}
+              style={{ height: 32, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadPerf(selectedAccId)}
+            style={{ height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' }}
+          >
+            Refresh
+          </button>
           {(['TODAY', '7D', '30D', 'ALL'] as const).map((tf) => (
             <button
               key={tf}
@@ -223,7 +234,35 @@ export default function PerformancePage() {
         <LoadingState label="Loading performance analytics" />
       ) : (
         <>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {(['ALL', 'AI_RADAR', 'AI_ZTH', 'MANUAL'] as const).map((svc) => (
+              <button
+                key={svc}
+                type="button"
+                onClick={() => setServiceFilter(svc)}
+                style={{
+                  height: 30,
+                  padding: '0 10px',
+                  borderRadius: 6,
+                  border: `1px solid ${serviceFilter === svc ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                  backgroundColor: serviceFilter === svc ? 'var(--bg-elevated)' : 'transparent',
+                  color: serviceFilter === svc ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontSize: '0.75rem',
+                }}
+              >
+                {svc === 'ALL' ? 'All Services' : svc === 'AI_RADAR' ? 'AI Radar' : svc === 'AI_ZTH' ? 'AI - ZTH' : 'Manual'}
+              </button>
+            ))}
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
+            {account && (
+              <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>CAPITAL &amp; EQUITY</div>
+                <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(account.cashBalance)}</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Base ₹{fmt2(account.initialBalance)}</div>
+              </div>
+            )}
             <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Net P&amp;L ({timeframe})</div>
               <div style={{ fontSize: '1.375rem', fontWeight: 500, color: metrics.netPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)', marginTop: 4 }}>
@@ -293,6 +332,35 @@ export default function PerformancePage() {
               </div>
             </Card>
           )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+            <Card title="Top Winning Trades" subtitle="Highest net P&L">
+              <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
+                {[...filteredTrades].filter((t) => t.pnl > 0).sort((a, b) => b.pnl - a.pnl).slice(0, 5).map((t, i) => (
+                  <div key={`win-${t.symbol}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                    <span style={{ fontWeight: 500 }}>{t.symbol}</span>
+                    <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>+₹{fmt2(t.pnl)}</span>
+                  </div>
+                ))}
+                {filteredTrades.filter((t) => t.pnl > 0).length === 0 && (
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No winning trades in this period.</div>
+                )}
+              </div>
+            </Card>
+            <Card title="Biggest Losing Trades" subtitle="Largest drawdowns">
+              <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
+                {[...filteredTrades].filter((t) => t.pnl < 0).sort((a, b) => a.pnl - b.pnl).slice(0, 5).map((t, i) => (
+                  <div key={`loss-${t.symbol}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                    <span style={{ fontWeight: 500 }}>{t.symbol}</span>
+                    <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>-₹{fmt2(Math.abs(t.pnl))}</span>
+                  </div>
+                ))}
+                {filteredTrades.filter((t) => t.pnl < 0).length === 0 && (
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No losing trades in this period.</div>
+                )}
+              </div>
+            </Card>
+          </div>
 
           <Card title="Closed Trades Leaderboard" subtitle={`${filteredTrades.length} closed round-trips`}>
             {filteredTrades.length === 0 ? (

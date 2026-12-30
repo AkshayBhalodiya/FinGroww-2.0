@@ -23,7 +23,7 @@ export default function AiZthPage() {
   const { overview } = useLiveMarket();
   const [enabled, setEnabled] = useState(true);
   const [capitalCap, setCapitalCap] = useState(200000);
-  const [tab, setTab] = useState<'DESK' | 'HISTORY' | 'SETTINGS'>('DESK');
+  const [tab, setTab] = useState<'DESK' | 'SCANS' | 'HISTORY' | 'SETTINGS'>('DESK');
   const [modules, setModules] = useState({ writerSqueeze: true, expiryWallTrap: true, gammaSqueeze: false });
   const [breakoutSlPct, setBreakoutSlPct] = useState(45);
   const [trapSlPct, setTrapSlPct] = useState(55);
@@ -128,22 +128,49 @@ export default function AiZthPage() {
     <div style={{ display: 'grid', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+            <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, backgroundColor: 'rgba(192,132,252,0.14)', color: '#c084fc', fontWeight: 500 }}>AI - ZTH</span>
+            <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>High-Conviction Index Options Add-On</span>
+          </div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI - ZTH (Zero-to-Hero)</h1>
           <div style={{ fontSize: '0.8125rem', color: windowStatus.open ? 'var(--bullish)' : 'var(--text-secondary)', marginTop: 4 }}>
-            {windowStatus.label} · Asymmetric index options engine (NIFTY &amp; BANKNIFTY)
+            {windowStatus.label} · Isolated NIFTY &amp; BANKNIFTY asymmetric option engine
           </div>
         </div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }} className="tabular-nums">
           <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Cap ₹{fmt2(capitalCap)}</span>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem' }}>
             <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>{enabled ? 'Engine ON' : 'Engine OFF'}</span>
+            <span>{enabled ? 'ON · Auto Execute' : 'Engine OFF'}</span>
           </label>
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8 }}>
-        {(['DESK', 'HISTORY', 'SETTINGS'] as const).map((t) => (
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
+        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>CAPITAL CAP</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(capitalCap)}</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Open {positions.length} positions</div>
+        </div>
+        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>CANDIDATES</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>{zthCandidates.length} setups</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>NIFTY &amp; BANKNIFTY</div>
+        </div>
+        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>ZTH ORDERS</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>{orders.length}</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Filled {orders.filter((o) => o.status === 'FILLED').length}</div>
+        </div>
+        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>SL GUARDRAIL</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>{breakoutSlPct}% / {trapSlPct}%</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Breakout / Trap SL</div>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {(['DESK', 'SCANS', 'HISTORY', 'SETTINGS'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -158,10 +185,21 @@ export default function AiZthPage() {
               fontSize: '0.8125rem',
             }}
           >
-            {t === 'DESK' ? 'Live Desk' : t === 'HISTORY' ? 'ZTH History' : 'Settings'}
+            {t === 'DESK' ? 'Live Desk' : t === 'SCANS' ? 'Scans & Rejections' : t === 'HISTORY' ? 'Tips & Trade History' : 'Settings'}
           </button>
         ))}
       </div>
+
+      {tab === 'SCANS' && (
+        <Card title="ZTH Window & Rejection Gate Telemetry" subtitle={windowStatus.label}>
+          <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+            <div>• Active Window: 09:20–14:40 IST (blocks entries outside window).</div>
+            <div>• Writer Squeeze Breakout: {modules.writerSqueeze ? 'Enabled' : 'Disabled'} · SL {breakoutSlPct}%</div>
+            <div>• Expiry Wall Trap: {modules.expiryWallTrap ? 'Enabled' : 'Disabled'} · SL {trapSlPct}%</div>
+            <div>• Gamma Squeeze: {modules.gammaSqueeze ? 'Enabled' : 'Disabled'}</div>
+          </div>
+        </Card>
+      )}
 
       {statusMsg && (
         <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', fontSize: '0.8125rem' }}>

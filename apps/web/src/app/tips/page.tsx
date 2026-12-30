@@ -136,7 +136,8 @@ export default function TipsPage() {
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Trading Tips &amp; Follow Settings</h1>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Trading tips</div>
+        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Trading tips</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
           Paste any Telegram/WhatsApp tip to parse symbol, strike, SL, targets and execute in Paper Trading
         </div>
@@ -305,6 +306,13 @@ export default function TipsPage() {
               <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{item.createdAt}</span>
             </button>
           ))}
+        </div>
+      </Card>
+      <Card title="How tips become orders" subtitle="Parser & risk rules">
+        <div style={{ display: 'grid', gap: 6, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+          <div>• <strong>@ / near / above X</strong> sets the reference entry price (or uses live option LTP when available).</div>
+          <div>• <strong>SL</strong> and <strong>T1 / T2 / T3</strong> automatically attach bracket protection and trailing SL.</div>
+          <div>• <strong>Quantity</strong> is calculated in whole NSE lots from your Amount per trade setting.</div>
         </div>
       </Card>
     </div>

@@ -49,14 +49,35 @@ export default function LiveSafetyPage() {
     setPreview({ allowed: false, notes });
   }
 
+  const checklist = [
+    { label: 'Sandbox / Paper isolation', ok: true },
+    { label: 'Emergency kill switch is OFF', ok: !killSwitch },
+    { label: 'Max order value configured', ok: maxOrderValue > 0 },
+    { label: 'Max orders per day configured', ok: maxOrdersPerDay > 0 },
+    { label: 'Daily loss limit configured', ok: dailyLossLimit > 0 },
+    { label: 'Real broker order sending', ok: false },
+  ];
+
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Live Trading &amp; Safety Kill Switch</h1>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Live trading</div>
+        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Live trading</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-          Pre-flight safety checks, emergency kill switch, daily risk caps, and dry-run order preview
+          Sandbox mode only — set daily limits, manage kill switch, and preview pre-flight checks
         </div>
       </div>
+
+      <Card title="Before any live order" subtitle="Pre-flight safety & server readiness checklist">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, fontSize: '0.8125rem' }}>
+          {checklist.map((c) => (
+            <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)' }}>
+              <span>{c.label}</span>
+              <span style={{ color: c.ok ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>{c.ok ? 'PASS' : 'BLOCKED'}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
 
       <Card title="Emergency Kill Switch" subtitle="Immediately halts all order previews & automated execution">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>

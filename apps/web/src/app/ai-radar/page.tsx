@@ -19,6 +19,9 @@ export default function AiRadarPage() {
   const [setups, setSetups] = useState<SetupItem[]>([]);
   const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof apiClient.getRadarMonitor>>['data'] | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
+  const [accountCash, setAccountCash] = useState<number>(0);
+  const [accountPnl, setAccountPnl] = useState<number>(0);
+  const [accountName, setAccountName] = useState<string>('Main portfolio');
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [selectedSetup, setSelectedSetup] = useState<SetupItem | null>(null);
@@ -36,6 +39,9 @@ export default function AiRadarPage() {
       setMonitor(mRes.data);
       const firstAcc = accRes.data[0];
       if (firstAcc) {
+        setAccountCash(firstAcc.cashBalance);
+        setAccountPnl(firstAcc.realizedPnl);
+        setAccountName(firstAcc.name);
         const oRes = await apiClient.listPaperOrders(firstAcc.id).catch(() => ({ data: [] }));
         setOrders(oRes.data);
       }
@@ -67,7 +73,8 @@ export default function AiRadarPage() {
     <div style={{ display: 'grid', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI - Radar</h1>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; AI Radar</div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI Radar</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
             F&amp;O scanner with RSI_EXHAUSTED, CLIMAX_EXTENDED, CHART_RESISTANCE_AHEAD, MACD_OPPOSING &amp; R:R gates
           </div>
@@ -120,8 +127,15 @@ export default function AiRadarPage() {
             <>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
                 <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Universe</div>
-                  <div style={{ fontSize: '1.375rem', fontWeight: 500 }}>{monitor?.universeSize ?? 200} F&amp;O</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>AVAILABLE BALANCE</div>
+                  <div style={{ fontSize: '1.375rem', fontWeight: 500 }}>₹{accountCash.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{accountName}</div>
+                </div>
+                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>TOTAL P&amp;L</div>
+                  <div style={{ fontSize: '1.375rem', fontWeight: 500, color: accountPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+                    {accountPnl >= 0 ? '+' : ''}₹{accountPnl.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </div>
                 </div>
                 <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Qualified ({preset})</div>
@@ -133,6 +147,7 @@ export default function AiRadarPage() {
                 </div>
               </div>
 
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(240px, 1fr)', gap: 16, alignItems: 'start' }}>
               <Card title={`What the Radar Sees (${preset} · Score >= ${cfg.minScore})`} subtitle={`${qualified.length} setups passed all rejection gates · Click any row for Analysis`}>
                 <div style={{ display: 'grid', gap: 10 }} className="tabular-nums">
                   {qualified.slice(0, 12).map((s) => (
@@ -166,6 +181,28 @@ export default function AiRadarPage() {
                   ))}
                 </div>
               </Card>
+
+              <Card title="Risk limits today" subtitle={`AI Radar · ${accountName}`}>
+                <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem' }} className="tabular-nums">
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Preset</span>
+                    <span style={{ fontWeight: 500 }}>{preset}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Min Win Odds</span>
+                    <span>{cfg.minOdds}%</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>SL Cap / Risk</span>
+                    <span>{cfg.slPct}% · {cfg.riskPct}%</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Qualified Now</span>
+                    <span style={{ color: 'var(--bullish)' }}>{qualified.length} setups</span>
+                  </div>
+                </div>
+              </Card>
+              </div>
             </>
           )}
 

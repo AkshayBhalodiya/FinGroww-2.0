@@ -1,13 +1,23 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { parseHoldingsCsv, PortfolioDto, PortfolioHealthDto, StressScenarioDto, StressScenarioResultDto } from '@atp/types';
+import Link from 'next/link';
+import { PaperAccountDto, PaperOrderDto, PaperPositionDto, parseHoldingsCsv, PortfolioDto, PortfolioHealthDto, StressScenarioDto, StressScenarioResultDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { BarList, Donut, Ring } from '../../components/ui/Charts';
+import { MarketSentimentCompass } from '../../components/MarketSentimentCompass';
 import { apiClient } from '../../lib/api';
 
+function fmt2(n: number): string {
+  return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 export default function PortfolioPage() {
+  const [holdingsTab, setHoldingsTab] = useState<'OVERVIEW' | 'OPEN' | 'CLOSED' | 'WAITING'>('OVERVIEW');
+  const [paperAcc, setPaperAcc] = useState<PaperAccountDto | null>(null);
+  const [paperPositions, setPaperPositions] = useState<PaperPositionDto[]>([]);
+  const [paperOrders, setPaperOrders] = useState<PaperOrderDto[]>([]);
   const [portfolios, setPortfolios] = useState<PortfolioDto[]>([]);
   const [health, setHealth] = useState<PortfolioHealthDto | null>(null);
   const [name, setName] = useState('Core Equity');
@@ -34,6 +44,18 @@ export default function PortfolioPage() {
 
   useEffect(() => {
     load();
+    apiClient.listPaperAccounts().then(async (res) => {
+      const savedId = typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') : null;
+      const acc = res.data.find((a) => a.id === savedId) ?? res.data[0];
+      if (!acc) return;
+      setPaperAcc(acc);
+      const [posRes, ordRes] = await Promise.all([
+        apiClient.listPaperPositions(acc.id),
+        apiClient.listPaperOrders(acc.id),
+      ]);
+      setPaperPositions(posRes.data.filter((p) => p.quantity > 0));
+      setPaperOrders(ordRes.data);
+    }).catch(() => {});
   }, []);
 
   async function onCreate(e: React.FormEvent) {
@@ -152,8 +174,140 @@ export default function PortfolioPage() {
     }
   }, [portfolios, scenarios.length]);
 
+  const paperInvested = paperPositions.reduce((a, p) => a + p.averagePrice * p.quantity, 0);
+  const paperOpenMtm = paperPositions.reduce((a, p) => a + ((p.lastPrice ?? p.averagePrice) - p.averagePrice) * p.quantity, 0);
+  const paperTotalPnl = (paperAcc?.realizedPnl ?? 0) + paperOpenMtm;
+  const paperTotalPct = paperAcc && paperAcc.initialBalance > 0 ? (paperTotalPnl / paperAcc.initialBalance) * 100 : 0;
+  const pendingOrders = paperOrders.filter((o) => o.status === 'PENDING');
+  const closedOrders = paperOrders.filter((o) => o.status === 'FILLED' && o.side === 'SELL');
+
   return (
     <div style={{ display: 'grid', gap: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Portfolios &rsaquo; Holdings</div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Holdings</h1>
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {paperAcc && <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>{paperAcc.name}</span>}
+          <Link href="/portfolios" style={{ height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+            + Manage Funds
+          </Link>
+        </div>
+      </div>
+
+      {paperAcc && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }} className="tabular-nums">
+          <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Available balance</div>
+            <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(paperAcc.cashBalance)}</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Value ₹{fmt2(paperAcc.cashBalance + paperInvested + paperOpenMtm)}</div>
+          </div>
+          <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Currently invested</div>
+            <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(paperInvested)}</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{paperPositions.length} open · holdings ₹{fmt2(paperInvested + paperOpenMtm)}</div>
+          </div>
+          <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Total P&amp;L</div>
+            <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4, color: paperTotalPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+              {paperTotalPnl >= 0 ? '+' : ''}₹{fmt2(paperTotalPnl)}
+            </div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{paperTotalPct >= 0 ? '+' : ''}{paperTotalPct.toFixed(2)}% overall · booked ₹{fmt2(paperAcc.realizedPnl)}</div>
+          </div>
+          <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Today P&amp;L (Open MTM)</div>
+            <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4, color: paperOpenMtm >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+              {paperOpenMtm >= 0 ? '+' : ''}₹{fmt2(paperOpenMtm)}
+            </div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Open P&amp;L ₹{fmt2(paperOpenMtm)} (not booked)</div>
+          </div>
+        </div>
+      )}
+
+      <MarketSentimentCompass />
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {([
+          ['OVERVIEW', 'Holdings Overview'],
+          ['OPEN', `Open Trades (${paperPositions.length})`],
+          ['CLOSED', `Closed Trades (${closedOrders.length})`],
+          ['WAITING', `Waiting Mode (${pendingOrders.length})`],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setHoldingsTab(key)}
+            style={{
+              height: 34,
+              padding: '0 14px',
+              borderRadius: 8,
+              border: `1px solid ${holdingsTab === key ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+              backgroundColor: holdingsTab === key ? 'var(--bg-elevated)' : 'transparent',
+              color: holdingsTab === key ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {holdingsTab === 'OPEN' && (
+        <Card title={`Open Trades (${paperPositions.length})`} subtitle={paperAcc?.name ?? 'Paper portfolio'}>
+          {paperPositions.length === 0 ? (
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+              Nothing held right now. <Link href="/markets" style={{ color: '#60a5fa' }}>Buy something in Markets</Link>, or check Waiting Mode.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+              {paperPositions.map((pos) => (
+                <div key={pos.symbol} style={{ display: 'flex', justifyContent: 'space-between', padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                  <span><strong style={{ fontWeight: 500 }}>{pos.symbol}</strong> · Qty {pos.quantity} @ ₹{fmt2(pos.averagePrice)}</span>
+                  <span>LTP ₹{fmt2(pos.lastPrice ?? pos.averagePrice)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {holdingsTab === 'CLOSED' && (
+        <Card title={`Closed Trades (${closedOrders.length})`} subtitle="Executed exits">
+          {closedOrders.length === 0 ? (
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>No closed trades yet.</div>
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+              {closedOrders.slice(0, 20).map((o) => (
+                <div key={o.id} style={{ display: 'flex', justifyContent: 'space-between', padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                  <span><strong style={{ fontWeight: 500 }}>{o.symbol}</strong> · Qty {o.quantity}</span>
+                  <span>Exit ₹{fmt2(o.fillPrice ?? o.requestedPrice)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {holdingsTab === 'WAITING' && (
+        <Card title={`Waiting Mode (${pendingOrders.length})`} subtitle="Pending limit & trigger orders">
+          {pendingOrders.length === 0 ? (
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>No orders currently waiting for trigger.</div>
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+              {pendingOrders.map((o) => (
+                <div key={o.id} style={{ display: 'flex', justifyContent: 'space-between', padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                  <span><strong style={{ fontWeight: 500 }}>{o.symbol}</strong> · {o.side} x{o.quantity}</span>
+                  <span>Limit ₹{fmt2(o.requestedPrice)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {holdingsTab === 'OVERVIEW' && (
+        <>
       <Card title="Portfolio Intelligence" subtitle="Holdings, diversification score, and concentration checks">
         <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'rgba(251, 191, 36, 0.12)', border: `1px solid ${colors.warning}`, color: colors.textSecondary, marginBottom: 14 }}>
           Prices come from your entries until you press Refresh, which re-prices holdings from the market-data provider (if available).
@@ -295,6 +449,8 @@ export default function PortfolioPage() {
         <a href="/mutual-funds" style={{ color: colors.warning, marginRight: 16 }}>Mutual funds →</a>
         <a href="/ipo" style={{ color: colors.warning }}>IPOs →</a>
       </Card>
+        </>
+      )}
     </div>
   );
 }

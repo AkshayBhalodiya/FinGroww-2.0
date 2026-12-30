@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { PaperOrderDto } from '@atp/types';
+import { PaperAccountDto, PaperOrderDto } from '@atp/types';
 import { Card, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 
@@ -10,17 +10,19 @@ function fmt2(n: number): string {
 }
 
 export default function OrdersPage() {
-  const [accountId, setAccountId] = useState<string | null>(null);
+  const [account, setAccount] = useState<PaperAccountDto | null>(null);
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
-  const [tab, setTab] = useState<'ALL' | 'OPEN' | 'FILLED' | 'CANCELLED'>('ALL');
+  const [tab, setTab] = useState<'ALL' | 'OPEN' | 'WAITING' | 'FILLED' | 'CANCELLED'>('ALL');
+  const [sourceFilter, setSourceFilter] = useState<'ALL' | 'AI_RADAR' | 'AI_ZTH' | 'MANUAL'>('ALL');
   const [loading, setLoading] = useState(true);
 
   async function load() {
     try {
       const accRes = await apiClient.listPaperAccounts();
-      const acc = accRes.data[0];
+      const savedId = typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') : null;
+      const acc = accRes.data.find((a) => a.id === savedId) ?? accRes.data[0];
       if (!acc) return;
-      setAccountId(acc.id);
+      setAccount(acc);
       const res = await apiClient.listPaperOrders(acc.id);
       setOrders(res.data);
     } catch {
@@ -35,13 +37,21 @@ export default function OrdersPage() {
   }, []);
 
   const filtered = useMemo(() => {
-    if (tab === 'ALL') return orders;
-    if (tab === 'OPEN') return orders.filter((o) => o.status === 'PENDING');
-    return orders.filter((o) => o.status === tab);
-  }, [orders, tab]);
+    return orders.filter((o) => {
+      if (tab === 'OPEN' || tab === 'WAITING') {
+        if (o.status !== 'PENDING') return false;
+      } else if (tab !== 'ALL' && o.status !== tab) {
+        return false;
+      }
+      if (sourceFilter === 'AI_RADAR' && (!o.why || (o.why.strategy ?? '').toUpperCase().includes('ZTH'))) return false;
+      if (sourceFilter === 'AI_ZTH' && !(o.why?.strategy ?? '').toUpperCase().includes('ZTH')) return false;
+      if (sourceFilter === 'MANUAL' && Boolean(o.why)) return false;
+      return true;
+    });
+  }, [orders, tab, sourceFilter]);
 
   async function onCancel(orderId: string) {
-    if (!accountId) return;
+    if (!account) return;
     await apiClient.cancelPaperOrder(orderId).catch(() => {});
     await load();
   }
@@ -49,31 +59,77 @@ export default function OrdersPage() {
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Orders &amp; Bracket OCO</h1>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Orders</div>
+        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Orders</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
           Live paper order book with linked Stop-Loss, Target &amp; Trailing SL protection
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8 }}>
-        {(['ALL', 'OPEN', 'FILLED', 'CANCELLED'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            style={{
-              height: 32,
-              padding: '0 12px',
-              borderRadius: 8,
-              border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-              backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
-              color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
-              fontSize: '0.8125rem',
-            }}
-          >
-            {t}
-          </button>
-        ))}
+      {account && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }} className="tabular-nums">
+          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>AVAILABLE BALANCE</div>
+            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2 }}>₹{fmt2(account.cashBalance)}</div>
+          </div>
+          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>INITIAL CAPITAL</div>
+            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2 }}>₹{fmt2(account.initialBalance)}</div>
+          </div>
+          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>TOTAL REALIZED P&amp;L</div>
+            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2, color: account.realizedPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+              {account.realizedPnl >= 0 ? '+' : ''}₹{fmt2(account.realizedPnl)}
+            </div>
+          </div>
+          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>CHARGES PAID</div>
+            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2 }}>₹{fmt2(account.totalChargesPaid)}</div>
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {(['ALL', 'WAITING', 'OPEN', 'FILLED', 'CANCELLED'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              style={{
+                height: 32,
+                padding: '0 12px',
+                borderRadius: 8,
+                border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
+                color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
+                fontSize: '0.8125rem',
+              }}
+            >
+              {t === 'WAITING' ? `Waiting mode (${orders.filter((o) => o.status === 'PENDING').length})` : t}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {(['ALL', 'AI_RADAR', 'AI_ZTH', 'MANUAL'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setSourceFilter(s)}
+              style={{
+                height: 30,
+                padding: '0 10px',
+                borderRadius: 6,
+                border: `1px solid ${sourceFilter === s ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                backgroundColor: sourceFilter === s ? 'var(--bg-elevated)' : 'transparent',
+                color: sourceFilter === s ? 'var(--text-primary)' : 'var(--text-secondary)',
+                fontSize: '0.75rem',
+              }}
+            >
+              {s === 'ALL' ? 'All Sources' : s === 'AI_RADAR' ? 'AI Radar' : s === 'AI_ZTH' ? 'AI - ZTH' : 'Manual'}
+            </button>
+          ))}
+        </div>
       </div>
 
       {loading ? (

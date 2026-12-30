@@ -25,31 +25,68 @@ export default function ReportsPage() {
     void load();
   }, []);
 
+  function onDownloadMarkdown() {
+    if (!data) return;
+    const lines = [
+      `# AI Reports — Rejection Backtracking (${tab})`,
+      `- Filter Accuracy: ${data.filterAccuracyPercent}% (${data.savedCount} saved · ${data.missedCount} missed)`,
+      `- Saved Loss: +${data.savedR}R | Missed Winners: ${data.missedR}R | Verdict: ${data.verdict}`,
+      '',
+      '## Gate-by-Gate Audit',
+      ...data.byGate.map((g) => `- ${g.gate}: ${g.total} evaluated, ${g.saved} saved, ${g.missed} missed (${g.accuracyPercent}% acc, ${g.netR}R)`),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ai-rejection-report-${tab.toLowerCase()}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Reports — Rejection Backtracking</h1>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI Reports — Rejection Backtracking</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            Audits rejected AI signals against subsequent market bars to measure filter accuracy
+            Post-market backtracking across AI - Radar, AI - ZTH &amp; ComeBack (MANUAL &amp; TELEGRAM excluded)
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          style={{
-            height: 36,
-            padding: '0 16px',
-            borderRadius: 8,
-            border: 'none',
-            backgroundColor: '#ededed',
-            color: '#141415',
-            fontWeight: 500,
-            fontSize: '0.875rem',
-          }}
-        >
-          Run Backtrack Now
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            onClick={onDownloadMarkdown}
+            disabled={!data}
+            style={{
+              height: 36,
+              padding: '0 14px',
+              borderRadius: 8,
+              border: '1px solid var(--border-subtle)',
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              fontSize: '0.8125rem',
+            }}
+          >
+            View Markdown
+          </button>
+          <button
+            type="button"
+            onClick={() => void load()}
+            style={{
+              height: 36,
+              padding: '0 16px',
+              borderRadius: 8,
+              border: 'none',
+              backgroundColor: '#ededed',
+              color: '#141415',
+              fontWeight: 500,
+              fontSize: '0.875rem',
+            }}
+          >
+            Run Backtrack Now
+          </button>
+        </div>
       </div>
 
       <div style={{ display: 'flex', gap: 8 }}>

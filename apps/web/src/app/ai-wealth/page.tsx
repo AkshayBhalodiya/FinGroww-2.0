@@ -17,6 +17,7 @@ export default function AiWealthPage() {
   const [sipMonthly, setSipMonthly] = useState(25000);
   const [years, setYears] = useState(5);
   const [cagr, setCagr] = useState(15);
+  const [classFilter, setClassFilter] = useState<'ALL' | 'STRONG CANDIDATE' | 'ACCUMULATE' | 'HOLD'>('ALL');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
 
@@ -49,9 +50,9 @@ export default function AiWealthPage() {
           sectorName: s.sector ?? 'Diversified',
         };
       })
-      .filter((c) => (sectorFilter === 'ALL' || c.sectorName === sectorFilter) && c.score >= minScore)
+      .filter((c) => (sectorFilter === 'ALL' || c.sectorName === sectorFilter) && (classFilter === 'ALL' || c.classification === classFilter) && c.score >= minScore)
       .sort((a, b) => b.score - a.score);
-  }, [overview, sectorFilter, minScore]);
+  }, [overview, sectorFilter, classFilter, minScore]);
 
   const sectors = useMemo(() => {
     const set = new Set((overview?.stocks ?? []).map((s) => s.sector ?? 'Diversified'));
@@ -93,7 +94,11 @@ export default function AiWealthPage() {
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI - Wealth (1–3+ Year Compounding)</h1>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+          <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, backgroundColor: 'rgba(76,195,138,0.14)', color: 'var(--bullish)', fontWeight: 500 }}>AI - Wealth</span>
+          <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>1–3+ Year NSE/BSE Compounding</span>
+        </div>
+        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI - Wealth</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
           Long-term equity screener, 3Y compounding targets, SIP/CAGR simulator, and Paper CNC delivery orders
         </div>
@@ -134,6 +139,16 @@ export default function AiWealthPage() {
             style={{ height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}
           >
             {sectors.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+          <select
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value as 'ALL' | 'STRONG CANDIDATE' | 'ACCUMULATE' | 'HOLD')}
+            style={{ height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}
+          >
+            <option value="ALL">All classifications</option>
+            <option value="STRONG CANDIDATE">STRONG CANDIDATE</option>
+            <option value="ACCUMULATE">ACCUMULATE</option>
+            <option value="HOLD">HOLD</option>
           </select>
           <select
             value={minScore}

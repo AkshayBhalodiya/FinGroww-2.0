@@ -143,6 +143,31 @@ export default function OptionsPage() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Option chain</div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Option chain</h1>
+        </div>
+        <Link
+          href={`/chart/${encodeURIComponent(underlying)}`}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            height: 32,
+            padding: '0 12px',
+            borderRadius: 8,
+            border: '1px solid var(--border-subtle)',
+            backgroundColor: 'var(--bg-elevated)',
+            color: 'var(--text-primary)',
+            fontSize: '0.8125rem',
+            textDecoration: 'none',
+          }}
+        >
+          {underlying} Chart <ArrowUpRight size={14} strokeWidth={1.5} />
+        </Link>
+      </div>
+
       <Card
         title="Option Chain & Greeks"
         subtitle={

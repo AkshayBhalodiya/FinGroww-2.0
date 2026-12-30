@@ -78,12 +78,49 @@ export default function MarketsPage() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Markets &amp; Execution</h1>
-        <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-          Live NSE equities &amp; F&amp;O universe — press Buy or Sell to trade immediately or open Details for charts
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Markets</div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Markets</h1>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+            Live NSE equities &amp; F&amp;O contracts — press Buy or Sell to trade immediately or open Details for charts
+          </div>
         </div>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            height: 30,
+            padding: '0 10px',
+            borderRadius: 999,
+            backgroundColor: 'rgba(76,195,138,0.12)',
+            color: 'var(--bullish)',
+            fontSize: '0.75rem',
+            fontWeight: 500,
+          }}
+        >
+          <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: 'var(--bullish)' }} />
+          {overview?.freshness === 'LIVE' ? 'Market open' : 'Market snapshot'}
+        </span>
       </div>
+
+      {overview && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }} className="tabular-nums">
+          {overview.indices.slice(0, 5).map((idx) => {
+            const up = idx.change >= 0;
+            return (
+              <Link key={idx.symbol} href={`/chart/${encodeURIComponent(idx.symbol)}`} className="index-card">
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>{idx.name}</div>
+                <div style={{ fontSize: '1.125rem', fontWeight: 500 }}>{fmt2(idx.lastPrice)}</div>
+                <div style={{ fontSize: '0.75rem', color: up ? 'var(--bullish)' : 'var(--bearish)' }}>
+                  {up ? '+' : ''}{idx.change.toFixed(2)} ({up ? '+' : ''}{idx.changePercent.toFixed(2)}%)
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <input
@@ -158,28 +195,41 @@ export default function MarketsPage() {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: activeRow ? 'minmax(0, 1fr) 320px' : '1fr', gap: 16, alignItems: 'start' }}>
-        <Card title={`Contracts (${rows.length})`} subtitle="Live quotes via WebSocket">
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 16, alignItems: 'start' }}>
+        <Card title={`Markets & F&O contracts (${rows.length})`} subtitle="Live quotes via WebSocket">
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
-                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>SYMBOL</th>
-                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>SECTOR</th>
+                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>CONTRACT / SYMBOL</th>
+                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>EXPIRY</th>
                   <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>LAST PRICE</th>
                   <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>CHANGE</th>
                   <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>ACTIONS</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr key={r.symbol} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                    <td style={{ padding: 8, fontWeight: 500 }}>{r.symbol}</td>
-                    <td style={{ padding: 8, color: 'var(--text-secondary)' }}>{r.sector ?? 'Equity'}</td>
-                    <td style={{ padding: 8, textAlign: 'right' }}>₹{fmt2(r.lastPrice)}</td>
-                    <td style={{ padding: 8, textAlign: 'right', color: r.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
-                      {r.changePercent >= 0 ? '+' : ''}{r.changePercent.toFixed(2)}%
-                    </td>
+                {rows.map((r) => {
+                  const isFno = r.indices.includes('FNO');
+                  const chgRs = r.lastPrice * (r.changePercent / 100);
+                  return (
+                    <tr key={r.symbol} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                      <td style={{ padding: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontWeight: 500 }}>{r.symbol}</span>
+                          <span style={{ fontSize: '0.6875rem', padding: '1px 5px', borderRadius: 4, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}>EQ</span>
+                          <span style={{ fontSize: '0.6875rem', padding: '1px 5px', borderRadius: 4, backgroundColor: 'var(--bg-elevated)', color: isFno ? '#60a5fa' : 'var(--text-muted)' }}>
+                            {isFno ? 'NSE · F&O' : 'NSE'}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2 }}>{r.sector ?? 'Equity'}</div>
+                      </td>
+                      <td style={{ padding: 8, color: 'var(--text-muted)' }}>—</td>
+                      <td style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>₹{fmt2(r.lastPrice)}</td>
+                      <td style={{ padding: 8, textAlign: 'right', color: r.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+                        <div>{r.changePercent >= 0 ? '+' : ''}{r.changePercent.toFixed(2)}%</div>
+                        <div style={{ fontSize: '0.6875rem' }}>{chgRs >= 0 ? '+' : ''}₹{fmt2(chgRs)}</div>
+                      </td>
                     <td style={{ padding: 8, textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                         <button
@@ -202,11 +252,20 @@ export default function MarketsPage() {
                       </span>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </Card>
+
+        {!activeRow && (
+          <Card title="Order Ticket" subtitle="Instant Paper Execution">
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Press <strong>Buy</strong> or <strong>Sell</strong> on any stock or F&amp;O contract to trade immediately, or open <strong>Details</strong> for charts &amp; Greeks.
+            </div>
+          </Card>
+        )}
 
         {activeRow && (
           <Card title={`${activeRow.symbol} · NSE`} subtitle={`LTP ₹${fmt2(activeRow.lastPrice)} (${activeRow.changePercent >= 0 ? '+' : ''}${activeRow.changePercent.toFixed(2)}%)`}>

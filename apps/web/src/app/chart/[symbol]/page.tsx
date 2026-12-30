@@ -216,7 +216,34 @@ export default function SymbolChartPage() {
         </div>
       </div>
 
-      <Card title={`${rawSymbol} OHLCV`} subtitle={meta}>
+      <Card title={`${rawSymbol} OHLCV · Charts PRO`} subtitle={meta}>
+        {overview && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }} className="tabular-nums">
+            {overview.indices.slice(0, 5).map((idx) => (
+              <Link
+                key={idx.symbol}
+                href={`/chart/${encodeURIComponent(idx.symbol)}`}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 6,
+                  border: `1px solid ${idx.symbol === rawSymbol ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                  backgroundColor: idx.symbol === rawSymbol ? 'var(--bg-elevated)' : 'transparent',
+                  color: 'var(--text-primary)',
+                  textDecoration: 'none',
+                  fontSize: '0.75rem',
+                  display: 'inline-flex',
+                  gap: 6,
+                }}
+              >
+                <span style={{ fontWeight: 500 }}>{idx.symbol}</span>
+                <span>{idx.lastPrice.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+                <span style={{ color: idx.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+                  {idx.changePercent >= 0 ? '+' : ''}{idx.changePercent.toFixed(1)}%
+                </span>
+              </Link>
+            ))}
+          </div>
+        )}
         <PriceAlertForm symbol={rawSymbol} price={livePrice} />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

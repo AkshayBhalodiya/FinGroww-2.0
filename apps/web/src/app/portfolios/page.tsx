@@ -56,9 +56,10 @@ export default function PortfoliosManagerPage() {
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Portfolios (Multi-Sandbox Manager)</h1>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Portfolios</div>
+        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Portfolios</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-          Isolated virtual paper desks with independent cash balances, charges, and P&amp;L
+          SANDBOX: each portfolio has its own virtual cash, holdings and orders, so you can try different strategies side by side. No real money.
         </div>
       </div>
 

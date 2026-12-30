@@ -20,6 +20,9 @@ export default function AlertsPage() {
   const [advCooldown, setAdvCooldown] = useState(60);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [soundOn, setSoundOn] = useState(true);
+  const [alertTriggers, setAlertTriggers] = useState({ approval: true, tipOutcome: true, slTargetFill: true });
+  const [deviceNote, setDeviceNote] = useState<string | null>(null);
 
   function load() {
     setLoading(true);
@@ -71,6 +74,64 @@ export default function AlertsPage() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
+      <div>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Alerts</div>
+        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Alerts</h1>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+        <Card title="Alert me when…" subtitle="Trigger preferences">
+          <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
+            {([
+              ['approval', 'A tip needs my approval, or waits for its entry'],
+              ['tipOutcome', 'A tip was traded, refused or skipped'],
+              ['slTargetFill', 'Stop-loss, target or limit order filled'],
+            ] as const).map(([key, label]) => (
+              <label key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span>{label}</span>
+                <input
+                  type="checkbox"
+                  checked={alertTriggers[key]}
+                  onChange={(e) => setAlertTriggers((prev) => ({ ...prev, [key]: e.target.checked }))}
+                />
+              </label>
+            ))}
+          </div>
+        </Card>
+
+        <Card title="On this device" subtitle="System notifications & sound">
+          <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Sound</span>
+              <input type="checkbox" checked={soundOn} onChange={(e) => setSoundOn(e.target.checked)} />
+            </label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== 'undefined' && 'Notification' in window) {
+                    void Notification.requestPermission().then((p) => setDeviceNote(`Browser notifications: ${p}`));
+                  } else {
+                    setDeviceNote('Browser notifications not supported in this context.');
+                  }
+                }}
+                style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' }}
+              >
+                Allow System Notifications
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeviceNote(soundOn ? 'Test chime triggered.' : 'Sound is muted.')}
+                style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid var(--border-subtle)', backgroundColor: 'transparent', color: 'var(--text-primary)', fontSize: '0.8125rem' }}
+              >
+                Test sound &amp; alert
+              </button>
+            </div>
+            {deviceNote && <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>{deviceNote}</div>}
+          </div>
+        </Card>
+      </div>
+
       <Card title="Price Alerts" subtitle="Create price-cross alerts and manage active rules">
         {error && <ErrorState message={error} />}
         <form onSubmit={onCreate} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
