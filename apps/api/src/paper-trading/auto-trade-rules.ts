@@ -206,3 +206,29 @@ export function protectiveOrder<T extends { side: string; quantity: number; stop
   }
   return protector;
 }
+
+/**
+ * Adaptive position-sizing multiplier based on recent closed-trade P&Ls (most recent first):
+ * - 2+ consecutive losses -> 0.50x (drawdown protection)
+ * - 1 recent loss         -> 0.75x
+ * - 3+ consecutive wins   -> 1.15x (capped boost)
+ * - otherwise             -> 1.00x
+ */
+export function computeAdaptiveRiskMultiplier(recentPnls: number[]): number {
+  if (recentPnls.length === 0) return 1;
+  let lossStreak = 0;
+  for (const p of recentPnls) {
+    if (p < 0) lossStreak += 1;
+    else break;
+  }
+  if (lossStreak >= 2) return 0.5;
+  if (lossStreak === 1) return 0.75;
+
+  let winStreak = 0;
+  for (const p of recentPnls) {
+    if (p > 0) winStreak += 1;
+    else break;
+  }
+  if (winStreak >= 3) return 1.15;
+  return 1;
+}

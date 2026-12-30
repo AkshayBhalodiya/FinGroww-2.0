@@ -20,6 +20,7 @@ import { apiClient } from '../../lib/api';
 import { PaperPerformance } from '../../components/PaperPerformance';
 import { ClosedTrades, HoldingCard, HoldingView } from '../../components/paper/TradeViews';
 import { TodayCard } from '../../components/paper/TodayCard';
+import { MarketSentimentCompass } from '../../components/MarketSentimentCompass';
 
 const fieldStyle: React.CSSProperties = {
   height: 36,
@@ -585,6 +586,8 @@ export default function PaperTradingPage() {
           </div>
         )}
       </div>
+
+      <MarketSentimentCompass />
 
       {error && <ErrorState message={error} />}
 

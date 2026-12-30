@@ -74,6 +74,7 @@ const navGroups = [
       { href: '/ai-radar', label: 'AI - Radar', icon: Radar },
       { href: '/ai-zth', label: 'AI - ZTH', icon: Rocket },
       { href: '/comeback', label: 'ComeBack', icon: Radar },
+      { href: '/ai-wealth', label: 'AI - Wealth', icon: TrendingUp },
       { href: '/tips', label: 'Trading Tips', icon: Newspaper },
       { href: '/reports', label: 'AI Reports', icon: BarChart3 },
       { href: '/screeners', label: 'Stock Screeners', icon: SlidersHorizontal },

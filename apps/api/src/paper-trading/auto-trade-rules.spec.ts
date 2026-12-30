@@ -156,3 +156,15 @@ describe('planLabEntry', () => {
     expect(planLabEntry({ ...base, ltp: 90 }).ok).toBe(false);
   });
 });
+
+import { computeAdaptiveRiskMultiplier } from './auto-trade-rules';
+
+describe('computeAdaptiveRiskMultiplier', () => {
+  it('scales down on loss streaks and boosts modestly on 3+ win streaks', () => {
+    expect(computeAdaptiveRiskMultiplier([])).toBe(1);
+    expect(computeAdaptiveRiskMultiplier([-120])).toBe(0.75);
+    expect(computeAdaptiveRiskMultiplier([-120, -80])).toBe(0.5);
+    expect(computeAdaptiveRiskMultiplier([200, -100])).toBe(1);
+    expect(computeAdaptiveRiskMultiplier([100, 150, 220])).toBe(1.15);
+  });
+});
