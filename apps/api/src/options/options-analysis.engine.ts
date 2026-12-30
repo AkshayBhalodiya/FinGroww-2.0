@@ -144,7 +144,7 @@ export function analyzeIndexOptionContract(
     };
   }
 
-  // 4) Resolve actual available contract from chain (prefer ~0.55 delta or nearest ATM)
+  // 4) Resolve actual available contract from chain maximizing expected % ROI across OTM / ATM / near-ITM (delta 0.32..0.62)
   const optionType = params.direction === SetupDirection.BUY ? OptionType.CE : OptionType.PE;
   const candidates = chain.strikes
     .map((row) => {
@@ -162,14 +162,28 @@ export function analyzeIndexOptionContract(
     };
   }
 
-  const best = candidates.reduce((acc, cur) => {
-    const curDelta = cur.leg.greeks ? Math.abs(cur.leg.greeks.delta) : null;
-    const accDelta = acc.leg.greeks ? Math.abs(acc.leg.greeks.delta) : null;
-    if (curDelta !== null && accDelta !== null) {
-      return Math.abs(curDelta - 0.55) < Math.abs(accDelta - 0.55) ? cur : acc;
-    }
-    return Math.abs(cur.strike - spotPrice) < Math.abs(acc.strike - spotPrice) ? cur : acc;
+  const expectedSpotMove = spotPrice * (daysToExpiry <= 2 ? 0.008 : 0.015);
+  const sweetSpot = candidates.filter((c) => {
+    if (!c.leg.greeks) return true;
+    const d = Math.abs(c.leg.greeks.delta);
+    return d >= 0.32 && d <= 0.62;
   });
+  const pool = sweetSpot.length > 0 ? sweetSpot : candidates;
+
+  const scoreCandidate = (c: { strike: number; leg: OptionLegQuote }): number => {
+    const prem = c.leg.ask && c.leg.ask > 0 ? c.leg.ask : c.leg.ltp;
+    const delta = c.leg.greeks ? Math.abs(c.leg.greeks.delta) : Math.max(0.25, 0.5 - Math.abs(c.strike - spotPrice) / (spotPrice * 0.04));
+    const gamma = c.leg.greeks ? Math.abs(c.leg.greeks.gamma) : 0;
+    const theta = c.leg.greeks ? Math.abs(c.leg.greeks.theta) : 0;
+    const expectedGain = delta * expectedSpotMove + 0.5 * gamma * expectedSpotMove * expectedSpotMove;
+    const dailyThetaDrag = daysToExpiry <= 2 ? theta * 1.5 : theta;
+    const netExpectedRoi = (expectedGain - dailyThetaDrag) / Math.max(1, prem);
+    const spreadPct = c.leg.bid && c.leg.ask && c.leg.ask > c.leg.bid ? (c.leg.ask - c.leg.bid) / prem : 0;
+    const liquidBonus = c.leg.volume >= cfg.minVolume && c.leg.oi >= cfg.minOi ? 0.2 : -0.5;
+    return netExpectedRoi - spreadPct * 2 + liquidBonus;
+  };
+
+  const best = pool.reduce((acc, cur) => (scoreCandidate(cur) > scoreCandidate(acc) ? cur : acc));
 
   const { strike, leg } = best;
 

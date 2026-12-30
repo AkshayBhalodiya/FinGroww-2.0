@@ -26,7 +26,18 @@ export class OptionsController {
   @Get('contracts')
   @ApiOperation({ summary: 'Search eligible option contracts and expiries for an underlying' })
   getContracts(@Query('underlying') underlying = 'NIFTY', @Query('expiry') expiry?: string) {
-    return this.optionsService.getContracts(underlying, expiry);
+    return this.optionsService.getLiveContracts(underlying, expiry);
+  }
+
+  @Get('quote')
+  @ApiOperation({ summary: 'Read live NSE option contract quote (premium, bid/ask, OI, IV, expiry)' })
+  getOptionQuote(
+    @Query('symbol') symbol: string,
+    @Query('strike') strike: string,
+    @Query('optionType') optionType: OptionType = OptionType.CE,
+    @Query('expiry') expiry?: string,
+  ) {
+    return this.optionsService.getLiveQuote(symbol, Number(strike), optionType, expiry);
   }
 
   @Get('greeks')

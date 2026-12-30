@@ -388,12 +388,19 @@ export class BreakoutStrategyService {
     if (score < 70) return null;
 
     const stLabel = supertrend?.direction === 1 ? 'BULLISH' : 'BEARISH';
-    const riskDist = Math.max(2.0 * atr, price * 0.008);
+    const isIndex = /^(NIFTY|BANKNIFTY|FINNIFTY|SENSEX|MIDCP50|\^NSE)/i.test(symbol.trim());
+    const rawRiskDist = Math.max(1.5 * atr, price * 0.008);
+    const riskDist = isIndex ? Math.min(rawRiskDist, price * 0.01) : Math.min(rawRiskDist, price * 0.025);
     const strikeStep = price < 300 ? 5 : price < 1000 ? 10 : price < 3000 ? 20 : price < 6000 ? 50 : 100;
     const optionType = isBuy ? OptionType.CE : OptionType.PE;
-    const strike = isBuy
-      ? Math.floor(price / strikeStep) * strikeStep
-      : Math.ceil(price / strikeStep) * strikeStep;
+    const expectedMovePct = (riskDist / Math.max(1, price)) * 100;
+    // Prefer 1-step OTM for higher ROI on strong conviction/move, else nearest ATM for balanced delta
+    const strike =
+      expectedMovePct >= 2.5 || score >= 85
+        ? isBuy
+          ? Math.ceil(price / strikeStep) * strikeStep
+          : Math.floor(price / strikeStep) * strikeStep
+        : Math.round(price / strikeStep) * strikeStep;
     const intrinsic = Math.max(0, isBuy ? price - strike : strike - price);
     const indicativePremium = round2(intrinsic + atr * 0.85);
     const expiryDate = new Date(Date.now() + 14 * 24 * 60 * 60_000).toISOString().slice(0, 10);
@@ -416,7 +423,7 @@ export class BreakoutStrategyService {
       const stopLoss = round2(entryZone.min - riskDist);
       const worstEntry = entryZone.max;
       const r = Math.max(0.01, worstEntry - stopLoss);
-      const targets = [round2(worstEntry + 1.0 * r), round2(worstEntry + 1.8 * r), round2(worstEntry + 2.6 * r)];
+      const targets = [round2(worstEntry + 1.0 * r), round2(worstEntry + 1.6 * r), round2(worstEntry + 2.2 * r)];
       const actualRR = round2((targets[1] - worstEntry) / r);
       const invalidation = `Close below ₹${stopLoss} invalidates bullish setup`;
       const explanation = buildSignalExplanation({
@@ -473,7 +480,7 @@ export class BreakoutStrategyService {
     const stopLoss = round2(entryZone.max + riskDist);
     const worstEntry = entryZone.min;
     const r = Math.max(0.01, stopLoss - worstEntry);
-    const targets = [round2(worstEntry - 1.0 * r), round2(worstEntry - 1.8 * r), round2(worstEntry - 2.6 * r)];
+    const targets = [round2(worstEntry - 1.0 * r), round2(worstEntry - 1.6 * r), round2(worstEntry - 2.2 * r)];
     const actualRR = round2((worstEntry - targets[1]) / r);
     const invalidation = `Close above ₹${stopLoss} invalidates bearish setup`;
     const explanation = buildSignalExplanation({
@@ -636,10 +643,18 @@ export class BreakoutStrategyService {
     );
     if (score < 70) return null;
 
-    const riskDist = Math.max(2.0 * atr, price * 0.012);
+    const isIndex = /^(NIFTY|BANKNIFTY|FINNIFTY|SENSEX|MIDCP50|\^NSE)/i.test(symbol.trim());
+    const rawRiskDist = Math.max(1.5 * atr, price * 0.01);
+    const riskDist = isIndex ? Math.min(rawRiskDist, price * 0.01) : Math.min(rawRiskDist, price * 0.03);
     const strikeStep = price < 300 ? 5 : price < 1000 ? 10 : price < 3000 ? 20 : price < 6000 ? 50 : 100;
     const optionType = isBuy ? OptionType.CE : OptionType.PE;
-    const strike = isBuy ? Math.floor(price / strikeStep) * strikeStep : Math.ceil(price / strikeStep) * strikeStep;
+    const expectedMovePct = ((1.5 * riskDist) / Math.max(1, price)) * 100;
+    const strike =
+      expectedMovePct >= 2.5 || score >= 85
+        ? isBuy
+          ? Math.ceil(price / strikeStep) * strikeStep
+          : Math.floor(price / strikeStep) * strikeStep
+        : Math.round(price / strikeStep) * strikeStep;
     const intrinsic = Math.max(0, isBuy ? price - strike : strike - price);
     const indicativePremium = round2(intrinsic + atr * 1.25);
     const expiryDate = new Date(Date.now() + 30 * 24 * 60 * 60_000).toISOString().slice(0, 10);
@@ -654,11 +669,13 @@ export class BreakoutStrategyService {
     };
 
     if (isBuy) {
-      const entryZone = { min: round2(price - 0.35 * atr), max: round2(price + 0.2 * atr) };
+      const entryAtr = Math.min(atr, riskDist);
+      const entryZone = { min: round2(price - 0.35 * entryAtr), max: round2(price + 0.2 * entryAtr) };
       const stopLoss = round2(entryZone.min - riskDist);
       const worstEntry = entryZone.max;
       const r = Math.max(0.01, worstEntry - stopLoss);
-      const targets = [round2(worstEntry + 1.5 * r), round2(worstEntry + 2.5 * r), round2(worstEntry + 3.5 * r)];
+      const [m1, m2, m3] = isIndex ? [1.0, 1.6, 2.2] : [1.2, 2.0, 2.8];
+      const targets = [round2(worstEntry + m1 * r), round2(worstEntry + m2 * r), round2(worstEntry + m3 * r)];
       const actualRR = round2((targets[1] - worstEntry) / r);
       const invalidation = `Daily close below ₹${stopLoss} invalidates swing setup`;
       const explanation = buildSignalExplanation({
@@ -707,11 +724,13 @@ export class BreakoutStrategyService {
       };
     }
 
-    const entryZone = { min: round2(price - 0.2 * atr), max: round2(price + 0.35 * atr) };
+    const entryAtr = Math.min(atr, riskDist);
+    const entryZone = { min: round2(price - 0.2 * entryAtr), max: round2(price + 0.35 * entryAtr) };
     const stopLoss = round2(entryZone.max + riskDist);
     const worstEntry = entryZone.min;
     const r = Math.max(0.01, stopLoss - worstEntry);
-    const targets = [round2(worstEntry - 1.5 * r), round2(worstEntry - 2.5 * r), round2(worstEntry - 3.5 * r)];
+    const [m1, m2, m3] = isIndex ? [1.0, 1.6, 2.2] : [1.2, 2.0, 2.8];
+    const targets = [round2(worstEntry - m1 * r), round2(worstEntry - m2 * r), round2(worstEntry - m3 * r)];
     const actualRR = round2((worstEntry - targets[1]) / r);
     const invalidation = `Daily close above ₹${stopLoss} invalidates swing setup`;
     const explanation = buildSignalExplanation({

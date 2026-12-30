@@ -147,6 +147,14 @@ export interface SetupLeg {
   side: SetupDirection;
   indicativePremium?: number;
   lotSize: number;
+  ltp?: number;
+  bid?: number;
+  ask?: number;
+  oi?: number;
+  iv?: number;
+  volume?: number;
+  quoteSource?: string;
+  updatedAt?: string;
 }
 
 export interface SetupItem {

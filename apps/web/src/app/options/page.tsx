@@ -28,11 +28,23 @@ export default function OptionsPage() {
 
   useEffect(() => {
     if (!expiry) return;
+    let alive = true;
     setError(null);
-    apiClient
-      .getOptionChain(underlying, expiry)
-      .then((res) => setChain(res.data))
-      .catch((err) => setError((err as Error).message));
+    const load = () =>
+      apiClient
+        .getOptionChain(underlying, expiry)
+        .then((res) => {
+          if (alive) setChain(res.data);
+        })
+        .catch((err) => {
+          if (alive) setError((err as Error).message);
+        });
+    void load();
+    const timer = setInterval(() => void load(), 3_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, [underlying, expiry]);
 
   return (
@@ -69,10 +81,16 @@ export default function OptionsPage() {
           </select>
           
         </div>
-        {chain && (
+        {chain && chain.source !== 'NSE_LIVE_OPTION_CHAIN' && (
           <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: '0.875rem' }}>
             These option prices, OI and Greeks are calculated by this app from the index level. They are not market prices and will differ
             from your broker. Do not trade on them.
+          </div>
+        )}
+        {chain?.source === 'NSE_LIVE_OPTION_CHAIN' && (
+          <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--bullish)', fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="live-dot" />
+            <span>NSE Live Option Chain · Spot, Premiums &amp; OI auto-updating every 3s</span>
           </div>
         )}
         {chain?.source === 'CURATED_MVP_FEED' && (

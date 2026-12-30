@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
   DataFreshness,
   OptionChainAnalytics,
   OptionChainSnapshotDto,
   OptionContractDto,
+  OptionContractQuoteDto,
   OptionContractsResponse,
   OptionGreeks,
   OptionStrikeRow,
@@ -12,6 +13,8 @@ import {
   SetupDirection,
   StrategyPayoffResponse,
 } from '@atp/types';
+import { getNseMarketSession } from '../market-data/nse-market-hours';
+import { NseLiveChainResult, NseOptionChainProvider, nseDateToIso } from './nse-option-chain.provider';
 
 function round4(n: number): number {
   return Math.round((n + Number.EPSILON) * 10000) / 10000;
@@ -41,6 +44,8 @@ function normCdf(x: number): number {
 
 @Injectable()
 export class OptionsService {
+  constructor(@Optional() private readonly nseOptionChain?: NseOptionChainProvider) {}
+
   calculateGreeks(params: {
     spot: number;
     strike: number;
@@ -83,12 +88,118 @@ export class OptionsService {
 
   async getLiveOrSimulatedChain(underlying = 'NIFTY', expiry?: string): Promise<OptionChainSnapshotDto> {
     const clean = underlying.toUpperCase().trim() || 'NIFTY';
+    const live = await this.nseOptionChain?.fetchLiveChain(clean, expiry).catch(() => null);
+    if (live) {
+      return this.buildChainFromNseLive(live);
+    }
+
     const targetExpiry = expiry ?? OptionsService.nextExpiry();
     const { spot, vix } = await this.fetchYahooSpotAndVix(clean);
     if (spot) {
       return this.buildChainForSpot(clean, targetExpiry, spot, vix ?? 14, 'YAHOO_SPOT_VIX_BS');
     }
     return this.getChain(clean, targetExpiry);
+  }
+
+  async getLiveQuote(
+    underlying: string,
+    strike: number,
+    optionType: OptionType,
+    expiry?: string,
+  ): Promise<OptionContractQuoteDto | null> {
+    const clean = underlying.toUpperCase().trim();
+    if (!clean || !Number.isFinite(strike) || strike <= 0) return null;
+    return (await this.nseOptionChain?.getLiveOptionQuote(clean, strike, optionType, expiry).catch(() => null)) ?? null;
+  }
+
+  async getLiveContracts(underlying = 'NIFTY', expiry?: string): Promise<OptionContractsResponse> {
+    const fallback = this.getContracts(underlying, expiry);
+    const clean = underlying.toUpperCase().trim() || 'NIFTY';
+    const expiriesNse = await this.nseOptionChain?.getExpiries(clean).catch(() => []);
+    if (!expiriesNse || expiriesNse.length === 0) return fallback;
+
+    const todayIso = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    const upcoming = expiriesNse.map(nseDateToIso).filter((iso) => iso >= todayIso).slice(0, 6);
+    if (upcoming.length === 0) return fallback;
+
+    return {
+      ...fallback,
+      expiries: upcoming,
+      source: 'NSE_LIVE_OPTION_CHAIN',
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private buildChainFromNseLive(live: NseLiveChainResult): OptionChainSnapshotDto {
+    const spot = live.spotPrice;
+    const dte = Math.max(1, Math.round((new Date(live.expiryIso).getTime() - Date.now()) / 86400000));
+    // Focus on +-10 strikes around ATM for display, while keeping full strikes sorted
+    let atmIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < live.rows.length; i++) {
+      const diff = Math.abs(live.rows[i].strike - spot);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        atmIdx = i;
+      }
+    }
+    const start = Math.max(0, atmIdx - 10);
+    const end = Math.min(live.rows.length, atmIdx + 11);
+    const windowRows = live.rows.slice(start, end);
+
+    const strikes: OptionStrikeRow[] = windowRows.map((r) => {
+      const ceIv = r.ce?.impliedVolatility && r.ce.impliedVolatility > 0 ? r.ce.impliedVolatility : 14;
+      const peIv = r.pe?.impliedVolatility && r.pe.impliedVolatility > 0 ? r.pe.impliedVolatility : 14.5;
+      const ceLtp = round2(r.ce?.lastPrice ?? r.ce?.buyPrice1 ?? 0);
+      const peLtp = round2(r.pe?.lastPrice ?? r.pe?.buyPrice1 ?? 0);
+
+      return {
+        strike: r.strike,
+        ce: r.ce
+          ? {
+              ltp: ceLtp,
+              bid: round2(r.ce.buyPrice1 ?? ceLtp),
+              ask: round2(r.ce.sellPrice1 ?? ceLtp),
+              oi: Math.round(r.ce.openInterest ?? 0),
+              changeInOi: Math.round(r.ce.changeinOpenInterest ?? 0),
+              iv: round2(r.ce.impliedVolatility ?? 0),
+              volume: Math.round(r.ce.totalTradedVolume ?? 0),
+              greeks: this.calculateGreeks({ spot, strike: r.strike, daysToExpiry: dte, ivPercent: ceIv, optionType: OptionType.CE }),
+            }
+          : undefined,
+        pe: r.pe
+          ? {
+              ltp: peLtp,
+              bid: round2(r.pe.buyPrice1 ?? peLtp),
+              ask: round2(r.pe.sellPrice1 ?? peLtp),
+              oi: Math.round(r.pe.openInterest ?? 0),
+              changeInOi: Math.round(r.pe.changeinOpenInterest ?? 0),
+              iv: round2(r.pe.impliedVolatility ?? 0),
+              volume: Math.round(r.pe.totalTradedVolume ?? 0),
+              greeks: this.calculateGreeks({ spot, strike: r.strike, daysToExpiry: dte, ivPercent: peIv, optionType: OptionType.PE }),
+            }
+          : undefined,
+      };
+    });
+
+    const totalCeOi = strikes.reduce((a, r) => a + (r.ce?.oi ?? 0), 0);
+    const totalPeOi = strikes.reduce((a, r) => a + (r.pe?.oi ?? 0), 0);
+    const isLive = getNseMarketSession().open;
+
+    return {
+      label: 'NSE_LIVE',
+      underlying: live.underlying,
+      spotPrice: spot,
+      expiry: live.expiryIso,
+      expiries: live.expiriesIso,
+      pcr: round2(totalPeOi / Math.max(1, totalCeOi)),
+      maxPain: OptionsService.computeMaxPain(strikes),
+      analytics: OptionsService.analyze(strikes, spot),
+      freshness: isLive ? DataFreshness.LIVE : DataFreshness.DELAYED,
+      source: 'NSE_LIVE_OPTION_CHAIN',
+      timestamp: live.timestamp,
+      strikes,
+    };
   }
 
   private async fetchYahooSpotAndVix(underlying: string): Promise<{ spot: number | null; vix: number | null }> {

@@ -141,6 +141,27 @@ export interface OptionContractsResponse {
   timestamp: string;
 }
 
+export interface OptionContractQuoteDto {
+  underlying: string;
+  symbol: string;
+  strike: number;
+  optionType: OptionType;
+  expiry: string;
+  lotSize: number;
+  ltp: number;
+  change: number;
+  changePercent: number;
+  bid: number;
+  ask: number;
+  oi: number;
+  volume: number;
+  iv: number;
+  underlyingSpot: number;
+  freshness: DataFreshness;
+  source: string;
+  timestamp: string;
+}
+
 export interface AssistantCitation {
   source: string;
   refId?: string;

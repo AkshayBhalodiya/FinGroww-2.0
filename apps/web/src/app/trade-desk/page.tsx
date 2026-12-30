@@ -12,7 +12,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { SetupCategory, SetupDirection, SetupItem, SetupPerformanceReportDto, SetupStatus, TradeMode } from '@atp/types';
+import { OptionContractQuoteDto, OptionType, SetupCategory, SetupDirection, SetupItem, SetupPerformanceReportDto, SetupStatus, TradeMode } from '@atp/types';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { TradePlan } from '../../components/ui/Charts';
 import { SetupHistory } from '../../components/SetupHistory';
@@ -40,6 +40,97 @@ const zoneCopy: Record<string, string> = {
   NEAR_ENTRY: 'Near entry',
 };
 
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function getHoldingHorizon(s: SetupItem): { type: string; duration: string } {
+  const tf = (s.timeframe ?? '').toLowerCase();
+  if (s.category === SetupCategory.SWING || tf.includes('swing') || tf.includes('3-15')) {
+    return { type: 'Swing', duration: '3–15 Trading Days' };
+  }
+  if (s.category === SetupCategory.POSITIONAL || tf.includes('positional') || tf.includes('1w') || tf.includes('month')) {
+    return { type: 'Positional', duration: '2–8 Weeks' };
+  }
+  if (tf.includes('5m') || tf.includes('15m') || tf.includes('intraday')) {
+    return { type: 'Intraday', duration: 'Same Day (by 3:15 PM)' };
+  }
+  if (tf.includes('1h') || tf.includes('60m')) {
+    return { type: 'Intraday / BTST', duration: '1–3 Trading Days' };
+  }
+  return { type: 'Short-Term / Swing', duration: '2–10 Trading Days' };
+}
+
+function computeOptionTradePlan(
+  s: SetupItem,
+  oq: OptionContractQuoteDto,
+  spot: number,
+  zoneKey: string | null,
+) {
+  const isBuy = s.direction === SetupDirection.BUY;
+  const delta = 0.55;
+  const midSpotEntry = (s.entryZone.min + s.entryZone.max) / 2;
+  const favorableMove = (targetSpot: number) => (isBuy ? targetSpot - spot : spot - targetSpot);
+
+  const dMin = favorableMove(s.entryZone.min) * delta;
+  const dMax = favorableMove(s.entryZone.max) * delta;
+  const entryLow = Math.max(0.05, round2(oq.ltp + Math.min(dMin, dMax)));
+  const entryHigh = Math.max(entryLow, round2(oq.ltp + Math.max(dMin, dMax)));
+  const entryMid = (entryLow + entryHigh) / 2;
+
+  const slDist = Math.abs(midSpotEntry - s.stopLoss) * delta;
+  const optSl = Math.max(0.05, round2(entryLow - slDist));
+  const optTargets = s.targets.map((t) => Math.max(entryHigh + 0.05, round2(entryMid + Math.abs(t - midSpotEntry) * delta)));
+
+  const t1Hit = s.targets.length > 0 && (isBuy ? spot >= s.targets[0] : spot <= s.targets[0]);
+  const pastEntry = zoneKey === (isBuy ? 'ABOVE_ENTRY' : 'BELOW_ENTRY');
+  const stoppedOut = zoneKey === 'BELOW_STOP' || zoneKey === 'ABOVE_STOP';
+  const readyToBuy = zoneKey === 'IN_ENTRY' || zoneKey === 'NEAR_ENTRY';
+
+  const step = spot < 300 ? 5 : spot < 1000 ? 10 : spot < 3000 ? 20 : spot < 6000 ? 50 : spot < 30000 ? 50 : 100;
+  const nextStrike = isBuy ? Math.ceil(spot / step) * step : Math.floor(spot / step) * step;
+
+  let status: { label: string; color: string; bg: string; note: string };
+  if (stoppedOut) {
+    status = {
+      label: 'INVALIDATED · SL Breached',
+      color: 'var(--bearish)',
+      bg: 'rgba(229, 72, 77, 0.12)',
+      note: 'Spot breached SL — skip this option trade.',
+    };
+  } else if (t1Hit) {
+    status = {
+      label: 'T1 HIT · Book / Trail SL',
+      color: 'var(--bullish)',
+      bg: 'rgba(76, 195, 138, 0.12)',
+      note: `Target 1 achieved on spot. Trail SL if holding; next strike to watch: ${nextStrike} ${oq.optionType}.`,
+    };
+  } else if (pastEntry) {
+    status = {
+      label: 'IN TRADE · Running (Do Not Chase)',
+      color: 'var(--warning)',
+      bg: 'rgba(217, 119, 6, 0.12)',
+      note: `Entry zone already crossed. Hold if already in trade, or check next strike: ${nextStrike} ${oq.optionType}.`,
+    };
+  } else if (readyToBuy) {
+    status = {
+      label: 'BUY NOW · In Entry Zone',
+      color: 'var(--bullish)',
+      bg: 'rgba(76, 195, 138, 0.12)',
+      note: 'Live price is in entry zone. Buy near option LTP with SL & Targets below.',
+    };
+  } else {
+    status = {
+      label: 'WAIT · Entry Pending',
+      color: 'var(--text-secondary)',
+      bg: 'var(--bg-surface)',
+      note: 'Wait for spot to reach entry zone before buying this strike.',
+    };
+  }
+
+  return { entryLow, entryHigh, optSl, optTargets, status };
+}
+
 export default function TradeDeskPage() {
   const { overview } = useLiveMarket();
   const [setups, setSetups] = useState<SetupItem[]>([]);
@@ -61,6 +152,7 @@ export default function TradeDeskPage() {
   const [mode, setMode] = useState<TradeMode>(TradeMode.PAPER);
   const [acknowledged, setAcknowledged] = useState(false);
   const [applyStatus, setApplyStatus] = useState<string | null>(null);
+  const [optionQuotes, setOptionQuotes] = useState<Record<string, OptionContractQuoteDto>>({});
   const autoScannedRef = useRef(false);
 
   const livePriceMap = useMemo(() => {
@@ -108,8 +200,58 @@ export default function TradeDeskPage() {
       })
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
+    // Auto-refresh setups every 60s so new trades appear without manual reload
+    const listTimer = showSaved
+      ? null
+      : setInterval(() => {
+          apiClient.listSetups({ category }).then((r) => setSetups(r.data)).catch(() => {});
+        }, 60_000);
+    return () => {
+      if (listTimer) clearInterval(listTimer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, showSaved, showPerformance]);
+
+  // Tick-by-tick live NSE option quote polling (every 3s) for visible setups that have an option leg
+  useEffect(() => {
+    const targets = filteredSetups
+      .filter((s) => s.legs?.[0]?.strike && s.legs?.[0]?.optionType)
+      .slice(0, 12)
+      .map((s) => ({
+        underlying: s.symbol.split(' ')[0].toUpperCase(),
+        strike: s.legs![0].strike!,
+        optionType: s.legs![0].optionType as OptionType,
+        expiry: s.legs![0].expiry,
+      }));
+    if (targets.length === 0) return;
+
+    let alive = true;
+    const refreshQuotes = async () => {
+      const results = await Promise.all(
+        targets.map((t) =>
+          apiClient
+            .getOptionQuote(t.underlying, t.strike, t.optionType, t.expiry)
+            .then((r) => (r.data ? { key: `${t.underlying}:${t.strike}:${t.optionType}`, quote: r.data } : null))
+            .catch(() => null),
+        ),
+      );
+      if (!alive) return;
+      setOptionQuotes((prev) => {
+        const next = { ...prev };
+        for (const item of results) {
+          if (item) next[item.key] = item.quote;
+        }
+        return next;
+      });
+    };
+
+    void refreshQuotes();
+    const timer = setInterval(() => void refreshQuotes(), 3_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [filteredSetups]);
 
   async function onScanLive() {
     setScanning(true);
@@ -261,7 +403,6 @@ export default function TradeDeskPage() {
                   borderRadius: 8,
                   border: `1px solid ${active ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
                   backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                  boxShadow: active ? 'inset 0 1px 0 rgba(255, 255, 255, 0.08)' : 'none',
                   color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   fontSize: '0.8125rem',
                   fontWeight: active ? 500 : 400,
@@ -591,6 +732,7 @@ export default function TradeDeskPage() {
           const showOptionBox = !isStocksTab && Boolean(s.legs && s.legs.length > 0);
           const expanded = Boolean(expandedIds[s.id]);
           const isBuy = s.direction === SetupDirection.BUY;
+          const horizon = getHoldingHorizon(s);
 
           return (
             <div
@@ -621,47 +763,28 @@ export default function TradeDeskPage() {
                   </span>
                   {live && (
                     <span className="tabular-nums" style={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--text-primary)' }}>
-                      ₹{live.price.toLocaleString('en-IN')}{' '}
+                      ₹{live.price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                       <span style={{ color: live.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.8125rem' }}>
                         ({live.changePercent >= 0 ? '+' : ''}
-                        {live.changePercent}%)
+                        {live.changePercent.toFixed(2)}%)
                       </span>
                     </span>
                   )}
-                  {s.status === SetupStatus.TRIGGERED && (
-                    <span style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: 4, backgroundColor: 'rgba(76, 195, 138, 0.12)', color: 'var(--bullish)' }}>
-                      Activated{s.activatedAt ? ` ${new Date(s.activatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
-                    </span>
-                  )}
-                  {zoneKey && (
-                    <span
-                      style={{
-                        fontSize: '0.75rem',
-                        fontWeight: 400,
-                        padding: '2px 8px',
-                        borderRadius: 4,
-                        backgroundColor: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-subtle)',
-                        color: inZone ? 'var(--bullish)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {zoneCopy[zoneKey]}
-                    </span>
-                  )}
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                    {[
+                      `${horizon.type} · ${horizon.duration}`,
+                      s.status === SetupStatus.TRIGGERED
+                        ? `Activated${s.activatedAt ? ` ${new Date(s.activatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}`
+                        : null,
+                      zoneKey ? zoneCopy[zoneKey] : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }} className="tabular-nums">
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      fontWeight: 500,
-                      padding: '2px 8px',
-                      borderRadius: 4,
-                      backgroundColor: 'var(--bg-elevated)',
-                      border: '1px solid var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
+                  <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-primary)' }}>
                     Score {s.score}/100
                   </span>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -673,39 +796,107 @@ export default function TradeDeskPage() {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: showOptionBox ? 'repeat(auto-fit, minmax(280px, 1fr))' : '1fr',
+                  gridTemplateColumns: showOptionBox ? 'repeat(auto-fit, minmax(300px, 1fr))' : '1fr',
                   gap: 12,
+                  alignItems: 'stretch',
                 }}
               >
-                {showOptionBox && s.legs && s.legs.length > 0 && (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gap: 8,
-                      padding: '12px 16px',
-                      borderRadius: 8,
-                      backgroundColor: 'var(--bg-elevated)',
-                      border: '1px solid var(--border-subtle)',
-                      fontSize: '0.8125rem',
-                      order: isOptionsTab ? 0 : 1,
-                    }}
-                  >
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Option to look at</div>
-                    <div style={{ color: 'var(--text-primary)', fontSize: '0.9375rem', fontWeight: 500 }}>
-                      {s.legs[0].strike} {s.legs[0].optionType} strike
+                {showOptionBox && s.legs && s.legs.length > 0 && (() => {
+                  const leg = s.legs[0];
+                  const underlyingSym = s.symbol.split(' ')[0].toUpperCase();
+                  const oq = leg.strike && leg.optionType ? optionQuotes[`${underlyingSym}:${leg.strike}:${leg.optionType}`] : undefined;
+                  const fmtOpt = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                  const optPlan = oq && oq.ltp > 0 ? computeOptionTradePlan(s, oq, live?.price ?? oq.underlyingSpot, zoneKey) : null;
+                  const showNote = optPlan && !optPlan.status.label.startsWith('BUY NOW');
+                  return (
+                    <div
+                      className="tabular-nums"
+                      style={{
+                        display: 'grid',
+                        alignContent: 'start',
+                        gap: 8,
+                        padding: 16,
+                        borderRadius: 8,
+                        backgroundColor: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-subtle)',
+                        fontSize: '0.8125rem',
+                        order: isOptionsTab ? 0 : 1,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                          {oq
+                            ? `NSE Live Option · Exp ${oq.expiry}${oq.lotSize > 1 ? ` · Lot ${oq.lotSize}` : ''}`
+                            : 'NSE Live Option'}
+                        </span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                          {optPlan && (
+                            <span style={{ fontSize: '0.75rem', fontWeight: 500, color: optPlan.status.color }}>
+                              {optPlan.status.label}
+                            </span>
+                          )}
+                          {oq && (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: 'var(--bullish)' }}>
+                              <span className="live-dot" />
+                              Live
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+                        <span style={{ color: 'var(--text-primary)', fontSize: '0.9375rem', fontWeight: 500 }}>
+                          {oq ? `${oq.strike} ${oq.optionType}` : `${leg.strike} ${leg.optionType}`}
+                        </span>
+                        {oq && oq.ltp > 0 && (
+                          <span style={{ color: 'var(--text-primary)', fontSize: '0.9375rem', fontWeight: 500 }}>
+                            ₹{fmtOpt(oq.ltp)}{' '}
+                            <span style={{ color: oq.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.8125rem' }}>
+                              ({oq.changePercent >= 0 ? '+' : ''}{oq.changePercent.toFixed(2)}%)
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      {optPlan && (
+                        <>
+                          <div style={{ color: 'var(--bullish)', fontWeight: 500 }}>
+                            BUY @ ₹{fmtOpt(optPlan.entryLow)} – ₹{fmtOpt(optPlan.entryHigh)}
+                          </div>
+                          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.8125rem' }}>
+                            <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>SL ₹{fmtOpt(optPlan.optSl)}</span>
+                            <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>
+                              T {optPlan.optTargets.map((t) => `₹${fmtOpt(t)}`).join(' / ')}
+                            </span>
+                          </div>
+                          {showNote && (
+                            <div style={{ color: optPlan.status.color, fontSize: '0.75rem' }}>
+                              {optPlan.status.note}
+                            </div>
+                          )}
+                        </>
+                      )}
+                      {oq ? (
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                          <span>Bid ₹{fmtOpt(oq.bid)}</span>
+                          <span>Ask ₹{fmtOpt(oq.ask)}</span>
+                          <span>OI {oq.oi.toLocaleString('en-IN')}</span>
+                          {oq.iv > 0 && <span>IV {oq.iv.toFixed(2)}%</span>}
+                        </div>
+                      ) : (
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                          Fetching live NSE option quote
+                        </div>
+                      )}
                     </div>
-                    <div style={{ color: 'var(--warning)' }}>
-                      This app has no live option prices. Check the premium, expiry and lot size in your broker app before you buy.
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <div
                   className="tabular-nums"
                   style={{
                     display: 'grid',
+                    alignContent: 'start',
                     gap: 8,
-                    padding: '12px 16px',
+                    padding: 16,
                     borderRadius: 8,
                     backgroundColor: 'var(--bg-elevated)',
                     border: '1px solid var(--border-subtle)',

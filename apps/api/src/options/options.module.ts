@@ -1,12 +1,13 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { NseOptionChainProvider } from './nse-option-chain.provider';
 import { OptionsController } from './options.controller';
 import { OptionsService } from './options.service';
 
 @Module({
   imports: [AuthModule],
   controllers: [OptionsController],
-  providers: [OptionsService],
-  exports: [OptionsService],
+  providers: [OptionsService, NseOptionChainProvider],
+  exports: [OptionsService, NseOptionChainProvider],
 })
 export class OptionsModule {}

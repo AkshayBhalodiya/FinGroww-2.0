@@ -128,7 +128,7 @@ export class LiveMarketDataAdapter {
         timestamp: new Date().toISOString(),
       };
     }
-    const cacheTtlMs = process.env.NODE_ENV === 'test' ? 0 : 15000;
+    const cacheTtlMs = process.env.NODE_ENV === 'test' ? 0 : 2000;
     if (cacheTtlMs > 0 && this.lastOverview && Date.now() - this.lastFetchedAt < cacheTtlMs) {
       return this.lastOverview;
     }

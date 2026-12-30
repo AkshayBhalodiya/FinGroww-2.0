@@ -49,6 +49,7 @@ import {
   NewsArticleDto,
   NotificationItem,
   OptionChainSnapshotDto,
+  OptionContractQuoteDto,
   OptionGreeks,
   OptionType,
   OrderPreviewRequest,
@@ -415,6 +416,20 @@ export class AtpApiClient {
 
   getOptionChain(underlying = 'NIFTY', expiry?: string): Promise<ApiSuccessResponse<OptionChainSnapshotDto>> {
     return this.request(`/api/v1/options/chain?underlying=${encodeURIComponent(underlying)}${expiry ? `&expiry=${encodeURIComponent(expiry)}` : ''}`);
+  }
+  getOptionQuote(
+    symbol: string,
+    strike: number,
+    optionType: OptionType,
+    expiry?: string,
+  ): Promise<ApiSuccessResponse<OptionContractQuoteDto | null>> {
+    const qs = new URLSearchParams({
+      symbol,
+      strike: String(strike),
+      optionType,
+    });
+    if (expiry) qs.set('expiry', expiry);
+    return this.request(`/api/v1/options/quote?${qs.toString()}`);
   }
   calculateGreeks(params: { spot: number; strike: number; daysToExpiry: number; ivPercent: number; optionType: OptionType }): Promise<ApiSuccessResponse<OptionGreeks>> {
     const qs = new URLSearchParams({
