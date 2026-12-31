@@ -143,6 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchResults, setSearchResults] = useState<InstrumentItem[]>([]);
   const [alertToast, setAlertToast] = useState<string | null>(null);
   const [showMoreTools, setShowMoreTools] = useState(() => moreToolItems.some((item) => item.href === pathname));
+  const [accountsVersion, setAccountsVersion] = useState(0);
   const [paperAccounts, setPaperAccounts] = useState<PaperAccountDto[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string>('');
   const [activityOpen, setActivityOpen] = useState(false);
@@ -198,7 +199,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         }
       })
       .catch(() => {});
-  }, [pathname]);
+  }, [pathname, accountsVersion]);
+
+  // A page that creates, renames or switches portfolios fires this so the header follows.
+  useEffect(() => {
+    const bump = () => setAccountsVersion((v) => v + 1);
+    window.addEventListener('atp:accounts-changed', bump);
+    return () => window.removeEventListener('atp:accounts-changed', bump);
+  }, []);
 
   useEffect(() => {
     const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
@@ -561,7 +569,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   value={activeAccountId}
                   onChange={(e) => {
                     setActiveAccountId(e.target.value);
-                    window.localStorage.setItem('atp_active_paper_account', e.target.value);
+                    window.localStorage.setItem('atp_active_paper_account', e.target.value); window.dispatchEvent(new Event('atp:accounts-changed'));
                   }}
                   style={{
                     height: 30,

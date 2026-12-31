@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, MaxLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { PaperTradingService } from './paper-trading.service';
@@ -9,6 +9,10 @@ import { PaperTradingService } from './paper-trading.service';
 class CreatePaperAccountDto {
   @IsString() name!: string;
   @IsOptional() @IsNumber() @Min(1000) initialBalance?: number;
+}
+
+class RenameAccountDto {
+  @IsString() @MaxLength(60) name!: string;
 }
 
 class AddFundsDto {
@@ -91,6 +95,12 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Read virtual balance and charges' })
   getAccount(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
     return this.paperService.getAccount(req.user.sub, id);
+  }
+
+  @Patch('accounts/:id')
+  @ApiOperation({ summary: 'Rename a paper account' })
+  renameAccount(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: RenameAccountDto) {
+    return this.paperService.renameAccount(req.user.sub, id, dto.name);
   }
 
   @Post('accounts/:id/funds')

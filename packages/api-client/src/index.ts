@@ -598,6 +598,7 @@ export class AtpApiClient {
   listPaperAccounts(): Promise<ApiSuccessResponse<PaperAccountDto[]>> {
     return this.request('/api/v1/paper/accounts');
   }
+  renamePaperAccount(id: string, name: string): Promise<ApiSuccessResponse<PaperAccountDto>> { return this.request(`/api/v1/paper/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }); }
   addPaperFunds(id: string, amount: number): Promise<ApiSuccessResponse<PaperAccountDto>> { return this.request(`/api/v1/paper/accounts/${encodeURIComponent(id)}/funds`, { method: 'POST', body: JSON.stringify({ amount }) }); }
   getPaperAccount(id: string): Promise<ApiSuccessResponse<PaperAccountDto>> { return this.request(`/api/v1/paper/accounts/${id}`); }
   listPaperOrders(accountId?: string): Promise<ApiSuccessResponse<PaperOrderDto[]>> {

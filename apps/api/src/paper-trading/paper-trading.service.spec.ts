@@ -71,6 +71,33 @@ describe('PaperTradingService', () => {
     ]);
   });
 
+  describe('renameAccount', () => {
+    const userId = new Types.ObjectId();
+    const doc = { _id: new Types.ObjectId(), userId, name: 'Old', initialBalance: 1000, cashBalance: 1000, totalChargesPaid: 0, realizedPnl: 0 };
+
+    it('saves the trimmed name', async () => {
+      mockAccountModel.findById.mockResolvedValue(doc);
+
+      await service.renameAccount(userId.toString(), doc._id.toString(), '  Swing trades  ');
+
+      expect(mockAccountModel.updateOne).toHaveBeenCalledWith({ _id: doc._id }, { $set: { name: 'Swing trades' } });
+    });
+
+    it('refuses a blank name', async () => {
+      mockAccountModel.findById.mockResolvedValue(doc);
+
+      await expect(service.renameAccount(userId.toString(), doc._id.toString(), '   ')).rejects.toThrow(BadRequestException);
+      expect(mockAccountModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it("refuses another user's account", async () => {
+      mockAccountModel.findById.mockResolvedValue(doc);
+
+      await expect(service.renameAccount(new Types.ObjectId().toString(), doc._id.toString(), 'Mine')).rejects.toThrow('Access denied');
+      expect(mockAccountModel.updateOne).not.toHaveBeenCalled();
+    });
+  });
+
   it('reconciles virtual cash balance exactly against fill price, slippage, and charges', async () => {
     const userId = new Types.ObjectId();
     const accountId = new Types.ObjectId();

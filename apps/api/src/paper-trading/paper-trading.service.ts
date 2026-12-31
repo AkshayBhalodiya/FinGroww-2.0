@@ -344,6 +344,14 @@ export class PaperTradingService {
     return this.toAccountDto(doc);
   }
 
+  async renameAccount(userId: string, accountId: string, name: string): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const trimmed = name.trim();
+    if (!trimmed) throw new BadRequestException({ code: 'INVALID_NAME', message: 'Give the portfolio a name' });
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { name: trimmed } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
   /** More virtual cash. It raises the starting balance too, so it never shows up as profit. */
   async addFunds(userId: string, accountId: string, amount: number): Promise<PaperAccountDto> {
     const account = await this.getOwnedAccount(userId, accountId);
