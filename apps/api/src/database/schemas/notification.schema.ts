@@ -3,7 +3,7 @@ import { HydratedDocument, Types } from 'mongoose';
 
 export type NotificationDocument = HydratedDocument<Notification>;
 
-export type AlertCategory = 'TRADES' | 'SIGNALS';
+export type AlertCategory = 'TRADES' | 'FILLS' | 'SIGNALS';
 
 @Schema({ collection: 'notifications', timestamps: true })
 export class Notification {
@@ -20,7 +20,7 @@ export class Notification {
   read!: boolean;
 
   /** Absent for messages the user cannot mute, such as their own price alerts. */
-  @Prop({ type: String, enum: ['TRADES', 'SIGNALS'] })
+  @Prop({ type: String, enum: ['TRADES', 'FILLS', 'SIGNALS'] })
   category?: AlertCategory;
 }
 

@@ -55,6 +55,14 @@ const LiveMarketContext = createContext<LiveMarketContextValue>({
   connected: false,
 });
 
+/** A system pop-up for a hidden tab. With web push on, the service worker already shows one. */
+async function popUp(items: Array<{ title: string; message: string }>): Promise<void> {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const registration = await navigator.serviceWorker?.getRegistration();
+  if (await registration?.pushManager?.getSubscription()) return;
+  for (const n of items.slice(0, 3)) new Notification(n.title, { body: n.message });
+}
+
 export function useLiveMarket(): LiveMarketContextValue {
   return useContext(LiveMarketContext);
 }
@@ -158,9 +166,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (!window.localStorage.getItem('atp_access_token')) return;
       try {
         const { data } = await apiClient.listNotifications();
-        const fresh = seen !== null && data.some((n) => !seen!.has(n.id));
+        const fresh = seen === null ? [] : data.filter((n) => !seen!.has(n.id));
         seen = new Set(data.map((n) => n.id));
-        if (fresh && (await apiClient.getPreferences()).data.soundEnabled) playChime();
+        if (!fresh.length) return;
+        if ((await apiClient.getPreferences()).data.soundEnabled) playChime();
+        await popUp(fresh);
       } catch {
         // Offline or signed out: try again on the next tick.
       }

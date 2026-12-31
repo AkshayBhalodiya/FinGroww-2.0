@@ -687,6 +687,7 @@ export class AtpApiClient {
   createTelegramLink(): Promise<ApiSuccessResponse<{ url: string; expiresInMinutes: number }>> {
     return this.request('/api/v1/messaging/telegram/link', { method: 'POST' });
   }
+  sendTestAlert(): Promise<ApiSuccessResponse<ChannelStatusDto>> { return this.request('/api/v1/messaging/test', { method: 'POST' }); }
   unlinkTelegram(): Promise<ApiSuccessResponse<ChannelStatusDto>> {
     return this.request('/api/v1/messaging/telegram', { method: 'DELETE' });
   }

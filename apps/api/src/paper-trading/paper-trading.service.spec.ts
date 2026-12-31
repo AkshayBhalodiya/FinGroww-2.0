@@ -71,6 +71,30 @@ describe('PaperTradingService', () => {
     ]);
   });
 
+  it('puts a stop or target exit in the alert list as well as on the phone, with its result', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId });
+    const messaging = { notify: jest.fn().mockResolvedValue(undefined) };
+    const notifications = { create: jest.fn().mockResolvedValue({}) };
+    const alerting = new PaperTradingService(
+      mockAccountModel as never, mockOrderModel as never, mockLedgerModel as never, mockMarketData as never, mockRisk as never,
+      undefined, undefined, undefined, messaging as never, undefined, undefined, undefined, undefined,
+      notifications as never,
+    );
+    jest.spyOn(alerting as never, 'runExitEvaluation').mockResolvedValue({
+      checked: 1, updatedStops: [], errors: [],
+      closed: [{ symbol: 'TCS', reason: 'AI_STOP_LOSS_HIT', exitPrice: 90, pnl: -120.5 }],
+    } as never);
+
+    await alerting.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+    expect(notifications.create).toHaveBeenCalledWith({
+      userId, title: 'Paper position closed', message: 'TCS at ₹90 (Stop loss hit), about -₹120.5', read: false, category: 'FILLS',
+    });
+    expect(messaging.notify).toHaveBeenCalledWith(userId.toString(), 'Paper position closed', 'TCS at ₹90 (Stop loss hit), about -₹120.5', 'FILLS');
+  });
+
   describe('renameAccount', () => {
     const userId = new Types.ObjectId();
     const doc = { _id: new Types.ObjectId(), userId, name: 'Old', initialBalance: 1000, cashBalance: 1000, totalChargesPaid: 0, realizedPnl: 0 };

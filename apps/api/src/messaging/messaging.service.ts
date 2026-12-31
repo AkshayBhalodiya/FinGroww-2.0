@@ -3,7 +3,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableEx
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { ChannelStatusDto } from '@atp/types';
-import type { AlertCategory } from '../database/schemas/notification.schema';
+import { AlertCategory, Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import { UserChannel, UserChannelDocument } from '../database/schemas/user-channel.schema';
 import { UserPreference, UserPreferenceDocument } from '../database/schemas/user-preference.schema';
 import { sendExpoPush } from './expo-push';
@@ -26,6 +26,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectModel(UserChannel.name) private readonly channels: Model<UserChannelDocument>,
     @InjectModel(UserPreference.name) private readonly preferences: Model<UserPreferenceDocument>,
+    @InjectModel(Notification.name) private readonly notifications: Model<NotificationDocument>,
   ) {}
 
   onModuleInit(): void {
@@ -88,6 +89,15 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
   async setMorningBriefing(userId: string, enabled: boolean): Promise<ChannelStatusDto> {
     await this.channelOf(userId);
     await this.channels.updateOne({ userId: new Types.ObjectId(userId) }, { $set: { morningBriefing: enabled } });
+    return this.status(userId);
+  }
+
+  /** Goes the way a real alert does, so the user can see which channels reach them. */
+  async testAlert(userId: string): Promise<ChannelStatusDto> {
+    const title = 'Test alert';
+    const message = 'If you can read this, alerts are reaching you here.';
+    await this.notifications.create({ userId: new Types.ObjectId(userId), title, message, read: false });
+    await this.notify(userId, title, message);
     return this.status(userId);
   }
 

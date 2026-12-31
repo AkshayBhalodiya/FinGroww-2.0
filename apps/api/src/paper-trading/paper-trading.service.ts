@@ -1,3 +1,4 @@
+import { AlertCategory, Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import {
   BadRequestException,
   ConflictException,
@@ -12,7 +13,9 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction } from '@atp/types';
+import { DataFreshness, OptionType, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+  paperExitText,
+} from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
@@ -75,7 +78,7 @@ const AUTO_TRADE_SETUP_SOURCE = 'LIVE_STRATEGY_SCANNER';
 export interface ExitEvaluation {
   checked: number;
   updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }>;
-  closed: Array<{ symbol: string; reason: string; exitPrice: number }>;
+  closed: Array<{ symbol: string; reason: string; exitPrice: number; pnl?: number }>;
   errors: Array<{ symbol: string; reason: string }>;
 }
 
@@ -85,6 +88,9 @@ export interface AutoTradeCycleResult {
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
 }
+
+const exitPnl = (average: number, order: { fillPrice?: number; quantity: number; charges: number }, ltp: number) =>
+  round2(((order.fillPrice ?? ltp) - average) * order.quantity - order.charges);
 
 function setupReason(
   setup: { strategyType: string; score: number; timeframe: string; rationale: string[] },
@@ -150,6 +156,7 @@ export class PaperTradingService {
     @Optional() private readonly journal?: JournalService,
     @Optional() private readonly nseOptionChain?: NseOptionChainProvider,
     @Optional() @InjectModel(UserPreference.name) private readonly prefModel?: Model<UserPreferenceDocument>,
+    @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -898,7 +905,7 @@ export class PaperTradingService {
     if (!done) return;
     const dto = this.toOrderDto(done);
     this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
-    void this.messaging?.notify(userId, 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'TRADES');
+    this.alert(userId, 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'FILLS');
     if (entryPrice !== undefined) await this.journalSale(userId, dto, entryPrice);
   }
 
@@ -1059,13 +1066,21 @@ export class PaperTradingService {
     });
   }
 
+  /** Kept in the app's alert list (which also drives browser push) and sent to the phone. */
+  private alert(userId: string, title: string, message: string, category: AlertCategory): void {
+    void this.notifications
+      ?.create({ userId: new Types.ObjectId(userId), title, message, read: false, category })
+      .catch((err: Error) => this.logger.warn(`alert not stored: ${err.message}`));
+    void this.messaging?.notify(userId, title, message, category);
+  }
+
   private readonly warned = new Set<string>();
 
   private warnOncePerDay(userId: string, symbol: string, reason: string): void {
     const key = `${userId}|${symbol}|${istDayStart(new Date()).getTime()}`;
     if (this.warned.has(key)) return;
     this.warned.add(key);
-    void this.messaging?.notify(userId, `${symbol}: check this holding`, reason, 'TRADES');
+    this.alert(userId, `${symbol}: check this holding`, reason, 'TRADES');
   }
 
   private singleFlight<T>(running: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
@@ -1087,7 +1102,8 @@ export class PaperTradingService {
     return this.singleFlight(this.runningExits, accountId, async () => {
       const result = await this.runExitEvaluation(userId, accountId);
       for (const exit of result.closed) {
-        void this.messaging?.notify(userId, 'Paper position closed', `${exit.symbol} at ₹${exit.exitPrice} (${exit.reason})`, 'TRADES');
+        const outcome = exit.pnl === undefined ? '' : `, about ${exit.pnl < 0 ? '-' : '+'}₹${Math.abs(exit.pnl)}`;
+        this.alert(userId, 'Paper position closed', `${exit.symbol} at ₹${exit.exitPrice} (${paperExitText(exit.reason)})${outcome}`, 'FILLS');
       }
       return result;
     });
@@ -1131,13 +1147,13 @@ export class PaperTradingService {
 
         if (expiring) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `expiry-${Date.now()}`, 'EXPIRY_SQUARE_OFF');
-          result.closed.push({ symbol: pos.symbol, reason: 'EXPIRY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp });
+          result.closed.push({ symbol: pos.symbol, reason: 'EXPIRY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 
         if (ruleExit) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `rule-${Date.now()}`, 'STRATEGY_EXIT');
-          result.closed.push({ symbol: pos.symbol, reason: 'STRATEGY_EXIT', exitPrice: order.fillPrice ?? ltp });
+          result.closed.push({ symbol: pos.symbol, reason: 'STRATEGY_EXIT', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 
@@ -1149,7 +1165,7 @@ export class PaperTradingService {
               ? 'AI_TRAILING_SL_HIT'
               : 'AI_STOP_LOSS_HIT';
           const order = await this.closePosition(userId, accountId, pos.symbol, `ai-exit-${Date.now()}`, reason);
-          result.closed.push({ symbol: pos.symbol, reason, exitPrice: order.fillPrice ?? ltp });
+          result.closed.push({ symbol: pos.symbol, reason, exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 
@@ -1235,7 +1251,7 @@ export class PaperTradingService {
     return this.singleFlight(this.runningCycles, accountId, async () => {
       const result = await this.runCycle(userId, accountId, options);
       for (const entry of result.entered) {
-        void this.messaging?.notify(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, ${entry.targetPrice ? `target ₹${entry.targetPrice}` : 'exit by strategy rule'}`, 'TRADES');
+        this.alert(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, ${entry.targetPrice ? `target ₹${entry.targetPrice}` : 'exit by strategy rule'}`, 'TRADES');
       }
       return result;
     });

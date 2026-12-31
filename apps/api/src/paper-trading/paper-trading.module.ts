@@ -1,3 +1,4 @@
+import { Notification, NotificationSchema } from '../database/schemas/notification.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { PaperAccount, PaperAccountSchema } from '../database/schemas/paper-account.schema';
@@ -33,6 +34,7 @@ import { OptionsModule } from '../options/options.module';
       { name: PaperLedgerEntry.name, schema: PaperLedgerEntrySchema },
       { name: Setup.name, schema: SetupSchema },
       { name: UserPreference.name, schema: UserPreferenceSchema },
+      { name: Notification.name, schema: NotificationSchema },
     ]),
   ],
   controllers: [PaperTradingController],

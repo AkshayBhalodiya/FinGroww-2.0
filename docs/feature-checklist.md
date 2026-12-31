@@ -21,7 +21,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [~] | Long-term picks | F&O stocks ranked on up to three years of daily prices, filters, stock sheet, SIP calculator, paper buy and own holdings and P&L; no company fundamentals, fair value, price targets, market-cap bands, news inside the page, track record of past picks or settings |
 | [x] | Reports | scanner rejections stored with their levels and replayed on later daily candles: by day, scan and gate, each rejection, CSV and Markdown. No scheduled run or ZTH/ComeBack rejections |
 | [x] | Portfolios | create with starting cash, rename, switch; each card shows value, total P&L, invested and today's P&L at current prices. No delete |
-| [~] | Alerts | Telegram, email, push, sound, per-event switches |
+| [x] | Alerts | Telegram, web and phone push, pop-up and chime, three switches, test alert; paper stop, target and limit fills now reach the alert list. No email channel |
 | [~] | Live trading | readiness checks, order preview, live orders, limits |
 | [ ] | Settings: connections | broker live/sandbox, daily login approval, second broker, Telegram app keys |
 | [~] | Settings: trading | brokerage, slippage, depository charge and starting cash are saved settings (unit tested; DP and starting cash not tried in a browser); intraday (MIS) brokerage is separate (chosen per order on Markets, elsewhere the default product); partial fills by share of daily volume (market share orders; not tried in a browser); market hours stay fixed at exchange hours |
