@@ -1,3 +1,4 @@
+import type { MarketCandleDto } from './trading';
 import { DataFreshness, OptionType, SetupDirection } from './trading';
 
 export enum LogicalOperator {
@@ -530,6 +531,15 @@ export interface OptionMoverDto {
   underlying: string;
   lastPrice: number;
   changePercent: number;
+}
+
+/** Today's premium of one option contract, built from the prices NSE samples every few seconds. */
+export interface OptionChartDto {
+  symbol: string;
+  underlying: string;
+  previousClose: number | null;
+  candles: MarketCandleDto[];
+  source: string;
 }
 
 export interface OptionMoversDto {

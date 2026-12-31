@@ -5,6 +5,7 @@ import type { ReportCardRow,
   ActivityItemDto,
   PaperProposalDto,
   OptionMoversDto,
+  OptionChartDto,
 } from '@atp/types';
 import {
   ApiErrorResponse,
@@ -508,6 +509,10 @@ export class AtpApiClient {
 
   runScanner(id: string): Promise<ApiSuccessResponse<ScannerRunDto>> {
     return this.request(`/api/v1/scanners/${id}/run`, { method: 'POST' });
+  }
+
+  getOptionChart(contract: string, interval: string): Promise<ApiSuccessResponse<OptionChartDto | null>> {
+    return this.request(`/api/v1/options/chart?${new URLSearchParams({ contract, interval })}`);
   }
 
   getOptionMovers(): Promise<ApiSuccessResponse<OptionMoversDto>> { return this.request('/api/v1/options/movers'); }

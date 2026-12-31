@@ -331,7 +331,7 @@ function Movers({ overview }: { overview: MarketOverviewData }) {
   }, [kind]);
 
   const share = (s: MarketOverviewData['gainers'][number]) => ({ key: s.symbol, label: s.symbol, href: `/markets?symbol=${encodeURIComponent(s.symbol)}`, price: s.lastPrice, change: s.changePercent });
-  const contract = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: '/options', price: m.lastPrice, change: m.changePercent });
+  const contract = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: `/chart/option?contract=${encodeURIComponent(m.symbol)}`, price: m.lastPrice, change: m.changePercent });
   const gainers = kind === 'SHARES' ? overview.gainers.slice(0, 5).map(share) : (options?.gainers ?? []).map(contract);
   const losers = kind === 'SHARES' ? overview.losers.slice(0, 5).map(share) : (options?.losers ?? []).map(contract);
   const note = kind === 'SHARES' ? overview.freshness : options ? 'NIFTY and BANKNIFTY, near the money' : 'Loading';

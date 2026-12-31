@@ -2,7 +2,7 @@ import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { IsArray, IsNumber, Min } from 'class-validator';
-import { OptionType, PayoffLegInput } from '@atp/types';
+import { CandleInterval, OptionType, PayoffLegInput } from '@atp/types';
 import { OptionalJwtAuthGuard } from '../common/guards/auth.guards';
 import { OptionsService } from './options.service';
 import { FNO_UNIVERSE } from '../market-overview/fno-universe';
@@ -33,6 +33,14 @@ export class OptionsController {
   @ApiOperation({ summary: 'Biggest NIFTY and BANKNIFTY option premium changes' })
   movers() {
     return this.optionsService.getMovers();
+  }
+
+  @SkipThrottle()
+  @Get('chart')
+  @ApiOperation({ summary: "Today's premium candles for one option contract" })
+  chart(@Query('contract') contract = '', @Query('interval') interval?: string) {
+    const bars = [CandleInterval.M1, CandleInterval.M5, CandleInterval.M15].find((i) => i === interval) ?? CandleInterval.M5;
+    return this.optionsService.getContractChart(contract, bars);
   }
 
   @Get('chain')

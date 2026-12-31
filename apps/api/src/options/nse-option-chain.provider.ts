@@ -13,6 +13,8 @@ const INDEX_UNDERLYINGS = new Set(['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY
 const COOKIE_TTL_MS = 4 * 60 * 1000;
 const CHAIN_CACHE_TTL_MS = 2_000;
 const BACKOFF_MS = 30_000;
+const TICK_CACHE_TTL_MS = 10_000;
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
 
 const LOT_SIZES: Record<string, number> = {
   NIFTY: 65,
@@ -52,6 +54,7 @@ export interface NseOptionSideData {
   buyPrice1?: number;
   sellPrice1?: number;
   underlyingValue?: number;
+  identifier?: string;
 }
 
 export interface NseLiveChainResult {
@@ -94,6 +97,7 @@ export class NseOptionChainProvider {
   private readonly chainCache = new Map<string, { at: number; data: NseLiveChainResult }>();
   private readonly contractInfoCache = new Map<string, { at: number; expiriesNse: string[] }>();
   private readonly inflight = new Map<string, Promise<NseLiveChainResult | null>>();
+  private readonly tickCache = new Map<string, { at: number; data: { ticks: Array<[number, number]>; previousClose: number | null } }>();
   private lotSizeMap = new Map<string, number>(Object.entries(LOT_SIZES));
   private lotSizesFetchedAt = 0;
   private lotSizesInflight: Promise<void> | null = null;
@@ -286,6 +290,36 @@ export class NseOptionChainProvider {
     } finally {
       this.inflight.delete(cacheKey);
     }
+  }
+
+  /** Today's traded prices of one contract as [epoch ms, price], oldest first. */
+  async fetchContractTicks(
+    underlying: string,
+    strike: number,
+    optionType: OptionType,
+    expiryIso: string,
+  ): Promise<{ ticks: Array<[number, number]>; previousClose: number | null } | null> {
+    const chain = await this.fetchLiveChain(underlying, expiryIso);
+    // A different expiry or strike would be a different contract, so no nearest match here.
+    if (!chain || chain.expiryIso !== expiryIso) return null;
+    const row = chain.rows.find((r) => r.strike === strike);
+    const id = (optionType === OptionType.CE ? row?.ce : row?.pe)?.identifier;
+    if (!id) return null;
+
+    const cached = this.tickCache.get(id);
+    if (cached && Date.now() - cached.at < TICK_CACHE_TTL_MS) return cached.data;
+
+    const json = await this.fetchNseJson<{ grapthData?: Array<[number, number]>; closePrice?: number }>(
+      `https://www.nseindia.com/api/chart-databyindex?index=${encodeURIComponent(id)}`,
+    );
+    if (!json?.grapthData?.length) return null;
+    const data = {
+      // NSE writes the Indian wall clock into the timestamp as though it were UTC.
+      ticks: json.grapthData.map(([t, p]): [number, number] => [t - IST_OFFSET_MS, p]),
+      previousClose: json.closePrice && json.closePrice > 0 ? json.closePrice : null,
+    };
+    this.tickCache.set(id, { at: Date.now(), data });
+    return data;
   }
 
   async getLiveOptionQuote(

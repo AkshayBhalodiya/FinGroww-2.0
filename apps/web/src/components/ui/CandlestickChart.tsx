@@ -69,7 +69,7 @@ export function CandlestickChart({
   const [drawn, setDrawn] = useState<{ key: string; prices: number[] }>({ key: '', prices: [] });
   const levels = drawn.key === storageKey ? drawn.prices : [];
   // VWAP restarts every session, so it only means something on intraday bars.
-  const intraday = candles.length > 1 && Date.parse(candles[1].openTime) - Date.parse(candles[0].openTime) < 20 * 60 * 60_000;
+  const intraday = candles.length > 1 && candles.some((c) => c.volume > 0) && Date.parse(candles[1].openTime) - Date.parse(candles[0].openTime) < 20 * 60 * 60_000;
 
   useEffect(() => setDrawn({ key: storageKey, prices: readLevels(storageKey) }), [storageKey]);
 
@@ -117,11 +117,13 @@ export function CandlestickChart({
       main = series;
     }
 
-    const volumeSeries = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: '' });
-    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-    volumeSeries.setData(
-      bars.map((c, i) => ({ time: times[i], value: c.volume, color: c.close >= c.open ? 'rgba(76, 195, 138, 0.32)' : 'rgba(229, 72, 77, 0.32)' })),
-    );
+    if (bars.some((c) => c.volume > 0)) {
+      const volumeSeries = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: '' });
+      volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+      volumeSeries.setData(
+        bars.map((c, i) => ({ time: times[i], value: c.volume, color: c.close >= c.open ? 'rgba(76, 195, 138, 0.32)' : 'rgba(229, 72, 77, 0.32)' })),
+      );
+    }
 
     const line = (values: Array<number | null>, color: string, title: string, pane = 0) => {
       const series = chart.addSeries(LineSeries, { color, lineWidth: 1, title, priceLineVisible: false, lastValueVisible: false }, pane);
@@ -182,7 +184,8 @@ export function CandlestickChart({
 
     return () => {
       const range = chart.timeScale().getVisibleLogicalRange();
-      view.current = range ? { key: viewKey, range } : null;
+      // An empty chart has a range too, and keeping it would hide the bars that arrive next.
+      view.current = range && candles.length > 0 ? { key: viewKey, range } : null;
       chartRef.current = null;
       chart.remove();
     };

@@ -1,4 +1,5 @@
 import { pickMovers } from './movers';
+import { ticksToCandles } from './tick-candles';
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
   DataFreshness,
@@ -12,7 +13,7 @@ import {
   OptionType,
   PayoffLegInput,
   SetupDirection,
-  StrategyPayoffResponse, OptionMoversDto } from '@atp/types';
+  StrategyPayoffResponse, OptionMoversDto, CandleInterval, OptionChartDto } from '@atp/types';
 import { getNseMarketSession } from '../market-data/nse-market-hours';
 import { NseLiveChainResult, NseOptionChainProvider, nseDateToIso } from './nse-option-chain.provider';
 
@@ -106,6 +107,24 @@ export class OptionsService {
   async getMovers(): Promise<OptionMoversDto> {
     const chains = await Promise.all(['NIFTY', 'BANKNIFTY'].map((u) => this.getLiveOrSimulatedChain(u)));
     return pickMovers(chains);
+  }
+
+  /** Premium candles for a paper contract symbol; null when NSE has no trades to show for it. */
+  async getContractChart(symbol: string, interval: CandleInterval): Promise<OptionChartDto | null> {
+    const m = /^([A-Z0-9&-]+)-(\d{4})(\d{2})(\d{2})-(\d+(?:\.\d+)?)-(CE|PE)$/.exec(symbol.toUpperCase().trim());
+    if (!m) return null;
+    const [clean, underlying, year, month, day, strike, type] = m;
+    const data = await this.nseOptionChain
+      ?.fetchContractTicks(underlying, Number(strike), type as OptionType, `${year}-${month}-${day}`)
+      .catch(() => null);
+    if (!data) return null;
+    return {
+      symbol: clean,
+      underlying,
+      previousClose: data.previousClose,
+      candles: ticksToCandles(data.ticks, clean, interval),
+      source: 'NSE_SAMPLED_PRICES',
+    };
   }
 
   async getLiveQuote(

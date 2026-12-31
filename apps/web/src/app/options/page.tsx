@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, LineChart } from 'lucide-react';
 import { OptionChainSnapshotDto, OptionType, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { OiChart } from '../../components/ui/Charts';
@@ -418,6 +418,16 @@ export default function OptionsPage() {
                                 ₹{fmt2(row.ce.ltp)}
                               </button>
                             ) : '—'}
+                            {row.ce && chain?.source === 'NSE_LIVE_OPTION_CHAIN' && (
+                              <Link
+                                href={`/chart/option?contract=${chain.underlying}-${chain.expiry.slice(0, 10).replace(/-/g, '')}-${row.strike}-CE`}
+                                aria-label={`Chart of ${row.strike} CE`}
+                                title="Premium chart"
+                                style={{ marginLeft: 6, color: 'var(--text-secondary)', verticalAlign: 'middle' }}
+                              >
+                                <LineChart size={13} />
+                              </Link>
+                            )}
                           </td>
                           <td style={{ padding: 8, textAlign: 'center', whiteSpace: 'nowrap' }}>
                             {row.ce && (
@@ -478,6 +488,16 @@ export default function OptionsPage() {
                                 ₹{fmt2(row.pe.ltp)}
                               </button>
                             ) : '—'}
+                            {row.pe && chain?.source === 'NSE_LIVE_OPTION_CHAIN' && (
+                              <Link
+                                href={`/chart/option?contract=${chain.underlying}-${chain.expiry.slice(0, 10).replace(/-/g, '')}-${row.strike}-PE`}
+                                aria-label={`Chart of ${row.strike} PE`}
+                                title="Premium chart"
+                                style={{ marginLeft: 6, color: 'var(--text-secondary)', verticalAlign: 'middle' }}
+                              >
+                                <LineChart size={13} />
+                              </Link>
+                            )}
                           </td>
                           <td style={{ padding: 8, color: 'var(--text-secondary)' }}>
                             {row.pe?.greeks.delta.toFixed(2) ?? '—'}
