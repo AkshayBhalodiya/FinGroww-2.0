@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Types } from 'mongoose';
+import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
 import { PaperEntryReason, SetupDirection } from '@atp/types';
 
 export type PaperOrderDocument = HydratedDocument<PaperOrder>;
@@ -51,6 +51,10 @@ export class PaperOrder {
 
   @Prop()
   trailTarget?: number;
+
+  /** Parts to sell on the way to the target, and the stop to hold after each. */
+  @Prop({ type: [SchemaTypes.Mixed], default: undefined })
+  booking?: Array<{ price: number; quantity: number; stop: number; done: boolean }>;
 
   @Prop({ default: false })
   trailingSl?: boolean;

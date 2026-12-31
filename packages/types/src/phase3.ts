@@ -188,6 +188,9 @@ export interface IndexDeskSettings {
   maxTradesPerDay: number;
   stopPct: number;
   targetPct: number;
+  /** Percent of the lots sold a third, and two thirds, of the way to the target. Zero holds them. */
+  t1SellPct: number;
+  t2SellPct: number;
   indices: string[];
   /** Stops buying once the desk's closed trades have lost this much. */
   lossStop: number;

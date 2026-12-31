@@ -604,6 +604,51 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect((await bot.getAccount(userId, account.id)).indexDesk).toMatchObject({ mode: 'ASK', amountPerTrade: 14000, stopPct: 20 });
   });
 
+  it('books part of an index desk position at T1 and T2, then the rest at the target', async () => {
+    const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const symbol = `NIFTY-${expiry.replace(/-/g, '')}-25300-CE`;
+    let premium = 100;
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: 25300, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Steps', 200000);
+    await bot.setIndexDesk(userId, account.id, { t1SellPct: 34, t2SellPct: 34 });
+    await bot.submitOrder(userId, {
+      accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET', quantity: 195, requestedPrice: 100,
+      stopLoss: 65, targetPrice: 160, clientOrderId: 'zth-steps-000001',
+    });
+    const held = async () => (await bot.listPositions(userId, account.id)).find((p) => p.symbol === symbol)?.quantity ?? 0;
+    const stop = async () => (await orderModel.findOne({ clientOrderId: 'zth-steps-000001' }))?.stopLoss;
+
+    premium = 119;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(195);
+
+    // T1 is a third of the way to the target: one lot goes and the stop moves to the cost.
+    premium = 121;
+    await bot.evaluateTrailingExits(userId, account.id);
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(130);
+    expect(await stop()).toBeGreaterThanOrEqual(100);
+
+    // T2: another lot, and the stop moves up to T1.
+    premium = 141;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(65);
+    expect(await stop()).toBeGreaterThanOrEqual(120);
+
+    premium = 161;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(0);
+    expect((await bot.reconcile(userId, account.id)).balanced).toBe(true);
+  });
+
   it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {
     const limits = { dailyLossLimit: 3000, maxOpenPositions: 5, autoPaused: true, autoCapital: 0 };
     const bot = new PaperTradingService(

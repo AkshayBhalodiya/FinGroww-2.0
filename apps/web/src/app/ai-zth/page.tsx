@@ -76,6 +76,8 @@ const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices'>, stri
   ['maxTradesPerDay', 'Most trades a day'],
   ['stopPct', 'Stop-loss below price (%)'],
   ['targetPct', 'Target above price (%)'],
+  ['t1SellPct', 'Sell at T1 (% of lots, 0 = hold)'],
+  ['t2SellPct', 'Sell at T2 (% of lots, 0 = hold)'],
   ['lossStop', 'Stop after losing (₹, 0 = never)'],
 ];
 
@@ -109,6 +111,7 @@ function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy:
             </label>
           ))}
         </div>
+        <div style={muted}>T1 is a third and T2 two thirds of the way to the target. Only whole lots are sold. After T1 the stop moves to your buy price, after T2 to T1.</div>
         <div><button type="submit" style={button} disabled={busy}>Save settings</button></div>
         <div style={muted}>Automatic and ask-first buying check for setups every 3 minutes, between 09:20 and 14:40 IST, on live NSE prices only. &ldquo;Stop all auto buying&rdquo; on AI Radar stops them too.</div>
       </form>

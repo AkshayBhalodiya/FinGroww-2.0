@@ -142,9 +142,32 @@ function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
 }
 
 const INDEX_DESK_DEFAULTS: IndexDeskSettings = {
-  mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, targetPct: 60, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
+  mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, targetPct: 60, t1SellPct: 0, t2SellPct: 0, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
 };
 const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ ...INDEX_DESK_DEFAULTS, ...((account.indexDesk ?? {}) as Partial<IndexDeskSettings>) });
+
+/** The part sales an index desk buy starts with: in whole lots, a third and two thirds of the way to the target. */
+function bookingSteps(
+  account: { indexDesk?: unknown },
+  buy: { side: string; clientOrderId: string; quantity: number; targetPrice?: number },
+  symbol: string,
+  price: number,
+): Array<{ price: number; quantity: number; stop: number; done: boolean }> | undefined {
+  const contract = parseContract(symbol);
+  if (buy.side !== SetupDirection.BUY || !buy.clientOrderId.startsWith('zth-') || !contract || !buy.targetPrice || buy.targetPrice <= price) return undefined;
+  const desk = indexDeskOf(account);
+  const lot = INDEX_CONTRACTS[contract.underlying].lotSize;
+  const way = buy.targetPrice - price;
+  const t1 = round2(price + way / 3);
+  const steps = [
+    { price: t1, pct: desk.t1SellPct, stop: price },
+    { price: round2(price + (way * 2) / 3), pct: desk.t2SellPct, stop: t1 },
+  ].flatMap((step) => {
+    const quantity = Math.floor(((buy.quantity / lot) * step.pct) / 100) * lot;
+    return quantity > 0 ? [{ price: step.price, quantity, stop: step.stop, done: false }] : [];
+  });
+  return steps.length ? steps : undefined;
+}
 
 const SENT_FOR_APPROVAL = 'Sent for your approval';
 
@@ -1033,6 +1056,7 @@ export class PaperTradingService {
               targetPrice: payload.targetPrice,
               trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
+              booking: isMarket ? bookingSteps(fresh, payload, normalizedSymbol, fill.fillPrice) : undefined,
               product: payload.product,
               requestedQuantity: payload.requestedQuantity,
               exitReason: payload.exitReason,
@@ -1393,6 +1417,9 @@ export class PaperTradingService {
       // Otherwise an older buy's levels would take over.
       await this.orderModel.updateMany({ _id: { $in: open.map((o) => o._id) } }, { $unset: { stopLoss: 1, targetPrice: 1, trailTarget: 1 } });
     }
+    // Levels set by hand replace any planned part sales.
+    await this.orderModel.updateMany({ _id: { $in: open.map((o) => o._id) } }, { $unset: { booking: 1 } });
+    latest.booking = undefined;
 
     latest.stopLoss = stopLoss;
     latest.targetPrice = targetPrice;
@@ -1582,6 +1609,12 @@ export class PaperTradingService {
           continue;
         }
 
+        const step = protector?.booking?.find((s) => !s.done);
+        if (protector && step && ltp >= step.price) {
+          await this.bookPart(userId, accountId, pos, protector, step, ltp, result);
+          continue;
+        }
+
         if (!protector?.trailingSl || !target) continue;
         const move = planTrailingStop({ averagePrice: pos.averagePrice, quantity: pos.quantity, stopLoss: sl, target: protector.trailTarget ?? target, ltp, rates: costRates(pos.symbol) });
         if (move) {
@@ -1600,6 +1633,24 @@ export class PaperTradingService {
    * Server-side stop/target watch for every account holding a protected position, so exits do not depend on
    * a browser tab staying open. Called by PaperExitMonitor; does nothing while the market is closed.
    */
+  private async bookPart(
+    userId: string,
+    accountId: string,
+    pos: PaperPositionDto,
+    protector: PaperOrderDocument,
+    step: NonNullable<PaperOrderDocument['booking']>[number],
+    ltp: number,
+    result: ExitEvaluation,
+  ): Promise<void> {
+    const quantity = Math.min(step.quantity, pos.quantity);
+    const order = await this.closePosition(userId, accountId, pos.symbol, `part-${Date.now()}`, 'AI_TARGET_BOOKED', quantity);
+    result.closed.push({ symbol: pos.symbol, reason: 'AI_TARGET_BOOKED', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+    const stopLoss = Math.max(protector.stopLoss ?? 0, Math.min(step.stop, ltp));
+    const booking = protector.booking!.map((s) => ({ price: s.price, quantity: s.quantity, stop: s.stop, done: s.done || s.price === step.price }));
+    await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss, booking } });
+    result.updatedStops.push({ symbol: pos.symbol, oldSl: protector.stopLoss ?? 0, newSl: stopLoss, stage: 'BREAKEVEN_LOCKED' });
+  }
+
   async sweepProtectiveExits(): Promise<void> {
     if (!getNseMarketSession().open) return;
     const accountIds = await this.orderModel.distinct('accountId', {

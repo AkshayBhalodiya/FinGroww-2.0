@@ -64,6 +64,8 @@ class IndexDeskDto {
   @IsOptional() @IsInt() @Min(1) @Max(20) maxTradesPerDay?: number;
   @IsOptional() @IsNumber() @Min(5) @Max(90) stopPct?: number;
   @IsOptional() @IsNumber() @Min(5) @Max(500) targetPct?: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(50) t1SellPct?: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(50) t2SellPct?: number;
   @IsOptional() @IsArray() @IsIn(['NIFTY', 'BANKNIFTY'], { each: true }) indices?: string[];
   @IsOptional() @IsNumber() @Min(0) lossStop?: number;
 }
