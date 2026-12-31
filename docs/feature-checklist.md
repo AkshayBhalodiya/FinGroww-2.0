@@ -7,7 +7,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | Status | Area | Sub-sections / capabilities to compare |
 |---|---|---|
 | [~] | Dashboard | index strip, balance/invested/P&L cards, recent orders, portfolios, movers |
-| [~] | Markets | contract search, type filters, buy/sell/details, lot sizes, commodity (MCX) contracts |
+| [~] | Markets | shares and NIFTY / BANKNIFTY contracts views; contract list has futures plus calls and puts 5 strikes each side of the money, type filters, strike search, lot sizes, ticket with stop-loss and target; checked in the browser on a temporary database with the market closed, so no contract fill was seen there; no last price or change columns; BSE and commodity (MCX) contracts not available |
 | [~] | Option chain | underlying, expiry, strike range, CE/PE filter, PCR/ATM, trade from price |
 | [~] | Performance | period and service filters, CSV/Excel export, P&L curve, hour edge, exit reasons, service matrix |
 | [~] | Holdings | overview, open, closed, waiting; add funds; sentiment panel |
