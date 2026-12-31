@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { PaperAccountDto, PaperClosedTradeDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
+import { downloadTable } from '../../lib/download';
 import { Period, byClose, byEntryHour, byWeek, groupTrades, inPeriod, stats } from '../../lib/performance';
 
 const ALL = 'ALL';
@@ -122,17 +123,8 @@ export default function PerformancePage() {
   const recent = [...trades].reverse().slice(0, 25);
 
   function download(kind: 'csv' | 'xls') {
-    const sep = kind === 'csv' ? ',' : '\t';
-    const cell = (v: string | number) => (kind === 'csv' ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     const header = ['Symbol', 'Strategy', 'Qty', 'Entry', 'Exit', 'Invested', 'Charges', 'Gross P&L', 'Net P&L', 'Opened', 'Closed', 'Exit reason'];
-    const lines = [header, ...trades.map((t) => [t.symbol, t.strategy, t.quantity, t.entryPrice, t.exitPrice, t.invested, t.charges, t.grossPnl, t.netPnl, t.openedAt, t.closedAt, t.exit])];
-    const blob = new Blob([lines.map((l) => l.map(cell).join(sep)).join('\n')], { type: kind === 'csv' ? 'text/csv;charset=utf-8;' : 'application/vnd.ms-excel;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `performance-${period.toLowerCase()}.${kind}`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTable(`performance-${period.toLowerCase()}`, kind, [header, ...trades.map((t) => [t.symbol, t.strategy, t.quantity, t.entryPrice, t.exitPrice, t.invested, t.charges, t.grossPnl, t.netPnl, t.openedAt, t.closedAt, t.exit])]);
   }
 
   const none = <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No closed trades in this period.</div>;

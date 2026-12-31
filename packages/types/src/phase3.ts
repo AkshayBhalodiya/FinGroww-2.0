@@ -49,6 +49,8 @@ export interface PaperOrderDto {
   trailingSl?: boolean;
   exitReason?: string;
   why?: PaperEntryReason;
+  /** Where the order came from: a strategy name, 'Pasted tip', 'Auto-trade' or 'Manual'. */
+  source?: string;
   status: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
   label: 'SIMULATED';
   createdAt: string;

@@ -340,4 +340,24 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect((await service.reconcile(userId, account.id)).balanced).toBe(true);
     await expect(service.addFunds('6b35c6f4d43eff7b83a699c7', account.id, 1000)).rejects.toThrow('Access denied');
   });
+
+  it('names a pasted tip as the source of the trade it opened', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'tip-RELIANCE-1');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-tip-1');
+
+    const report = await service.getPerformance(userId, account.id);
+
+    expect(report.byStrategy.map((g) => g.key)).toEqual(['Pasted tip']);
+  });
+
+  it('tells where each order came from', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'tip-RELIANCE-2');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-tip-2');
+
+    const orders = await service.listOrders(userId, account.id);
+
+    expect(orders.map((o) => [o.side, o.source]).sort()).toEqual([['BUY', 'Pasted tip'], ['SELL', 'Manual']]);
+  });
 });

@@ -12,7 +12,7 @@ const sum = (list: PaperClosedTradeDto[], key: 'netPnl' | 'grossPnl' | 'charges'
 const holdMinutes = (list: PaperClosedTradeDto[]) =>
   list.length ? Math.round(list.reduce((total, t) => total + (Date.parse(t.closedAt) - Date.parse(t.openedAt)), 0) / list.length / 60_000) : 0;
 
-export function inPeriod(trades: PaperClosedTradeDto[], period: Period, now = new Date()): PaperClosedTradeDto[] {
+export function inPeriod<T extends { closedAt: string }>(trades: T[], period: Period, now = new Date()): T[] {
   if (period === 'ALL') return trades;
   if (period === 'TODAY') return trades.filter((t) => istDay(t.closedAt) === istDay(now));
   const cutoff = now.getTime() - (period === '7D' ? 7 : 30) * DAY_MS;

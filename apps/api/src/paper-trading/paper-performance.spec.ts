@@ -76,4 +76,16 @@ describe('closed trade rows', () => {
     });
     expect(r.trades[1]).toMatchObject({ charges: 7, netPnl: -57 });
   });
+
+  it('shows the stop-loss and target of the last buy on the closed trade', () => {
+    const r = summarisePerformance(
+      [
+        fill('BUY', 100, 1, { stopLoss: 90, targetPrice: 130 }),
+        fill('BUY', 100, 1, { stopLoss: 95 }),
+        fill('SELL', 120, 2),
+      ],
+      100000,
+    );
+    expect(r.trades[0]).toMatchObject({ stopLoss: 95, targetPrice: undefined });
+  });
 });

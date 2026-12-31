@@ -158,7 +158,8 @@ export default function HoldingsPage() {
   const waiting = orders.filter((o) => o.status === 'PENDING');
   const invested = rows.reduce((total, r) => total + r.invested, 0);
   const openPnl = rows.reduce((total, r) => total + r.pnl, 0);
-  const totalPnl = account.realizedPnl + openPnl;
+  // Value now against the cash put in, so every charge paid is counted (the account's booked figure leaves out buy charges).
+  const totalPnl = account.cashBalance + invested + openPnl - account.initialBalance;
   const today = dayPnl(
     orders,
     (symbol) => rows.find((r) => r.symbol === symbol)?.price,
@@ -232,7 +233,7 @@ export default function HoldingsPage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }} className="tabular-nums">
         <Tile label="Available balance" value={money(account.cashBalance)} note={`Value ${money(account.cashBalance + invested + openPnl)}`} />
         <Tile label="Currently invested" value={money(invested)} note={`${rows.length} open · holdings ${money(invested + openPnl)}`} />
-        <Tile label="Total P&L" value={signed(totalPnl)} color={tone(totalPnl)} note={`${account.initialBalance > 0 ? ((totalPnl / account.initialBalance) * 100).toFixed(2) : '0.00'}% overall · booked ${signed(account.realizedPnl)}`} />
+        <Tile label="Total P&L" value={signed(totalPnl)} color={tone(totalPnl)} note={`${account.initialBalance > 0 ? ((totalPnl / account.initialBalance) * 100).toFixed(2) : '0.00'}% overall · booked ${signed(totalPnl - openPnl)}`} />
         <Tile label="Today's P&L" value={signed(today.amount)} color={tone(today.amount)} note={`Open ${signed(openPnl)} (not booked)${today.approximate ? ' · includes earlier days for some' : ''}`} />
       </div>
 

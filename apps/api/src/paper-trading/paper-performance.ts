@@ -12,6 +12,8 @@ export interface PerformanceFill {
   exitReason?: string;
   origin?: 'AUTO' | 'MANUAL';
   strategy?: string;
+  stopLoss?: number;
+  targetPrice?: number;
 }
 
 /** A sell matched against the average cost of the position it reduced. */
@@ -24,6 +26,8 @@ interface OpenPosition {
   origin: string;
   strategy: string;
   openedAt: string;
+  stopLoss?: number;
+  targetPrice?: number;
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -54,6 +58,8 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
       position.quantity += fill.quantity;
       position.cost += fill.price * fill.quantity;
       position.buyCharges += fill.charges;
+      position.stopLoss = fill.stopLoss;
+      position.targetPrice = fill.targetPrice;
       open.set(fill.symbol, position);
       continue;
     }
@@ -78,6 +84,8 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
       instrument: instrumentOf(fill.symbol),
       origin: held.origin,
       strategy: held.strategy,
+      stopLoss: held.stopLoss,
+      targetPrice: held.targetPrice,
       exit: EXIT_LABELS[fill.exitReason ?? ''] ?? 'Sold by you',
     });
     held.quantity -= quantity;

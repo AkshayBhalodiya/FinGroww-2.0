@@ -8,6 +8,7 @@ import { Card } from './ui/Primitives';
 import { useLiveMarket } from './AppShell';
 import { apiClient } from '../lib/api';
 import { dayPnl } from '../lib/day-pnl';
+import { holdingRows } from '../lib/holdings';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -83,7 +84,6 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
   const figures = (accountId: string) => {
     const data = byAccount[accountId];
     if (!data) return null;
-    const invested = data.positions.reduce((a, p) => a + p.averagePrice * p.quantity, 0);
     const priceNow = (symbol: string) =>
       data.positions.find((p) => p.symbol === symbol)?.lastPrice ?? ltpMap.get(symbol.toUpperCase())?.lastPrice;
     const previousClose = (symbol: string) => {
@@ -91,12 +91,15 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
       return quote ? quote.lastPrice / (1 + quote.changePercent / 100) : undefined;
     };
     const openMtm = data.positions.reduce((a, p) => a + ((priceNow(p.symbol) ?? p.averagePrice) - p.averagePrice) * p.quantity, 0);
+    // A future ties up its margin only.
+    const invested = holdingRows(data.positions, [], priceNow).reduce((a, r) => a + r.invested, 0);
     const day = dayPnl(data.orders, priceNow, previousClose);
     return { invested, openMtm, today: day.amount, approximate: day.approximate, open: data.positions.length };
   };
   const { invested, openMtm, today, approximate, open } = figures(primary.id) ?? { invested: 0, openMtm: 0, today: 0, approximate: false, open: 0 };
   const totalEquity = primary.cashBalance + invested + openMtm;
-  const totalPnl = primary.realizedPnl + openMtm;
+  // Value now against the cash put in, so every charge paid is counted.
+  const totalPnl = totalEquity - primary.initialBalance;
   const totalPnlPct = primary.initialBalance > 0 ? (totalPnl / primary.initialBalance) * 100 : 0;
 
   return (
@@ -140,7 +143,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
             {totalPnl >= 0 ? '+' : ''}₹{fmt2(totalPnl)}
           </span>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {totalPnlPct >= 0 ? '+' : ''}{totalPnlPct.toFixed(2)}% · Booked {primary.realizedPnl >= 0 ? '+' : ''}₹{fmt2(primary.realizedPnl)}
+            {totalPnlPct >= 0 ? '+' : ''}{totalPnlPct.toFixed(2)}% · Booked {totalPnl - openMtm >= 0 ? '+' : ''}₹{fmt2(totalPnl - openMtm)}
           </span>
         </div>
 
@@ -267,7 +270,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                   {accounts.map((acc) => {
                     const isPrimary = acc.id === primary.id;
                     const row = figures(acc.id);
-                    const accTotalPnl = acc.realizedPnl + (row?.openMtm ?? 0);
+                    const accTotalPnl = row ? acc.cashBalance + row.invested + row.openMtm - acc.initialBalance : acc.realizedPnl;
                     const accPct = acc.initialBalance > 0 ? (accTotalPnl / acc.initialBalance) * 100 : 0;
                     return (
                       <tr

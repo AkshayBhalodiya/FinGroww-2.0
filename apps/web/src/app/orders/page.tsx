@@ -1,224 +1,320 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { PaperAccountDto, PaperOrderDto } from '@atp/types';
-import { Card, LoadingState } from '../../components/ui/Primitives';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import type { PaperAccountDto, PaperClosedTradeDto, PaperOrderDto } from '@atp/types';
+import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
+import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
+import { dayPnl } from '../../lib/day-pnl';
+import { downloadTable } from '../../lib/download';
+import { HoldingRow, holdingRows } from '../../lib/holdings';
+import { Period, inPeriod, stats } from '../../lib/performance';
 
-function fmt2(n: number): string {
-  return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+type Tab = 'WAITING' | 'OPEN' | 'TRADES';
+const PERIODS: Array<[Period, string]> = [['TODAY', 'Today'], ['7D', '7 days'], ['30D', '30 days'], ['ALL', 'All']];
+const EVERY = 'All sources';
+
+const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (n: number) => `${n < 0 ? '-' : ''}₹${fmt2(Math.abs(n))}`;
+const signed = (n: number) => `${n > 0 ? '+' : ''}${money(n)}`;
+const price = (n: number | undefined) => (n === undefined ? '—' : money(n));
+const tone = (n: number) => (n > 0 ? 'var(--bullish)' : n < 0 ? 'var(--bearish)' : 'var(--text-primary)');
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const istDay = (iso: string | Date) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const tradedAt = (o: PaperOrderDto) => o.filledAt ?? o.createdAt;
+
+const button = { height: 30, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
+const chip = (on: boolean) => ({ ...button, borderColor: on ? 'var(--border-strong)' : 'var(--border-subtle)', backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)' }) as const;
+const table = { width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' } as const;
+const head = { borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' } as const;
+const line = { borderBottom: '1px solid var(--border-subtle)' } as const;
+const cell = (right = true) => ({ padding: 8, textAlign: right ? 'right' : 'left' }) as const;
+const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
+const row = { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } as const;
+const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 } as const;
+
+function Tile({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+      <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>{label}</div>
+      <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2, color }}>{value}</div>
+    </div>
+  );
 }
 
-const istDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const Choices = <T extends string>({ options, value, onPick }: { options: Array<[T, string]>; value: T; onPick: (key: T) => void }) => (
+  <div style={row}>
+    {options.map(([key, label]) => (
+      <button key={key} type="button" aria-pressed={value === key} style={chip(value === key)} onClick={() => onPick(key)}>{label}</button>
+    ))}
+  </div>
+);
+
+function Name({ symbol, source, portfolio }: { symbol: string; source?: string; portfolio?: string }) {
+  return (
+    <td style={cell(false)}>
+      <div style={{ fontWeight: 500 }}>{symbol}</div>
+      <div style={muted}>{[source, portfolio].filter(Boolean).join(' · ')}</div>
+    </td>
+  );
+}
+
+function Table({ columns, empty, children }: { columns: Array<[string, boolean?]>; empty: string | null; children: React.ReactNode }) {
+  if (empty) return <div style={muted}>{empty}</div>;
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={table} className="tabular-nums">
+        <thead>
+          <tr style={head}>
+            {columns.map(([label, left], i) => <th key={label || i} style={cell(!left)}>{label}</th>)}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+interface Book {
+  account: PaperAccountDto;
+  rows: HoldingRow[];
+  orders: PaperOrderDto[];
+  closed: PaperClosedTradeDto[];
+}
+
+async function loadBook(account: PaperAccountDto): Promise<Book> {
+  const [positions, orders, performance] = await Promise.all([
+    apiClient.listPaperPositions(account.id),
+    apiClient.listPaperOrders(account.id),
+    apiClient.getPaperPerformance(account.id),
+  ]);
+  const unpriced = positions.data.filter((p) => p.quantity > 0 && p.lastPrice === undefined);
+  const quotes = await Promise.all(
+    unpriced.map((p) => apiClient.getPaperQuote(p.symbol).then((r) => [p.symbol, r.data.price] as const).catch(() => null)),
+  );
+  const prices = new Map(quotes.filter((q): q is readonly [string, number] => q !== null));
+  return { account, orders: orders.data, closed: performance.data.trades, rows: holdingRows(positions.data, orders.data, (s) => prices.get(s)) };
+}
 
 export default function OrdersPage() {
-  const [account, setAccount] = useState<PaperAccountDto | null>(null);
+  const { overview } = useLiveMarket();
+  const [books, setBooks] = useState<Book[] | null>(null);
+  const [activeName, setActiveName] = useState('This portfolio');
   const [scope, setScope] = useState<'ACTIVE' | 'ALL'>('ACTIVE');
-  const [orders, setOrders] = useState<PaperOrderDto[]>([]);
-  const [tab, setTab] = useState<'ALL' | 'OPEN' | 'WAITING' | 'FILLED' | 'CANCELLED'>('ALL');
-  const [sourceFilter, setSourceFilter] = useState<'ALL' | 'AI_RADAR' | 'AI_ZTH' | 'MANUAL'>('ALL');
-  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<Tab>('WAITING');
+  const [view, setView] = useState<'TRADES' | 'RAW'>('TRADES');
+  const [period, setPeriod] = useState<Period>('ALL');
+  const [source, setSource] = useState(EVERY);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
-  async function load(targetScope: 'ACTIVE' | 'ALL' = scope) {
-    setLoading(true);
+  const load = useCallback(async () => {
     try {
-      const accRes = await apiClient.listPaperAccounts();
-      const savedId = typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') : null;
-      const acc = accRes.data.find((a) => a.id === savedId) ?? accRes.data[0];
-      if (!acc) return;
-      setAccount(acc);
-      if (targetScope === 'ALL') {
-        const allOrd = await Promise.all(accRes.data.map((a) => apiClient.listPaperOrders(a.id).then((r) => r.data).catch(() => [])));
-        setOrders(allOrd.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-      } else {
-        const res = await apiClient.listPaperOrders(acc.id);
-        setOrders(res.data);
-      }
-    } catch {
-      // Signed out
-    } finally {
-      setLoading(false);
+      const accounts = (await apiClient.listPaperAccounts()).data;
+      const saved = window.localStorage.getItem('atp_active_paper_account');
+      const active = accounts.find((a) => a.id === saved) ?? accounts[0];
+      if (active) setActiveName(active.name);
+      const chosen = scope === 'ALL' ? accounts : active ? [active] : [];
+      setBooks(await Promise.all(chosen.map(loadBook)));
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, [scope]);
+
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), 15_000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  async function cancel(order: PaperOrderDto) {
+    setBusy(true);
+    try {
+      await apiClient.cancelPaperOrder(order.id);
+      setMessage(`Cancelled the waiting ${order.side} of ${order.symbol}.`);
+    } catch (err) {
+      setMessage(`Could not cancel ${order.symbol}: ${(err as Error).message}`);
+    }
+    await load();
+    setBusy(false);
+  }
+
+  if (!books) return error ? <ErrorState message={error} /> : <LoadingState label="Loading orders" />;
+
+  const previousClose = (symbol: string) => {
+    const quote = overview?.stocks?.find((s) => s.symbol.toUpperCase() === symbol);
+    return quote ? quote.lastPrice / (1 + quote.changePercent / 100) : undefined;
+  };
+  let cash = 0, invested = 0, totalPnl = 0, todayPnl = 0;
+  for (const b of books) {
+    const held = b.rows.reduce((total, r) => total + r.invested, 0);
+    const open = b.rows.reduce((total, r) => total + r.pnl, 0);
+    cash += b.account.cashBalance;
+    invested += held;
+    totalPnl += b.account.cashBalance + held + open - b.account.initialBalance;
+    todayPnl += dayPnl(b.orders, (symbol) => b.rows.find((r) => r.symbol === symbol)?.price, previousClose).amount;
+  }
+
+  // The portfolio is named on each line only when more than one is on screen.
+  const named = <T,>(pick: (b: Book) => T[]) => books.flatMap((b) => pick(b).map((item) => ({ item, portfolio: books.length > 1 ? b.account.name : undefined })));
+  const orders = named((b) => b.orders).sort((a, b) => tradedAt(b.item).localeCompare(tradedAt(a.item)));
+  const closed = named((b) => b.closed).sort((a, b) => b.item.closedAt.localeCompare(a.item.closedAt));
+  const holdings = named((b) => b.rows);
+  const sources = [EVERY, ...[...new Set([...orders.map((o) => o.item.source ?? 'Manual'), ...closed.map((t) => t.item.strategy)])].sort()];
+  const fromSource = (name: string) => source === EVERY || source === name;
+  const sourceOfRow = (symbol: string, portfolio?: string) =>
+    orders.find((o) => o.portfolio === portfolio && o.item.symbol === symbol && o.item.side === 'BUY' && o.item.status === 'FILLED')?.item.source ?? 'Manual';
+
+  const waiting = orders.filter((o) => o.item.status === 'PENDING' && fromSource(o.item.source ?? 'Manual'));
+  const open = holdings
+    .map((h) => ({ ...h, source: sourceOfRow(h.item.symbol, h.portfolio) }))
+    .filter((h) => (h.item.stop !== undefined || h.item.target !== undefined) && fromSource(h.source));
+  const dated = closed.filter((t) => fromSource(t.item.strategy)).map((t) => ({ ...t, closedAt: t.item.closedAt }));
+  const trades = inPeriod(dated, period);
+  const raw = inPeriod(orders.filter((o) => fromSource(o.item.source ?? 'Manual')).map((o) => ({ ...o, closedAt: tradedAt(o.item) })), period);
+  const s = stats(trades.map((t) => t.item));
+  const tradeMoney = trades.reduce((total, t) => total + t.item.invested, 0);
+
+  function download(kind: 'csv' | 'xls') {
+    if (view === 'TRADES') {
+      downloadTable(`trades-${period.toLowerCase()}`, kind, [
+        ['Symbol', 'Source', 'Qty', 'Opened', 'Closed', 'Entry', 'Stop-loss', 'Target', 'Exit', 'Reason', 'Invested', 'Charges', 'Gross P&L', 'Net P&L'],
+        ...trades.map(({ item: t }) => [t.symbol, t.strategy, t.quantity, t.openedAt, t.closedAt, t.entryPrice, t.stopLoss ?? '', t.targetPrice ?? '', t.exitPrice, t.exit, t.invested, t.charges, t.grossPnl, t.netPnl]),
+      ]);
+    } else {
+      downloadTable(`orders-${period.toLowerCase()}`, kind, [
+        ['Time', 'Symbol', 'Source', 'Side', 'Type', 'Qty', 'Price', 'Stop-loss', 'Target', 'Charges', 'Status'],
+        ...raw.map(({ item: o }) => [tradedAt(o), o.symbol, o.source ?? 'Manual', o.side, o.orderType, o.quantity, o.fillPrice ?? o.requestedPrice, o.stopLoss ?? '', o.targetPrice ?? '', o.charges, o.status]),
+      ]);
     }
   }
 
-  useEffect(() => {
-    void load(scope);
-  }, [scope]);
-
-  const filtered = useMemo(() => {
-    return orders.filter((o) => {
-      if (tab === 'OPEN' || tab === 'WAITING') {
-        if (o.status !== 'PENDING') return false;
-      } else if (tab !== 'ALL' && o.status !== tab) {
-        return false;
-      }
-      if (sourceFilter === 'AI_RADAR' && (!o.why || (o.why.strategy ?? '').toUpperCase().includes('ZTH'))) return false;
-      if (sourceFilter === 'AI_ZTH' && !(o.why?.strategy ?? '').toUpperCase().includes('ZTH')) return false;
-      if (sourceFilter === 'MANUAL' && Boolean(o.why)) return false;
-      return true;
-    });
-  }, [orders, tab, sourceFilter]);
-
-  async function onCancel(orderId: string) {
-    if (!account) return;
-    await apiClient.cancelPaperOrder(orderId).catch(() => {});
-    await load();
-  }
+  const exportable = view === 'TRADES' ? trades.length : raw.length;
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div style={{ ...row, justifyContent: 'space-between', gap: 12 }}>
         <div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Orders</div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Orders</h1>
-          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            Live paper order book with linked Stop-Loss, Target &amp; Trailing SL protection
-          </div>
         </div>
-        <div style={{ display: 'inline-flex', borderRadius: 8, border: '1px solid var(--border-subtle)', overflow: 'hidden' }}>
-          {(['ACTIVE', 'ALL'] as const).map((sc) => (
-            <button
-              key={sc}
-              type="button"
-              onClick={() => setScope(sc)}
-              style={{
-                height: 32,
-                padding: '0 12px',
-                border: 'none',
-                backgroundColor: scope === sc ? 'var(--bg-elevated)' : 'transparent',
-                color: scope === sc ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontSize: '0.8125rem',
-              }}
-            >
-              {sc === 'ACTIVE' ? (account?.name ?? 'Active portfolio') : 'All portfolios'}
-            </button>
-          ))}
-        </div>
+        <Choices options={[['ACTIVE', activeName], ['ALL', 'All portfolios']]} value={scope} onPick={setScope} />
       </div>
 
-      {account && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }} className="tabular-nums">
-          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>AVAILABLE BALANCE</div>
-            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2 }}>₹{fmt2(account.cashBalance)}</div>
-          </div>
-          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>INITIAL CAPITAL</div>
-            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2 }}>₹{fmt2(account.initialBalance)}</div>
-          </div>
-          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>TOTAL REALIZED P&amp;L</div>
-            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2, color: account.realizedPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
-              {account.realizedPnl >= 0 ? '+' : ''}₹{fmt2(account.realizedPnl)}
-            </div>
-          </div>
-          <div style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-            <div style={{ fontSize: '0.6875rem', color: 'var(--text-secondary)' }}>CHARGES PAID</div>
-            <div style={{ fontSize: '1.125rem', fontWeight: 500, marginTop: 2 }}>₹{fmt2(account.totalChargesPaid)}</div>
-          </div>
-        </div>
+      {message && <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: '0.8125rem' }}>{message}</div>}
+      {error && <ErrorState message={error} />}
+
+      <div style={grid} className="tabular-nums">
+        <Tile label="Available balance" value={money(cash)} />
+        <Tile label="Currently invested" value={money(invested)} />
+        <Tile label="Total P&L" value={signed(totalPnl)} color={tone(totalPnl)} />
+        <Tile label="Today's P&L" value={signed(todayPnl)} color={tone(todayPnl)} />
+      </div>
+
+      <Choices options={[['WAITING', `Waiting (${waiting.length})`], ['OPEN', `Open (${open.length})`], ['TRADES', `Trades (${dated.length})`]]} value={tab} onPick={setTab} />
+      <Choices options={sources.map((name) => [name, name] as [string, string])} value={source} onPick={setSource} />
+
+      {tab === 'WAITING' && (
+        <Card title="Waiting orders" subtitle="Limit orders that have not traded yet">
+          <Table columns={[['Symbol', true], ['Side', true], ['Qty'], ['Limit price'], ['Stop-loss'], ['Target'], ['Placed', true], ['']]} empty={waiting.length ? null : 'Nothing is waiting.'}>
+            {waiting.map(({ item: o, portfolio }) => (
+              <tr key={o.id} style={line}>
+                <Name symbol={o.symbol} source={o.source} portfolio={portfolio} />
+                <td style={{ ...cell(false), color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side}</td>
+                <td style={cell()}>{o.quantity}</td>
+                <td style={cell()}>{money(o.requestedPrice)}</td>
+                <td style={cell()}>{price(o.stopLoss)}</td>
+                <td style={cell()}>{price(o.targetPrice)}</td>
+                <td style={cell(false)}>{when(o.createdAt)}{istDay(o.createdAt) < istDay(new Date()) && <span style={muted}> · past its day, will not fill</span>}</td>
+                <td style={cell()}><button type="button" disabled={busy} style={{ ...button, color: 'var(--bearish)' }} onClick={() => void cancel(o)}>Cancel</button></td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {(['ALL', 'WAITING', 'OPEN', 'FILLED', 'CANCELLED'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTab(t)}
-              style={{
-                height: 32,
-                padding: '0 12px',
-                borderRadius: 8,
-                border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-                backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
-                color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontSize: '0.8125rem',
-              }}
-            >
-              {t === 'WAITING' ? `Waiting mode (${orders.filter((o) => o.status === 'PENDING').length})` : t}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {(['ALL', 'AI_RADAR', 'AI_ZTH', 'MANUAL'] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setSourceFilter(s)}
-              style={{
-                height: 30,
-                padding: '0 10px',
-                borderRadius: 6,
-                border: `1px solid ${sourceFilter === s ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-                backgroundColor: sourceFilter === s ? 'var(--bg-elevated)' : 'transparent',
-                color: sourceFilter === s ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontSize: '0.75rem',
-              }}
-            >
-              {s === 'ALL' ? 'All Sources' : s === 'AI_RADAR' ? 'AI Radar' : s === 'AI_ZTH' ? 'AI - ZTH' : 'Manual'}
-            </button>
-          ))}
-        </div>
-      </div>
+      {tab === 'OPEN' && (
+        <Card title="Stop-losses and targets" subtitle="Levels watched on open positions, checked about every 15 seconds">
+          <Table columns={[['Symbol', true], ['Qty'], ['Average'], ['Price now'], ['Stop-loss'], ['Target'], ['P&L']]} empty={open.length ? null : 'No open position has a stop-loss or target.'}>
+            {open.map(({ item: h, portfolio, source: from }) => (
+              <tr key={`${portfolio}-${h.symbol}`} style={line}>
+                <Name symbol={h.symbol} source={from} portfolio={portfolio} />
+                <td style={cell()}>{h.quantity}</td>
+                <td style={cell()}>{money(h.average)}</td>
+                <td style={cell()}>{price(h.price)}</td>
+                <td style={cell()}>{price(h.stop)}</td>
+                <td style={cell()}>{price(h.target)}</td>
+                <td style={{ ...cell(), color: tone(h.pnl), fontWeight: 500 }}>{h.price === undefined ? '—' : signed(h.pnl)}</td>
+              </tr>
+            ))}
+          </Table>
+          <div style={{ marginTop: 12, fontSize: '0.8125rem' }}><Link href="/holdings">Sell or review positions in Holdings</Link></div>
+        </Card>
+      )}
 
-      {loading ? (
-        <LoadingState label="Loading orders" />
-      ) : (
-        <Card title="Order Book" subtitle={`${filtered.length} orders`}>
-          {filtered.length === 0 ? (
-            <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No orders in this filter.</div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
-                <thead>
-                  <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
-                    <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>TIME</th>
-                    <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>SYMBOL</th>
-                    <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>SIDE</th>
-                    <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>QTY</th>
-                    <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>PRICE</th>
-                    <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>OCO SL / TARGET</th>
-                    <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>STATUS</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((o) => (
-                    <tr key={o.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                      <td style={{ padding: 8, color: 'var(--text-secondary)' }}>
-                        {new Date(o.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                      </td>
-                      <td style={{ padding: 8, fontWeight: 500 }}>{o.symbol}</td>
-                      <td style={{ padding: 8, color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side}</td>
-                      <td style={{ padding: 8, textAlign: 'right' }}>{o.requestedQuantity ? `${o.quantity} of ${o.requestedQuantity}` : o.quantity}</td>
-                      <td style={{ padding: 8, textAlign: 'right' }}>₹{fmt2(o.fillPrice ?? o.requestedPrice)}</td>
-                      <td style={{ padding: 8, textAlign: 'right', color: 'var(--text-secondary)' }}>
-                        {o.stopLoss || o.targetPrice
-                          ? `SL ₹${o.stopLoss ? fmt2(o.stopLoss) : '—'} · T ₹${o.targetPrice ? fmt2(o.targetPrice) : '—'}`
-                          : '—'}
-                      </td>
-                      <td style={{ padding: 8, textAlign: 'right' }}>
-                        <span>{o.status}</span>
-                        {o.status === 'PENDING' && istDay(new Date(o.createdAt)) < istDay(new Date()) && (
-                          <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>past its day, will not fill</span>
-                        )}
-                        {o.status === 'PENDING' && (
-                          <button
-                            type="button"
-                            onClick={() => void onCancel(o.id)}
-                            style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 4, border: '1px solid var(--border-subtle)', backgroundColor: 'transparent', color: 'var(--bearish)', fontSize: '0.75rem' }}
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </td>
+      {tab === 'TRADES' && (
+        <>
+          <div style={{ ...row, justifyContent: 'space-between' }}>
+            <Choices options={[['TRADES', 'Closed trades'], ['RAW', 'All orders, incl. cancelled']]} value={view} onPick={setView} />
+            <Choices options={PERIODS} value={period} onPick={setPeriod} />
+            <div style={row}>
+              <button type="button" style={button} disabled={!exportable} onClick={() => download('csv')}>Export CSV</button>
+              <button type="button" style={button} disabled={!exportable} onClick={() => download('xls')}>Export Excel</button>
+            </div>
+          </div>
+
+          {view === 'TRADES' ? (
+            <>
+              <div style={grid} className="tabular-nums">
+                <Tile label="Trades" value={`${s.trades} (${s.wins}W / ${s.losses}L)`} />
+                <Tile label="Total invested" value={money(tradeMoney)} />
+                <Tile label="Gross P&L" value={signed(s.grossPnl)} color={tone(s.grossPnl)} />
+                <Tile label="Charges" value={money(s.charges)} />
+                <Tile label="Invested + net P&L" value={money(tradeMoney + s.netPnl)} />
+                <Tile label="P&L after charges" value={signed(s.netPnl)} color={tone(s.netPnl)} />
+              </div>
+              <Card title="Closed trades" subtitle={`${trades.length} exits`}>
+                <Table columns={[['Symbol', true], ['Qty'], ['Opened / closed', true], ['Entry'], ['Stop / target'], ['Exit'], ['Reason', true], ['Invested'], ['Charges'], ['Gross P&L'], ['Net P&L']]} empty={trades.length ? null : 'No closed trades in this period.'}>
+                  {trades.map(({ item: t, portfolio }, i) => (
+                    <tr key={`${t.symbol}-${t.closedAt}-${i}`} style={line}>
+                      <Name symbol={t.symbol} source={t.strategy} portfolio={portfolio} />
+                      <td style={cell()}>{t.quantity}</td>
+                      <td style={cell(false)}><div>{when(t.openedAt)}</div><div>{when(t.closedAt)}</div></td>
+                      <td style={cell()}>{money(t.entryPrice)}</td>
+                      <td style={cell()}><div>{price(t.stopLoss)}</div><div>{price(t.targetPrice)}</div></td>
+                      <td style={cell()}>{money(t.exitPrice)}</td>
+                      <td style={cell(false)}>{t.exit}</td>
+                      <td style={cell()}>{money(t.invested)}</td>
+                      <td style={cell()}>{money(t.charges)}</td>
+                      <td style={{ ...cell(), color: tone(t.grossPnl) }}>{signed(t.grossPnl)}</td>
+                      <td style={{ ...cell(), color: tone(t.netPnl), fontWeight: 500 }}>{signed(t.netPnl)}{t.invested > 0 && <div>{((t.netPnl / t.invested) * 100).toFixed(2)}%</div>}</td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </Table>
+              </Card>
+            </>
+          ) : (
+            <Card title="All orders" subtitle={`${raw.length} orders`}>
+              <Table columns={[['Time', true], ['Symbol', true], ['Side', true], ['Qty'], ['Price'], ['Stop / target'], ['Charges'], ['Status', true]]} empty={raw.length ? null : 'No orders in this period.'}>
+                {raw.map(({ item: o, portfolio }) => (
+                  <tr key={o.id} style={line}>
+                    <td style={cell(false)}>{when(tradedAt(o))}</td>
+                    <Name symbol={o.symbol} source={o.source} portfolio={portfolio} />
+                    <td style={{ ...cell(false), color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side} <span style={muted}>{o.orderType}</span></td>
+                    <td style={cell()}>{o.requestedQuantity ? `${o.quantity} of ${o.requestedQuantity}` : o.quantity}</td>
+                    <td style={cell()}>{money(o.fillPrice ?? o.requestedPrice)}</td>
+                    <td style={cell()}><div>{price(o.stopLoss)}</div><div>{price(o.targetPrice)}</div></td>
+                    <td style={cell()}>{money(o.charges)}</td>
+                    <td style={cell(false)}>{o.status}</td>
+                  </tr>
+                ))}
+              </Table>
+            </Card>
           )}
-        </Card>
+        </>
       )}
     </div>
   );

@@ -115,6 +115,13 @@ interface OrderCosts {
   product?: 'NRML' | 'MIS';
 }
 
+const TIP_SOURCE = 'Pasted tip';
+
+function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
+  if (doc.clientOrderId?.startsWith('tip-')) return TIP_SOURCE;
+  return LAB_STRATEGIES.find((s) => s.id === doc.labStrategy)?.name ?? strategy ?? (doc.clientOrderId?.startsWith('auto-') ? 'Auto-trade' : 'Manual');
+}
+
 @Injectable()
 export class PaperTradingService {
   private readonly logger = new Logger(PaperTradingService.name);
@@ -940,7 +947,8 @@ export class PaperTradingService {
       filter.accountId = new Types.ObjectId(accountId);
     }
     const docs = await this.orderModel.find(filter).sort({ createdAt: -1 });
-    return this.withSetupReasons(docs.map((d) => this.toOrderDto(d)), docs);
+    const dtos = await this.withSetupReasons(docs.map((d) => this.toOrderDto(d)), docs);
+    return dtos.map((dto, i) => ({ ...dto, source: sourceOf(docs[i], dto.why?.strategy) }));
   }
 
   /** Auto buys made before the reason was saved on the order still point to their setup. */
@@ -1574,8 +1582,12 @@ export class PaperTradingService {
         charges: o.charges,
         filledAt: tradedAt(o).toISOString(),
         exitReason: o.exitReason,
+        stopLoss: o.stopLoss,
+        targetPrice: o.targetPrice,
         origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
-        strategy: LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ?? strategies.get(setupIdOf(o.clientOrderId) ?? ''),
+        strategy: o.clientOrderId?.startsWith('tip-')
+          ? TIP_SOURCE
+          : (LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ?? strategies.get(setupIdOf(o.clientOrderId) ?? '')),
       })),
       account.initialBalance,
     );

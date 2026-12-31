@@ -166,6 +166,9 @@ export interface PaperClosedTradeDto {
   netPnl: number;
   openedAt: string;
   closedAt: string;
+  /** Protection set on the last buy of the position this sell reduced. */
+  stopLoss?: number;
+  targetPrice?: number;
 }
 
 export interface PaperPerformanceDto {
