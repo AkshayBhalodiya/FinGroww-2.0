@@ -8,6 +8,8 @@ export interface PaperAccountDto {
   autoSizing?: 'BALANCE' | 'RISK';
   /** Auto-trade runs from the server. */
   autoTrade?: boolean;
+  /** Auto buys wait for approval. */
+  approvalRequired?: boolean;
   id: string;
   name: string;
   initialBalance: number;
@@ -170,4 +172,14 @@ export interface AutoTradeResult {
   exits: { checked: number; updatedStops: number; closed: number };
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
+}
+
+export interface PaperProposalDto {
+  id: string;
+  symbol: string;
+  quantity: number;
+  price: number;
+  stopLoss?: number;
+  targetPrice?: number;
+  createdAt: string;
 }

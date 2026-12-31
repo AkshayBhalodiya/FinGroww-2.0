@@ -49,7 +49,12 @@ class PositionLevelsDto {
 }
 
 class AutoTradeSettingDto {
-  @IsBoolean() enabled!: boolean;
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsBoolean() approval?: boolean;
+}
+
+class ProposalDecisionDto {
+  @IsBoolean() approve!: boolean;
 }
 
 class SetInstrumentsDto {
@@ -191,7 +196,19 @@ export class PaperTradingController {
   @Patch('accounts/:id/auto-trade')
   @ApiOperation({ summary: 'Turn server-side auto-trade on or off for a simulated portfolio' })
   setAutoTrade(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: AutoTradeSettingDto) {
-    return this.paperService.setAutoTrade(req.user.sub, id, dto.enabled);
+    return this.paperService.setAutoTrade(req.user.sub, id, dto);
+  }
+
+  @Get('accounts/:id/proposals')
+  @ApiOperation({ summary: "Today's auto-trade buys waiting for approval" })
+  listProposals(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.listProposals(req.user.sub, id);
+  }
+
+  @Post('proposals/:id')
+  @ApiOperation({ summary: 'Approve (buy at the current price) or reject a waiting auto-trade buy' })
+  decideProposal(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: ProposalDecisionDto) {
+    return this.paperService.decideProposal(req.user.sub, id, dto.approve);
   }
 
   @Post('accounts/:id/auto-trade')

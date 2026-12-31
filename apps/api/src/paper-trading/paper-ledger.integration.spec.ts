@@ -1,3 +1,4 @@
+import { PaperProposal, PaperProposalSchema } from '../database/schemas/paper-proposal.schema';
 import mongoose, { Connection, Model } from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { SetupDirection } from '@atp/types';
@@ -374,8 +375,8 @@ describe('PaperTradingService ledger (replica set)', () => {
     const on = await newAccount();
     await newAccount();
     expect((await service.getAccount(userId, on.id)).autoTrade).toBe(false);
-    expect((await service.setAutoTrade(userId, on.id, true)).autoTrade).toBe(true);
-    await expect(service.setAutoTrade('6b35c6f4d43eff7b83a699c7', on.id, false)).rejects.toThrow('Access denied');
+    expect((await service.setAutoTrade(userId, on.id, { enabled: true })).autoTrade).toBe(true);
+    await expect(service.setAutoTrade('6b35c6f4d43eff7b83a699c7', on.id, { enabled: false })).rejects.toThrow('Access denied');
     const run = jest.spyOn(service, 'runAiAutoTradeCycle').mockResolvedValue({} as never);
 
     await service.sweepAutoTrades(false);
@@ -383,6 +384,46 @@ describe('PaperTradingService ledger (replica set)', () => {
 
     await service.sweepAutoTrades(true);
     expect(run.mock.calls).toEqual([[userId, on.id, { refreshScan: true, maxEntriesPerCycle: 2 }]]);
+  });
+
+  it('holds an auto buy for approval, then buys it once or drops it', async () => {
+    const proposals = conn.model(PaperProposal.name, PaperProposalSchema as any);
+    await proposals.init();
+    await proposals.deleteMany({});
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      proposals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Ask first', 100000);
+    await bot.setAutoTrade(userId, account.id, { approval: true });
+    const request = (symbol: string) => ({
+      accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET' as const,
+      quantity: 2, requestedPrice: 990, clientOrderId: `auto-${symbol}-1`, stopLoss: 900, targetPrice: 1200,
+    });
+    const autoBuy = (symbol: string) => (bot as any).autoBuy(userId, request(symbol));
+
+    await expect(autoBuy('RELIANCE')).rejects.toThrow('approval');
+    await expect(autoBuy('RELIANCE')).rejects.toThrow('approval');
+    await expect(autoBuy('TCS')).rejects.toThrow('approval');
+    expect(await orderModel.countDocuments()).toBe(0);
+
+    const waiting = await bot.listProposals(userId, account.id);
+    expect(waiting.map((p) => [p.symbol, p.quantity, p.stopLoss])).toEqual([['RELIANCE', 2, 900], ['TCS', 2, 900]]);
+    await expect(bot.decideProposal('6b35c6f4d43eff7b83a699c7', waiting[0].id, true)).rejects.toThrow('not found');
+
+    await bot.decideProposal(userId, waiting[0].id, true);
+    await bot.decideProposal(userId, waiting[1].id, false);
+
+    const orders = await orderModel.find().lean();
+    expect(orders.map((o) => [o.symbol, o.quantity, o.stopLoss])).toEqual([['RELIANCE', 2, 900]]);
+    expect(await bot.listProposals(userId, account.id)).toEqual([]);
+    await expect(bot.decideProposal(userId, waiting[0].id, true)).rejects.toThrow('not found');
   });
 
   it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {

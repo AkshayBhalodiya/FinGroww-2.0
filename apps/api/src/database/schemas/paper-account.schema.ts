@@ -41,6 +41,10 @@ export class PaperAccount {
   @Prop({ default: false })
   autoTrade?: boolean;
 
+  /** Auto buys wait for the owner's approval. */
+  @Prop({ default: false })
+  approvalRequired?: boolean;
+
   /** Set when the owner removes the portfolio; its orders and ledger are kept. */
   @Prop()
   deletedAt?: Date;

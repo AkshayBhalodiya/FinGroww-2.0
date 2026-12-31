@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import type { PaperInstrument, SetupItem } from '@atp/types';
+import { PaperInstrument, PaperProposalDto, SetupItem, paperSymbolLabel } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
@@ -41,6 +41,46 @@ function Tile({ label, value, note, color }: { label: string; value: string; not
       <div style={{ fontSize: '1.375rem', fontWeight: 500, color }}>{value}</div>
       {note && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{note}</div>}
     </div>
+  );
+}
+
+/** Auto-trade buys parked until the owner says yes or no. Hidden when there are none. */
+function Approvals({ accountId, busy, run }: { accountId: string; busy: boolean; run: (action: () => Promise<string>) => Promise<void> }) {
+  const [waiting, setWaiting] = useState<PaperProposalDto[]>([]);
+
+  // `busy` flips after every action, which refreshes the list.
+  useEffect(() => {
+    const load = () => void apiClient.listPaperProposals(accountId).then((res) => setWaiting(res.data)).catch(() => {});
+    load();
+    const timer = setInterval(load, 15_000);
+    return () => clearInterval(timer);
+  }, [accountId, busy]);
+
+  if (waiting.length === 0) return null;
+  const decide = (p: PaperProposalDto, approve: boolean) =>
+    void run(async () => {
+      await apiClient.decidePaperProposal(p.id, approve);
+      return approve ? `Bought ${paperSymbolLabel(p.symbol)}.` : `Dropped ${paperSymbolLabel(p.symbol)}.`;
+    });
+
+  return (
+    <Card title={`Waiting for your approval (${waiting.length})`} subtitle="Approve buys at the current price. Good for today only.">
+      <Table columns={[['Symbol', true], ['Qty'], ['Price then'], ['Stop-loss'], ['Target'], ['']]} empty={null}>
+        {waiting.map((p) => (
+          <tr key={p.id} style={line}>
+            <td style={{ ...cell(false), fontWeight: 500 }}>{paperSymbolLabel(p.symbol)}</td>
+            <td style={cell()}>{p.quantity}</td>
+            <td style={cell()}>{money(p.price)}</td>
+            <td style={cell()}>{price(p.stopLoss)}</td>
+            <td style={cell()}>{price(p.targetPrice)}</td>
+            <td style={cell()}>
+              <button type="button" style={button} disabled={busy} onClick={() => decide(p, true)}>Approve</button>{' '}
+              <button type="button" style={button} disabled={busy} onClick={() => decide(p, false)}>Reject</button>
+            </td>
+          </tr>
+        ))}
+      </Table>
+    </Card>
   );
 }
 
@@ -204,6 +244,7 @@ export default function AiRadarPage() {
 
       {tab === 'DESK' && (
         <>
+          {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
           <Card title={`Open AI trades (${open.length})`} subtitle={`Open P&L ${signed(openPnl)} at the latest prices`}>
             <Table columns={[['Symbol', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No AI trade is open.'}>
               {open.map((r) => (
@@ -335,12 +376,28 @@ export default function AiRadarPage() {
                   const enabled = e.target.checked;
                   if (!book) return;
                   void run(async () => {
-                    await apiClient.setPaperAutoTrade(book.account.id, enabled);
+                    await apiClient.setPaperAutoTrade(book.account.id, { enabled });
                     return enabled ? 'Server auto-trade is on.' : 'Server auto-trade is off.';
                   });
                 }}
               />
               Keep buying while this app is closed
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', marginTop: 8 }}>
+              <input
+                type="checkbox"
+                disabled={busy || !book}
+                checked={Boolean(book?.account.approvalRequired)}
+                onChange={(e) => {
+                  const approval = e.target.checked;
+                  if (!book) return;
+                  void run(async () => {
+                    await apiClient.setPaperAutoTrade(book.account.id, { approval });
+                    return approval ? 'Auto-trade will ask before buying.' : 'Auto-trade buys without asking.';
+                  });
+                }}
+              />
+              Ask me before every auto-trade buy
             </label>
             <div style={{ ...muted, marginTop: 8 }}>
               Every 3 minutes in market hours the server rescans and may open up to 2 virtual trades, within the limits above. No real orders.

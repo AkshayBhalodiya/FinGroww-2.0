@@ -13,12 +13,13 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
+import { PaperProposal, PaperProposalDocument } from '../database/schemas/paper-proposal.schema';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
@@ -157,6 +158,7 @@ export class PaperTradingService {
     @Optional() private readonly nseOptionChain?: NseOptionChainProvider,
     @Optional() @InjectModel(UserPreference.name) private readonly prefModel?: Model<UserPreferenceDocument>,
     @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
+    @Optional() @InjectModel(PaperProposal.name) private readonly proposals?: Model<PaperProposalDocument>,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -261,6 +263,7 @@ export class PaperTradingService {
       autoInstruments: [...(doc.autoInstruments ?? ['STOCKS'])],
       autoSizing: doc.autoSizing ?? 'BALANCE',
       autoTrade: Boolean(doc.autoTrade),
+      approvalRequired: Boolean(doc.approvalRequired),
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
@@ -407,11 +410,72 @@ export class PaperTradingService {
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
   }
 
-  /** Whether the server runs auto-trade for this portfolio without a browser open. */
-  async setAutoTrade(userId: string, accountId: string, enabled: boolean): Promise<PaperAccountDto> {
+  /** `enabled`: the server runs auto-trade with no browser open. `approval`: auto buys wait for the owner. */
+  async setAutoTrade(userId: string, accountId: string, settings: { enabled?: boolean; approval?: boolean }): Promise<PaperAccountDto> {
     const account = await this.getOwnedAccount(userId, accountId);
-    await this.accountModel.updateOne({ _id: account._id }, { $set: { autoTrade: enabled } });
+    const $set = {
+      ...(settings.enabled === undefined ? {} : { autoTrade: settings.enabled }),
+      ...(settings.approval === undefined ? {} : { approvalRequired: settings.approval }),
+    };
+    await this.accountModel.updateOne({ _id: account._id }, { $set });
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** Sends an auto-trade buy, or parks it for approval when the portfolio asks for that. */
+  private async autoBuy(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1]): Promise<PaperOrderDto> {
+    const account = await this.getOwnedAccount(userId, request.accountId);
+    if (!account.approvalRequired || !this.proposals) return this.submitOrder(userId, request);
+
+    const added = await this.proposals
+      .create({ userId: account.userId, accountId: account._id, clientOrderId: request.clientOrderId, request })
+      .then(() => true)
+      .catch((err) => {
+        if (this.isDuplicateKeyError(err)) return false;
+        throw err;
+      });
+    if (added) {
+      this.alert(userId, 'Auto-trade needs your approval', `${paperSymbolLabel(request.symbol)} qty ${request.quantity} at about ₹${request.requestedPrice}. Approve it on AI Radar today.`, 'TRADES');
+    }
+    throw new Error('Sent for your approval');
+  }
+
+  /** Today's buys still waiting, oldest first. A signal from an earlier day is too old to act on. */
+  async listProposals(userId: string, accountId: string): Promise<PaperProposalDto[]> {
+    await this.getOwnedAccount(userId, accountId);
+    const docs =
+      (await this.proposals
+        ?.find({ accountId: new Types.ObjectId(accountId), status: 'PENDING', createdAt: { $gte: istDayStart(new Date()) } })
+        .sort({ createdAt: 1 })) ?? [];
+    return docs.map((doc) => {
+      const request = doc.request as Parameters<PaperTradingService['submitOrder']>[1];
+      return {
+        id: doc._id.toString(),
+        symbol: request.symbol,
+        quantity: request.quantity,
+        price: request.requestedPrice,
+        stopLoss: request.stopLoss,
+        targetPrice: request.targetPrice,
+        createdAt: doc.createdAt?.toISOString() ?? '',
+      };
+    });
+  }
+
+  async decideProposal(userId: string, proposalId: string, approve: boolean): Promise<void> {
+    const doc = Types.ObjectId.isValid(proposalId) ? await this.proposals?.findById(proposalId) : null;
+    if (!doc || doc.userId.toString() !== userId || doc.status !== 'PENDING' || (doc.createdAt ?? new Date(0)) < istDayStart(new Date())) {
+      throw new NotFoundException({ code: 'PAPER_PROPOSAL_NOT_FOUND', message: 'This approval was not found or is too old' });
+    }
+    if (approve) {
+      const request = doc.request as Parameters<PaperTradingService['submitOrder']>[1];
+      // The price has moved since the signal: never buy past its own stop or target.
+      const { price } = await this.assertFreshQuote(request.symbol);
+      if ((request.stopLoss && price <= request.stopLoss) || (request.targetPrice && price >= request.targetPrice)) {
+        throw new ConflictException({ code: 'PAPER_PROPOSAL_MISSED', message: `The price is now ₹${round2(price)}, outside this trade's stop-loss and target. Reject it.` });
+      }
+      await this.submitOrder(userId, { ...request, requestedPrice: price });
+    }
+    doc.status = approve ? 'APPROVED' : 'REJECTED';
+    await doc.save();
   }
 
   /** Expiries, lot size and at-the-money strike for the order ticket. */
@@ -1437,7 +1501,7 @@ export class PaperTradingService {
       }
 
       try {
-        const order = await this.submitOrder(userId, {
+        const order = await this.autoBuy(userId, {
           accountId,
           symbol: sym,
           side: SetupDirection.BUY,
@@ -1497,7 +1561,7 @@ export class PaperTradingService {
         continue;
       }
       try {
-        const order = await this.submitOrder(userId, {
+        const order = await this.autoBuy(userId, {
           accountId,
           symbol: sym,
           side: SetupDirection.BUY,
@@ -1622,7 +1686,7 @@ export class PaperTradingService {
         }
 
         try {
-          const order = await this.submitOrder(userId, {
+          const order = await this.autoBuy(userId, {
             accountId,
             symbol,
             side: SetupDirection.BUY,
