@@ -24,7 +24,7 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
-import { istDayStart, realisedLossToday } from './daily-risk';
+import { istDayStart, realisedLossToday, dueForDayEndExit, isDeskOrder, pastDayEnd } from './daily-risk';
 import {
   MIN_TREND_ADX,
   SHORT_TREND_SMA_DAYS,
@@ -640,6 +640,9 @@ export class PaperTradingService {
       clientOrderId: payload.clientOrderId,
     });
     if (existing) return this.resolveIdempotentOrder(existing, payload);
+    if (payload.side === SetupDirection.BUY && isDeskOrder(payload.clientOrderId) && pastDayEnd(new Date())) {
+      throw new BadRequestException({ code: 'DESK_CLOSED', message: 'ComeBack takes no new buys from 15:15 IST; its positions are being sold for the day' });
+    }
 
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
     await this.assertContractAllowed(normalizedSymbol, payload);
@@ -1323,6 +1326,12 @@ export class PaperTradingService {
         if (expiring) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `expiry-${Date.now()}`, 'EXPIRY_SQUARE_OFF');
           result.closed.push({ symbol: pos.symbol, reason: 'EXPIRY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+          continue;
+        }
+
+        if (protector && dueForDayEndExit(protector, new Date())) {
+          const order = await this.closePosition(userId, accountId, pos.symbol, `day-end-${Date.now()}`, 'DAY_END_EXIT');
+          result.closed.push({ symbol: pos.symbol, reason: 'DAY_END_EXIT', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 

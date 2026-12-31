@@ -969,6 +969,69 @@ describe('PaperTradingService', () => {
     });
   });
 
+  describe('day-end exit of the breakout desk', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const ist = (day: string, time: string) => new Date(`${day}T${time}:00+05:30`);
+    const bought = (clientOrderId: string, createdAt: Date) => ({
+      _id: new Types.ObjectId(), symbol: 'RELIANCE', side: SetupDirection.BUY, status: 'FILLED', quantity: 10,
+      fillPrice: 1000, requestedPrice: 1000, stopLoss: 1, targetPrice: 100000, clientOrderId, createdAt,
+    });
+
+    const sweepAt = async (now: Date, order: ReturnType<typeof bought>) => {
+      jest.useFakeTimers().setSystemTime(now);
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.find.mockImplementation((filter: { status?: string }) => ({
+        sort: jest.fn().mockResolvedValue(filter.status === 'FILLED' ? [order] : []),
+      }));
+      mockOrderModel.create.mockImplementation(async ([doc]: [object]) => [{ _id: new Types.ObjectId(), ...doc }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(1));
+      return service.evaluateTrailingExits(userId.toString(), accountId.toString());
+    };
+
+    afterEach(() => jest.useRealTimers());
+
+    it('sells a desk position from 15:15 IST', async () => {
+      const res = await sweepAt(ist('2026-12-31', '15:16'), bought('cb-orb-x', ist('2026-12-31', '10:00')));
+
+      expect(res.closed).toEqual([expect.objectContaining({ symbol: 'RELIANCE', reason: 'DAY_END_EXIT' })]);
+    });
+
+    it('holds it before then', async () => {
+      const res = await sweepAt(ist('2026-12-31', '15:14'), bought('cb-orb-x', ist('2026-12-31', '10:00')));
+
+      expect(res.closed).toEqual([]);
+    });
+
+    it('sells one left over from an earlier day as soon as it can', async () => {
+      const res = await sweepAt(ist('2026-12-31', '10:00'), bought('cb-range-x', ist('2026-12-30', '11:00')));
+
+      expect(res.closed).toEqual([expect.objectContaining({ reason: 'DAY_END_EXIT' })]);
+    });
+
+    it('leaves positions bought elsewhere alone', async () => {
+      const res = await sweepAt(ist('2026-12-31', '15:20'), bought('mkt-x', ist('2026-12-30', '11:00')));
+
+      expect(res.closed).toEqual([]);
+    });
+
+    it('takes no desk buy once the exit time has passed', async () => {
+      jest.useFakeTimers().setSystemTime(ist('2026-12-31', '15:15'));
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(1));
+
+      await expect(
+        service.submitOrder(userId.toString(), {
+          accountId: accountId.toString(), symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET',
+          quantity: 1, requestedPrice: 1000, clientOrderId: 'cb-manual-late',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'DESK_CLOSED' } });
+    });
+  });
+
   describe('closePosition', () => {
     const userId = new Types.ObjectId();
     const accountId = new Types.ObjectId();

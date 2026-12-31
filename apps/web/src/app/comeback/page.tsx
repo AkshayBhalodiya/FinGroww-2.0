@@ -295,7 +295,7 @@ export default function ComeBackPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 16 }}>
             {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} budget={budget} busy={busy || !book} onBuy={(side, legs) => void buy(index, side, legs)} />)}
           </div>
-          <Card title={`Open positions (${open.length})`} subtitle="Stop-loss and target are watched by the server">
+          <Card title={`Open positions (${open.length})`} subtitle="Stop-loss and target are watched by the server; all are sold from 15:15 IST">
             <Table columns={[['Contract', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No position from this desk is open.'}>
               {open.map((r) => (
                 <tr key={r.symbol} style={line}>
@@ -360,7 +360,7 @@ export default function ComeBackPage() {
             <li>Range move: the day has moved at least 50 points (NIFTY) or 100 (BANKNIFTY), the 5, 10 and 15 minute directions agree, and the last six bars are not sideways (efficiency 0.35 or more, three turns or fewer).</li>
             <li>Three legs: one strike in the money, at the money and one strike out. Each gets a third of the budget, in whole lots.</li>
             <li>Stop-loss is 15% below the option price; the target is 30% above it. The stop-loss trails.</li>
-            <li>No new signal after 14:30 IST. Positions are not closed automatically at the end of the day.</li>
+            <li>No new signal after 14:30 IST. From 15:15 IST the server sells what was bought here and takes no new desk buy. A contract you also bought elsewhere is sold whole.</li>
             <li>Nothing is bought without your click.</li>
           </ul>
         </Card>
