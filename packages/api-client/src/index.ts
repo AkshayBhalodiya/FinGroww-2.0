@@ -4,6 +4,7 @@ import type { ReportCardRow,
   BrokerOrderDto,
   ActivityItemDto,
   PaperProposalDto,
+  OptionMoversDto,
 } from '@atp/types';
 import {
   ApiErrorResponse,
@@ -509,6 +510,7 @@ export class AtpApiClient {
     return this.request(`/api/v1/scanners/${id}/run`, { method: 'POST' });
   }
 
+  getOptionMovers(): Promise<ApiSuccessResponse<OptionMoversDto>> { return this.request('/api/v1/options/movers'); }
   getOptionChain(underlying = 'NIFTY', expiry?: string, strikeCount?: number): Promise<ApiSuccessResponse<OptionChainSnapshotDto>> {
     const qs = new URLSearchParams({ underlying });
     if (expiry) qs.set('expiry', expiry);

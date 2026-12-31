@@ -29,6 +29,12 @@ export class OptionsController {
     return ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', ...FNO_UNIVERSE.map((s) => RENAMED[s.symbol] ?? s.symbol).sort()];
   }
 
+  @Get('movers')
+  @ApiOperation({ summary: 'Biggest NIFTY and BANKNIFTY option premium changes' })
+  movers() {
+    return this.optionsService.getMovers();
+  }
+
   @Get('chain')
   @ApiOperation({ summary: 'Read option chain snapshot with OI, IV, PCR and Greeks' })
   getChain(

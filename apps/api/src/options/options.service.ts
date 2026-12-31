@@ -1,3 +1,4 @@
+import { pickMovers } from './movers';
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
   DataFreshness,
@@ -11,8 +12,7 @@ import {
   OptionType,
   PayoffLegInput,
   SetupDirection,
-  StrategyPayoffResponse,
-} from '@atp/types';
+  StrategyPayoffResponse, OptionMoversDto } from '@atp/types';
 import { getNseMarketSession } from '../market-data/nse-market-hours';
 import { NseLiveChainResult, NseOptionChainProvider, nseDateToIso } from './nse-option-chain.provider';
 
@@ -102,6 +102,12 @@ export class OptionsService {
     return this.getChain(clean, targetExpiry);
   }
 
+  /** Index option gainers and losers near the money, nearest expiry. */
+  async getMovers(): Promise<OptionMoversDto> {
+    const chains = await Promise.all(['NIFTY', 'BANKNIFTY'].map((u) => this.getLiveOrSimulatedChain(u)));
+    return pickMovers(chains);
+  }
+
   async getLiveQuote(
     underlying: string,
     strike: number,
@@ -181,6 +187,7 @@ export class OptionsService {
               ltp: ceLtp,
               bid: round2(r.ce.buyPrice1 ?? ceLtp),
               ask: round2(r.ce.sellPrice1 ?? ceLtp),
+              changePercent: round2(r.ce.pChange ?? 0),
               oi: Math.round(r.ce.openInterest ?? 0),
               changeInOi: Math.round(r.ce.changeinOpenInterest ?? 0),
               iv: round2(r.ce.impliedVolatility ?? 0),
@@ -193,6 +200,7 @@ export class OptionsService {
               ltp: peLtp,
               bid: round2(r.pe.buyPrice1 ?? peLtp),
               ask: round2(r.pe.sellPrice1 ?? peLtp),
+              changePercent: round2(r.pe.pChange ?? 0),
               oi: Math.round(r.pe.openInterest ?? 0),
               changeInOi: Math.round(r.pe.changeinOpenInterest ?? 0),
               iv: round2(r.pe.impliedVolatility ?? 0),

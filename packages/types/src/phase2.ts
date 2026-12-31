@@ -53,6 +53,8 @@ export interface OptionGreeks {
 
 export interface OptionLegQuote {
   ltp: number;
+  /** Premium change from the previous close; only exchange chains have it. */
+  changePercent?: number;
   bid: number;
   ask: number;
   oi: number;
@@ -520,4 +522,17 @@ export interface LongTermPicksDto {
   picks: LongTermPickDto[];
   /** Stocks left out for short or suspect history. */
   skipped: number;
+}
+
+export interface OptionMoverDto {
+  /** Paper contract symbol, e.g. NIFTY-20270105-25250-CE. */
+  symbol: string;
+  underlying: string;
+  lastPrice: number;
+  changePercent: number;
+}
+
+export interface OptionMoversDto {
+  gainers: OptionMoverDto[];
+  losers: OptionMoverDto[];
 }
