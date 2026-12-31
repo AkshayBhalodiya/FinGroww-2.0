@@ -1199,6 +1199,7 @@ export class PaperTradingService {
     symbol: string,
     idempotencyKey: string,
     exitReason = 'MANUAL_CLOSE',
+    quantity?: number,
   ): Promise<PaperOrderDto> {
     const normalizedSymbol = symbol.toUpperCase().trim();
     const positions = await this.listPositions(userId, accountId);
@@ -1206,6 +1207,8 @@ export class PaperTradingService {
     if (held <= 0) {
       throw new NotFoundException({ code: 'POSITION_NOT_FOUND', message: 'No open position for this symbol' });
     }
+    const selling = quantity ?? held;
+    if (selling !== held) await this.assertPartialExit(normalizedSymbol, selling, held);
     // assertFreshQuote inside submitOrder throws STALE_FEED for a missing quote, so the ?? 0 is never used.
     const quote = await this.quote(normalizedSymbol);
     return this.submitOrder(userId, {
@@ -1213,11 +1216,29 @@ export class PaperTradingService {
       symbol: normalizedSymbol,
       side: SetupDirection.SELL,
       orderType: 'MARKET',
-      quantity: held,
+      quantity: selling,
       requestedPrice: quote?.price ?? 0,
       clientOrderId: `close-${normalizedSymbol}-${idempotencyKey}`,
       exitReason,
     });
+  }
+
+  /** Part of a position may be sold in whole units, and a contract's part in whole lots. */
+  private async assertPartialExit(symbol: string, quantity: number, held: number): Promise<void> {
+    let problem: string | null = null;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > held) {
+      problem = `Sell between 1 and ${held}`;
+    } else {
+      const contract = parseContract(symbol);
+      const stockOption = /^([A-Z0-9&-]+)-\d{8}-\d+(?:\.\d+)?-(CE|PE)$/.exec(symbol);
+      const lotSize = contract
+        ? INDEX_CONTRACTS[contract.underlying].lotSize
+        : stockOption && this.nseOptionChain
+          ? await this.nseOptionChain.getLotSize(stockOption[1]).catch(() => 1)
+          : 1;
+      if (quantity % lotSize !== 0) problem = `Sell in whole lots of ${lotSize}, or the whole position`;
+    }
+    if (problem) throw new BadRequestException({ code: 'INVALID_QUANTITY', message: problem });
   }
 
   /** Kept in the app's alert list (which also drives browser push) and sent to the phone. */

@@ -63,6 +63,8 @@ export default function HoldingsPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The row being sold from, with the quantity typed so far. */
+  const [selling, setSelling] = useState<{ symbol: string; quantity: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -129,9 +131,9 @@ export default function HoldingsPage() {
   }
 
   function sell(account: PaperAccountDto, symbol: string, quantity: number) {
-    if (!window.confirm(`Sell all ${quantity} ${symbol} at the market price?`)) return;
     void run(async () => {
-      const res = await apiClient.closePaperPosition(account.id, symbol, createClientOrderId());
+      const res = await apiClient.closePaperPosition(account.id, symbol, createClientOrderId(), undefined, quantity);
+      setSelling(null);
       return `Sold ${res.data.quantity} ${symbol} at ${money(res.data.fillPrice ?? res.data.requestedPrice)}.`;
     });
   }
@@ -196,7 +198,17 @@ export default function HoldingsPage() {
               <td style={{ ...cell(), color: tone(r.pnl), fontWeight: 500 }}>{r.price === undefined ? '—' : `${signed(r.pnl)} (${r.pnlPercent.toFixed(2)}%)`}</td>
               <td style={cell()}>{r.stop === undefined ? '—' : money(r.stop)}</td>
               <td style={cell()}>{r.target === undefined ? '—' : money(r.target)}</td>
-              <td style={cell()}><button type="button" disabled={busy} style={{ ...button, color: 'var(--bearish)' }} onClick={() => sell(account, r.symbol, r.quantity)}>Sell all</button></td>
+              <td style={cell()}>
+                {selling?.symbol === r.symbol ? (
+                  <form style={{ display: 'inline-flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); sell(account, r.symbol, Number(selling.quantity)); }}>
+                    <input aria-label={`Quantity of ${r.symbol} to sell`} type="number" min={1} max={r.quantity} step={1} required autoFocus value={selling.quantity} onChange={(e) => setSelling({ symbol: r.symbol, quantity: e.target.value })} style={{ ...button, width: 90 }} />
+                    <button type="submit" disabled={busy} style={{ ...button, color: 'var(--bearish)' }}>Sell at market</button>
+                    <button type="button" style={chip(false)} onClick={() => setSelling(null)}>Keep</button>
+                  </form>
+                ) : (
+                  <button type="button" disabled={busy} style={{ ...button, color: 'var(--bearish)' }} onClick={() => setSelling({ symbol: r.symbol, quantity: String(r.quantity) })}>Sell</button>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

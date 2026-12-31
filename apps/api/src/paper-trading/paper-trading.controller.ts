@@ -40,6 +40,8 @@ class ClosePaperPositionDto {
   @IsString() accountId!: string;
   @IsString() @MinLength(6) idempotencyKey!: string;
   @IsOptional() @IsString() exitReason?: string;
+  /** Leave out to close the whole position. */
+  @IsOptional() @IsInt() @Min(1) quantity?: number;
 }
 
 class PositionLevelsDto {
@@ -178,7 +180,7 @@ export class PaperTradingController {
   @Post('positions/:symbol/close')
   @ApiOperation({ summary: 'Close an open simulated long at market (paper only)' })
   closePosition(@Req() req: { user: AuthenticatedUser }, @Param('symbol') symbol: string, @Body() dto: ClosePaperPositionDto) {
-    return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey, dto.exitReason);
+    return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey, dto.exitReason, dto.quantity);
   }
 
   @Patch('positions/:symbol/levels')

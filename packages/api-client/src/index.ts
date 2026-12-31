@@ -688,10 +688,10 @@ export class AtpApiClient {
       body: JSON.stringify({ accountId, stopLoss, targetPrice }),
     });
   }
-  closePaperPosition(accountId: string, symbol: string, idempotencyKey: string, exitReason?: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
+  closePaperPosition(accountId: string, symbol: string, idempotencyKey: string, exitReason?: string, quantity?: number): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/close`, {
       method: 'POST',
-      body: JSON.stringify({ accountId, idempotencyKey, exitReason }),
+      body: JSON.stringify({ accountId, idempotencyKey, exitReason, quantity }),
     });
   }
   reconcilePaperAccount(id: string): Promise<ApiSuccessResponse<{ accountId: string; expectedCash: number; actualCash: number; balanced: boolean }>> {

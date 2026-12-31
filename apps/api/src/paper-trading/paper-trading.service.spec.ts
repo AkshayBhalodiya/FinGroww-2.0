@@ -1000,6 +1000,32 @@ describe('PaperTradingService', () => {
       expect(mockOrderModel.create).not.toHaveBeenCalled();
     });
 
+    const sellSome = (quantity: number, symbol = 'RELIANCE') =>
+      service.closePosition(userId.toString(), accountId.toString(), symbol, 'part-key-0001', 'MANUAL_CLOSE', quantity);
+
+    it('sells only the quantity asked for', async () => {
+      arrange([longTen]);
+
+      await sellSome(4);
+
+      expect(mockOrderModel.create.mock.calls[0][0][0]).toMatchObject({ side: SetupDirection.SELL, quantity: 4 });
+    });
+
+    it('refuses to sell more than is held', async () => {
+      arrange([longTen]);
+
+      await expect(sellSome(11)).rejects.toMatchObject({ response: { code: 'INVALID_QUANTITY' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('sells part of a contract only in whole lots', async () => {
+      const symbol = 'NIFTY-20991229-25000-CE';
+      arrange([{ ...longTen, symbol, quantity: 130 }]);
+
+      await expect(sellSome(10, symbol)).rejects.toMatchObject({ response: { code: 'INVALID_QUANTITY' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
     it('404s with POSITION_NOT_FOUND when there is no open position', async () => {
       arrange([]);
 
