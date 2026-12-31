@@ -22,6 +22,8 @@ class UpdatePreferencesDto {
   @IsOptional() @IsNumber() @Min(0) @Max(500) brokeragePerOrder?: number | null;
   @IsOptional() @IsNumber() @Min(0) @Max(5) slippagePct?: number | null;
   @IsOptional() @IsArray() @IsIn(['TRADES', 'SIGNALS'], { each: true }) mutedAlerts?: string[];
+  @IsOptional() @IsNumber() @Min(0) @Max(100) dpCharge?: number | null;
+  @IsOptional() @IsNumber() @Min(1000) @Max(1000000000) startingCash?: number | null;
   @IsOptional() @IsString() quietHoursStart?: string;
   @IsOptional() @IsString() quietHoursEnd?: string;
 }

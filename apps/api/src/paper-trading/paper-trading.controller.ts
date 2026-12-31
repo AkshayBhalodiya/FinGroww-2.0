@@ -8,7 +8,7 @@ import { PaperTradingService } from './paper-trading.service';
 
 class CreatePaperAccountDto {
   @IsString() name!: string;
-  @IsNumber() @Min(1000) initialBalance!: number;
+  @IsOptional() @IsNumber() @Min(1000) initialBalance?: number;
 }
 
 class SubmitPaperOrderDto {

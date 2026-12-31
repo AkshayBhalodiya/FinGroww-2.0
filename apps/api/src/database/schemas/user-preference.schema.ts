@@ -39,6 +39,14 @@ export class UserPreference {
   @Prop({ min: 0, max: 5 })
   slippagePct?: number;
 
+  /** Depository charge on each paper share sale; unset charges nothing. */
+  @Prop({ min: 0, max: 100 })
+  dpCharge?: number;
+
+  /** Cash for a new paper account when the caller names no amount. */
+  @Prop({ min: 1000, max: 1000000000 })
+  startingCash?: number;
+
   /** Alert categories that are not pushed to Telegram, phone or browser. */
   @Prop({ type: [String], default: [] })
   mutedAlerts!: string[];

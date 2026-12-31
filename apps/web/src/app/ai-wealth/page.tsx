@@ -80,7 +80,7 @@ export default function AiWealthPage() {
     try {
       const accRes = await apiClient.listPaperAccounts();
       let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk')).data;
       const qty = Math.max(1, Math.floor(25000 / Math.max(1, price)));
       const res = await submitOrderWithConfirm({
         accountId: acc.id,

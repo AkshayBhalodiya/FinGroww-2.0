@@ -375,7 +375,7 @@ export default function TradeDeskPage() {
           const accountsRes = await apiClient.listPaperAccounts();
           let account = accountsRes.data[0];
           if (!account) {
-            const created = await apiClient.createPaperAccount('Virtual Desk', 100000);
+            const created = await apiClient.createPaperAccount('Virtual Desk');
             account = created.data;
           }
           const orderRes = await apiClient.submitPaperOrder({

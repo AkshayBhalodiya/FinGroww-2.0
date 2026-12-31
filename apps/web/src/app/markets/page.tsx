@@ -59,7 +59,7 @@ export default function MarketsPage() {
     try {
       const accRes = await apiClient.listPaperAccounts();
       let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk')).data;
       const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol: activeRow.symbol,

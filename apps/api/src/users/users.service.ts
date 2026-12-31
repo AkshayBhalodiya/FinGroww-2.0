@@ -83,6 +83,8 @@ export class UsersService {
       mutedAlerts: pref.mutedAlerts,
       brokeragePerOrder: pref.brokeragePerOrder,
       slippagePct: pref.slippagePct,
+      dpCharge: pref.dpCharge,
+      startingCash: pref.startingCash,
       quietHoursStart: pref.quietHoursStart,
       quietHoursEnd: pref.quietHoursEnd,
     };
@@ -107,6 +109,8 @@ export class UsersService {
       mutedAlerts: pref.mutedAlerts,
       brokeragePerOrder: pref.brokeragePerOrder,
       slippagePct: pref.slippagePct,
+      dpCharge: pref.dpCharge,
+      startingCash: pref.startingCash,
       quietHoursStart: pref.quietHoursStart,
       quietHoursEnd: pref.quietHoursEnd,
     };

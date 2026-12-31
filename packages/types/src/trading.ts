@@ -100,6 +100,8 @@ export interface UserPreferencesDto {
   /** null or absent: the built-in rate applies. */
   brokeragePerOrder?: number | null;
   slippagePct?: number | null;
+  dpCharge?: number | null;
+  startingCash?: number | null;
   quietHoursStart?: string;
   quietHoursEnd?: string;
 }

@@ -84,7 +84,7 @@ export default function TipsPage() {
     try {
       const accRes = await apiClient.listPaperAccounts();
       let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk')).data;
 
       let orderSymbol = parsed.symbol;
       let lotSize = 1;

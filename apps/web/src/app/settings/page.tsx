@@ -17,6 +17,8 @@ export default function SettingsPage() {
   // Empty string means "use the built-in rate".
   const [brokerage, setBrokerage] = useState('');
   const [slippage, setSlippage] = useState('');
+  const [dpCharge, setDpCharge] = useState('');
+  const [startingCash, setStartingCash] = useState('');
   const [savedNote, setSavedNote] = useState<string | null>(null);
 
   const [prefsLoaded, setPrefsLoaded] = useState(false);
@@ -31,6 +33,8 @@ export default function SettingsPage() {
         setSoundChime(data.soundEnabled);
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
+        setDpCharge(data.dpCharge?.toString() ?? '');
+        setStartingCash(data.startingCash?.toString() ?? '');
         setPrefsLoaded(true);
       })
       .catch(() => setPrefsError('Could not load your preferences. Sign in and reload the page.'));
@@ -46,6 +50,8 @@ export default function SettingsPage() {
         soundEnabled: soundChime,
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
+        dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
+        startingCash: startingCash.trim() === '' ? null : Number(startingCash),
       });
       setSavedNote('Preferences saved to your account.');
     } catch {
@@ -151,6 +157,8 @@ export default function SettingsPage() {
             {([
               ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],
               ['Slippage (% of price)', slippage, setSlippage, 'by instrument', 5, 0.01],
+              ['Depository charge per share sale (₹)', dpCharge, setDpCharge, '0', 100, 0.01],
+              ['Cash for a new paper portfolio (₹)', startingCash, setStartingCash, '100000', 1000000000, 1000],
             ] as const).map(([label, value, set, placeholder, max, step]) => (
               <label key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span>{label}</span>

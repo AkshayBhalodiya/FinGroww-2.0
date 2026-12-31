@@ -107,7 +107,7 @@ export default function AiZthPage() {
     try {
       const accRes = await apiClient.listPaperAccounts();
       let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk')).data;
       const contractSym = `${c.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
       const res = await submitOrderWithConfirm({
         accountId: acc.id,

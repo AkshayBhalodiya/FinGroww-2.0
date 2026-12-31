@@ -301,7 +301,9 @@ export class PaperTradingService {
     return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
   }
 
-  async createAccount(userId: string, name: string, initialBalance: number): Promise<PaperAccountDto> {
+  async createAccount(userId: string, name: string, requestedBalance?: number): Promise<PaperAccountDto> {
+    const initialBalance =
+      requestedBalance ?? (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.startingCash ?? 100000;
     const doc = await this.accountModel.create({
       userId: new Types.ObjectId(userId),
       name: name.trim(),
@@ -381,9 +383,9 @@ export class PaperTradingService {
     );
   }
 
-  private async userCosts(userId: string): Promise<{ brokeragePerOrder?: number; slippagePct?: number }> {
+  private async userCosts(userId: string): Promise<{ brokeragePerOrder?: number; slippagePct?: number; dpCharge?: number }> {
     const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
-    return { brokeragePerOrder: pref?.brokeragePerOrder, slippagePct: pref?.slippagePct };
+    return { brokeragePerOrder: pref?.brokeragePerOrder, slippagePct: pref?.slippagePct, dpCharge: pref?.dpCharge };
   }
 
   computeOrderFill(
@@ -391,14 +393,17 @@ export class PaperTradingService {
     requestedPrice: number,
     quantity: number,
     symbol = '',
-    costs: { brokeragePerOrder?: number; slippagePct?: number } = {},
+    costs: { brokeragePerOrder?: number; slippagePct?: number; dpCharge?: number } = {},
   ) {
     const rates = costRates(symbol);
     const slippageRate = costs.slippagePct == null ? rates.slippage : costs.slippagePct / 100;
     const slippage = round2(requestedPrice * slippageRate);
     const fillPrice = side === SetupDirection.BUY ? round2(requestedPrice + slippage) : round2(requestedPrice - slippage);
     const turnover = round2(fillPrice * quantity);
-    const charges = round2((costs.brokeragePerOrder ?? 20) + turnover * rates.charge); // brokerage + simulated STT/exchange/GST
+    // The depository charges for taking shares out of the account, so only a share sale pays it.
+    const isShare = !parseContract(symbol) && !/-\d{8}-\d+(\.\d+)?-(CE|PE)$/.test(symbol);
+    const dpCharge = side === SetupDirection.SELL && isShare ? (costs.dpCharge ?? 0) : 0;
+    const charges = round2((costs.brokeragePerOrder ?? 20) + dpCharge + turnover * rates.charge); // brokerage + DP + simulated STT/exchange/GST
     // A future blocks margin instead of its full value; a SELL is settled against the average cost in placeOrder.
     const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * FUTURE_MARGIN_RATE) : turnover;
     const cashDelta = side === SetupDirection.BUY ? round2(-(value + charges)) : round2(value - charges);

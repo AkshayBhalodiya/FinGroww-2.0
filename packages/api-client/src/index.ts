@@ -586,7 +586,8 @@ export class AtpApiClient {
   }
 
   // Phase 3: Paper Trading, Replay, Backtesting, Coach
-  createPaperAccount(name = 'Virtual Desk', initialBalance = 100000): Promise<ApiSuccessResponse<PaperAccountDto>> {
+  /** Without an amount the server uses the user's saved starting cash. */
+  createPaperAccount(name = 'Virtual Desk', initialBalance?: number): Promise<ApiSuccessResponse<PaperAccountDto>> {
     return this.request('/api/v1/paper/accounts', { method: 'POST', body: JSON.stringify({ name, initialBalance }) });
   }
   listPaperAccounts(): Promise<ApiSuccessResponse<PaperAccountDto[]>> {

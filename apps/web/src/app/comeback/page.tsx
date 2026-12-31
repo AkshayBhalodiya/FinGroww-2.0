@@ -56,7 +56,7 @@ export default function ComeBackPage() {
 
       const accRes = await apiClient.listPaperAccounts();
       let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
+      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk')).data;
       const lotSize = chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30);
       const contractSym = `${underlying}-${chain.expiry.replace(/-/g, '')}-${row.strike}-${optionType}`;
       const res = await submitOrderWithConfirm({
