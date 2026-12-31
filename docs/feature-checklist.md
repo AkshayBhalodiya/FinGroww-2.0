@@ -17,7 +17,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [~] | Index option engine | NIFTY and BANKNIFTY desk with lots, stop and target, latest scan, this desk's open and closed trades and win rate, fixed rules; no automatic entry, waiting area, settings or SENSEX |
 | [~] | Breakout and range-move desk | NIFTY and BANKNIFTY signals from closed 5-minute bars, three legs sized from a budget, scan log, history by strategy; no automatic entry, approval queue, end-of-day exit, move-to-cost, daily loss limit, backtest or SENSEX |
 | [~] | Multi-strategy options | capital pool, per-strategy on/off, manual/auto |
-| [~] | Charts | ranges, intervals, indicators, suggested plan, order ticket, strike jump |
+| [~] | Charts | stocks and indices with search, five ranges, 1m to 1d, candles/Heikin-Ashi/line/area, EMA, VWAP, Supertrend, RSI, MACD, 20-bar levels, drawn price levels, readings with stop and target, paper order ticket with holding and exit; no option or future candles, trendline or Fibonacci tools, 3m bars or forming bar |
 | [~] | Long-term picks | ranked list and filters, stock dossier, return simulator, news and settings |
 | [~] | Reports | daily and weekly rejection backtracking, run now |
 | [~] | Portfolios | create with starting cash, rename, switch |

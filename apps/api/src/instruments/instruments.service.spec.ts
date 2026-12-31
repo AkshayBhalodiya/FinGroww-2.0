@@ -98,4 +98,38 @@ describe('InstrumentsService', () => {
     const res = await service.getLevels(id.toString());
     expect(res).toMatchObject({ symbol: 'RELIANCE', source: 'YAHOO_DEV', freshness: DataFreshness.HISTORICAL, pivot: 100 });
   });
+
+  describe('with a market data provider', () => {
+    const marketData = { getCandles: jest.fn(), source: 'YAHOO_DEV', label: 'DEVELOPMENT' };
+    const id = new Types.ObjectId();
+    const minute = (i: number) => ({ time: new Date(Date.UTC(2026, 0, 1) + i * 60_000), open: 100, high: 101, low: 99, close: 100, volume: 10 });
+    let provided: InstrumentsService;
+
+    beforeEach(() => {
+      instrumentModel.findById.mockResolvedValue({ _id: id, exchange: 'NSE', symbol: 'RELIANCE', name: 'Reliance', segment: 'EQ', instrumentType: InstrumentType.EQUITY, lotSize: 1, tickSize: 0.05 });
+      candleModel.bulkWrite.mockResolvedValue({});
+      provided = new InstrumentsService(instrumentModel as never, candleModel as never, daily as never, marketData as never);
+    });
+
+    const week = () => provided.getCandles(id.toString(), CandleInterval.M1, '2026-01-01T00:00:00.000Z', '2026-01-08T00:00:00.000Z');
+
+    it('serves a week of one-minute bars, keeping the newest 2000', async () => {
+      marketData.getCandles.mockResolvedValue(Array.from({ length: 2100 }, (_, i) => minute(i)));
+
+      const result = await week();
+
+      expect(result.candles).toHaveLength(2000);
+      expect(result.candles[0].openTime).toBe(minute(100).time.toISOString());
+    });
+
+    it('simulates at most 500 bars when the provider has none', async () => {
+      marketData.getCandles.mockResolvedValue([]);
+
+      const result = await week();
+
+      expect(result.label).toBe('SIMULATED');
+      expect(result.candles).toHaveLength(500);
+      expect(result.from).toBe('2026-01-07T15:40:00.000Z');
+    });
+  });
 });

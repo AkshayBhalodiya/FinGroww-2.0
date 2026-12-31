@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { CandlestickSeries, ColorType, HistogramSeries, LineSeries, LineStyle, UTCTimestamp, createChart } from 'lightweight-charts';
-import { MarketCandleDto, ema, rsi, supertrend, vwap } from '@atp/types';
+import {
+  AreaSeries, CandlestickSeries, ColorType, HistogramSeries, IChartApi, ISeriesApi, LineSeries, LineStyle,
+  LogicalRange, SeriesType, UTCTimestamp, createChart,
+} from 'lightweight-charts';
+import { MarketCandleDto, ema, macd, rsi, supertrend, vwap } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 
 export interface ChartSetupOverlay {
@@ -13,63 +16,80 @@ export interface ChartSetupOverlay {
   targets: number[];
 }
 
-const INDICATORS = ['EMA 20', 'EMA 50', 'VWAP', 'Supertrend', 'RSI'] as const;
+export type ChartStyle = 'CANDLES' | 'LINE' | 'AREA';
+
+const INDICATORS = ['EMA 9/21', 'EMA 50', 'VWAP', 'Supertrend', '20-bar high/low', 'RSI', 'MACD'] as const;
 type Indicator = (typeof INDICATORS)[number];
+
+const IST_SECONDS = 5.5 * 3_600;
+
+const pill = (on: boolean) => ({
+  height: 28,
+  padding: '0 10px',
+  borderRadius: 999,
+  fontSize: '0.75rem',
+  border: '1px solid ' + (on ? colors.brandPrimary : colors.borderSubtle),
+  backgroundColor: on ? 'var(--bg-elevated)' : 'transparent',
+  color: on ? colors.textPrimary : colors.textSecondary,
+}) as const;
+
+/** Price levels the user drew, kept in this browser per symbol. */
+function readLevels(key: string): number[] {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(key) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((n) => typeof n === 'number') : [];
+  } catch {
+    return [];
+  }
+}
 
 export function CandlestickChart({
   candles,
+  symbol,
+  viewKey,
+  style = 'CANDLES',
   height = 340,
   setupOverlay = null,
 }: {
   candles: MarketCandleDto[];
+  symbol: string;
+  /** Zoom is kept while this stays the same, so a refresh does not jump the chart. */
+  viewKey: string;
+  style?: ChartStyle;
   height?: number;
   setupOverlay?: ChartSetupOverlay | null;
 }) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const view = useRef<{ key: string; range: LogicalRange } | null>(null);
   const [active, setActive] = useState<Indicator[]>([]);
+  const [drawing, setDrawing] = useState(false);
+  const storageKey = `atp_chart_levels_${symbol}`;
+  const [drawn, setDrawn] = useState<{ key: string; prices: number[] }>({ key: '', prices: [] });
+  const levels = drawn.key === storageKey ? drawn.prices : [];
   // VWAP restarts every session, so it only means something on intraday bars.
   const intraday = candles.length > 1 && Date.parse(candles[1].openTime) - Date.parse(candles[0].openTime) < 20 * 60 * 60_000;
+
+  useEffect(() => setDrawn({ key: storageKey, prices: readLevels(storageKey) }), [storageKey]);
+
+  const saveLevels = (prices: number[]) => {
+    window.localStorage.setItem(storageKey, JSON.stringify(prices));
+    setDrawn({ key: storageKey, prices });
+  };
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el || candles.length === 0) return;
 
     const chart = createChart(el, {
-      width: el.clientWidth || 640,
-      height,
-      layout: {
-        background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: colors.textSecondary,
-      },
-      grid: {
-        vertLines: { color: 'rgba(148, 163, 184, 0.08)' },
-        horzLines: { color: 'rgba(148, 163, 184, 0.08)' },
-      },
-      timeScale: {
-        timeVisible: true,
-        secondsVisible: false,
-        borderColor: colors.borderSubtle,
-      },
-      rightPriceScale: {
-        borderColor: colors.borderSubtle,
-      },
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: colors.textSecondary },
+      grid: { vertLines: { color: 'rgba(148, 163, 184, 0.08)' }, horzLines: { color: 'rgba(148, 163, 184, 0.08)' } },
+      timeScale: { timeVisible: true, secondsVisible: false, borderColor: colors.borderSubtle },
+      rightPriceScale: { borderColor: colors.borderSubtle },
     });
-
-    const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: colors.bullish,
-      downColor: colors.bearish,
-      borderVisible: false,
-      wickUpColor: colors.bullish,
-      wickDownColor: colors.bearish,
-    });
-
-    const volumeSeries = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: 'volume' },
-      priceScaleId: '',
-    });
-    volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.8, bottom: 0 },
-    });
+    chartRef.current = chart;
 
     const deduped = new Map<number, MarketCandleDto>();
     for (const c of candles) {
@@ -77,33 +97,44 @@ export function CandlestickChart({
       if (Number.isFinite(ts)) deduped.set(ts, c);
     }
     const sorted = [...deduped.entries()].sort((a, b) => a[0] - b[0]);
-
-    candleSeries.setData(
-      sorted.map(([time, c]) => ({
-        time: time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      })),
-    );
-    volumeSeries.setData(
-      sorted.map(([time, c]) => ({
-        time: time as UTCTimestamp,
-        value: c.volume,
-        color: c.close >= c.open ? 'rgba(76, 195, 138, 0.32)' : 'rgba(229, 72, 77, 0.32)',
-      })),
-    );
-
     const bars = sorted.map(([, c]) => c);
-    const times = sorted.map(([time]) => time as UTCTimestamp);
+    // The axis prints whatever it is given as UTC, so the times are moved to read as IST.
+    const times = sorted.map(([time]) => (time + IST_SECONDS) as UTCTimestamp);
+    const closes = bars.map((c) => c.close);
+
+    let main: ISeriesApi<SeriesType>;
+    if (style === 'CANDLES') {
+      const series = chart.addSeries(CandlestickSeries, {
+        upColor: colors.bullish, downColor: colors.bearish, borderVisible: false, wickUpColor: colors.bullish, wickDownColor: colors.bearish,
+      });
+      series.setData(bars.map((c, i) => ({ time: times[i], open: c.open, high: c.high, low: c.low, close: c.close })));
+      main = series;
+    } else {
+      const series = style === 'LINE'
+        ? chart.addSeries(LineSeries, { color: '#60a5fa', lineWidth: 2 })
+        : chart.addSeries(AreaSeries, { lineColor: '#60a5fa', topColor: 'rgba(96, 165, 250, 0.35)', bottomColor: 'rgba(96, 165, 250, 0)' });
+      series.setData(bars.map((c, i) => ({ time: times[i], value: c.close })));
+      main = series;
+    }
+
+    const volumeSeries = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: '' });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    volumeSeries.setData(
+      bars.map((c, i) => ({ time: times[i], value: c.volume, color: c.close >= c.open ? 'rgba(76, 195, 138, 0.32)' : 'rgba(229, 72, 77, 0.32)' })),
+    );
+
     const line = (values: Array<number | null>, color: string, title: string, pane = 0) => {
       const series = chart.addSeries(LineSeries, { color, lineWidth: 1, title, priceLineVisible: false, lastValueVisible: false }, pane);
       series.setData(values.flatMap((value, i) => (value === null ? [] : [{ time: times[i], value }])));
       return series;
     };
-    const closes = bars.map((c) => c.close);
-    if (active.includes('EMA 20')) line(ema(closes, 20), '#f5b942', 'EMA 20');
+    const level = (price: number, color: string, title: string, lineStyle = LineStyle.Dashed) =>
+      main.createPriceLine({ price, color, lineWidth: 1, lineStyle, axisLabelVisible: true, title });
+
+    if (active.includes('EMA 9/21')) {
+      line(ema(closes, 9), '#f5b942', 'EMA 9');
+      line(ema(closes, 21), '#f472b6', 'EMA 21');
+    }
     if (active.includes('EMA 50')) line(ema(closes, 50), '#a78bfa', 'EMA 50');
     if (active.includes('VWAP') && intraday) line(vwap(bars), '#38bdf8', 'VWAP');
     if (active.includes('Supertrend')) {
@@ -111,98 +142,94 @@ export function CandlestickChart({
       const series = chart.addSeries(LineSeries, { lineWidth: 2, title: 'Supertrend', priceLineVisible: false, lastValueVisible: false });
       series.setData(trend.flatMap((p, i) => (p ? [{ time: times[i], value: p.value, color: p.up ? colors.bullish : colors.bearish }] : [])));
     }
+    if (active.includes('20-bar high/low')) {
+      const recent = bars.slice(-20);
+      level(Math.max(...recent.map((c) => c.high)), '#94a3b8', '20-bar high', LineStyle.Dotted);
+      level(Math.min(...recent.map((c) => c.low)), '#94a3b8', '20-bar low', LineStyle.Dotted);
+    }
+    let pane = 1;
     if (active.includes('RSI')) {
-      const series = line(rsi(closes), '#e879f9', 'RSI 14', 1);
-      for (const level of [30, 70]) series.createPriceLine({ price: level, color: 'rgba(148, 163, 184, 0.5)', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: '' });
+      const series = line(rsi(closes), '#e879f9', 'RSI 14', pane);
+      for (const at of [30, 70]) series.createPriceLine({ price: at, color: 'rgba(148, 163, 184, 0.5)', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: '' });
+      pane += 1;
+    }
+    if (active.includes('MACD')) {
+      const values = macd(closes);
+      const histogram = chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane);
+      histogram.setData(values.histogram.flatMap((value, i) => (value === null ? [] : [{ time: times[i], value, color: value >= 0 ? 'rgba(76, 195, 138, 0.6)' : 'rgba(229, 72, 77, 0.6)' }])));
+      line(values.line, '#60a5fa', 'MACD', pane);
+      line(values.signal, '#f5b942', 'Signal', pane);
     }
 
     if (setupOverlay) {
       const entryMid = Math.round(((setupOverlay.entryMin + setupOverlay.entryMax) / 2) * 100) / 100;
-      candleSeries.createPriceLine({
-        price: entryMid,
-        color: '#3b82f6',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: `${setupOverlay.direction} Entry`,
-      });
-      candleSeries.createPriceLine({
-        price: setupOverlay.stopLoss,
-        color: '#e5484d',
-        lineWidth: 1,
-        lineStyle: LineStyle.Solid,
-        axisLabelVisible: true,
-        title: 'SL',
-      });
-      setupOverlay.targets.slice(0, 3).forEach((t, idx) => {
-        candleSeries.createPriceLine({
-          price: t,
-          color: '#4cc38a',
-          lineWidth: 1,
-          lineStyle: LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: `T${idx + 1}`,
-        });
-      });
+      level(entryMid, '#3b82f6', `${setupOverlay.direction} Entry`);
+      level(setupOverlay.stopLoss, '#e5484d', 'SL', LineStyle.Solid);
+      setupOverlay.targets.slice(0, 3).forEach((t, i) => level(t, '#4cc38a', `T${i + 1}`, LineStyle.Dotted));
     }
+    for (const price of levels) level(price, '#eab308', 'Your level', LineStyle.Solid);
 
-    chart.timeScale().fitContent();
-
-    const ro = new ResizeObserver(() => {
-      if (el.clientWidth > 0) chart.applyOptions({ width: el.clientWidth });
+    chart.subscribeClick((event) => {
+      if (!drawing || !event.point) return;
+      const price = main.coordinateToPrice(event.point.y);
+      if (price === null) return;
+      saveLevels([...levels, Math.round(price * 100) / 100]);
+      setDrawing(false);
     });
-    ro.observe(el);
+
+    if (view.current?.key === viewKey) chart.timeScale().setVisibleLogicalRange(view.current.range);
+    else chart.timeScale().fitContent();
 
     return () => {
-      ro.disconnect();
+      const range = chart.timeScale().getVisibleLogicalRange();
+      view.current = range ? { key: viewKey, range } : null;
+      chartRef.current = null;
       chart.remove();
     };
-  }, [candles, height, setupOverlay, active, intraday]);
+  }, [candles, setupOverlay, active, intraday, style, viewKey, drawing, drawn]);
 
-  if (candles.length === 0) {
-    return (
-      <div
-        style={{
-          height,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: colors.textMuted,
-          fontSize: '0.84rem',
-        }}
-      >
-        Loading real OHLCV candles...
-      </div>
-    );
+  function savePng() {
+    const canvas = chartRef.current?.takeScreenshot();
+    if (!canvas) return;
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `${viewKey}.png`;
+    a.click();
+  }
+
+  function fullScreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void wrapperRef.current?.requestFullscreen();
   }
 
   return (
-    <div style={{ display: 'grid', gap: 8 }}>
+    <div ref={wrapperRef} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, backgroundColor: 'var(--bg-surface)' }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Chart indicators">
         {INDICATORS.filter((name) => name !== 'VWAP' || intraday).map((name) => {
           const on = active.includes(name);
           return (
-            <button
-              key={name}
-              type="button"
-              aria-pressed={on}
-              onClick={() => setActive((all) => (on ? all.filter((x) => x !== name) : [...all, name]))}
-              style={{
-                height: 28,
-                padding: '0 10px',
-                borderRadius: 999,
-                fontSize: '0.75rem',
-                border: '1px solid ' + (on ? colors.brandPrimary : colors.borderSubtle),
-                backgroundColor: on ? 'var(--bg-elevated)' : 'transparent',
-                color: on ? colors.textPrimary : colors.textSecondary,
-              }}
-            >
+            <button key={name} type="button" aria-pressed={on} onClick={() => setActive((all) => (on ? all.filter((x) => x !== name) : [...all, name]))} style={pill(on)}>
               {name}
             </button>
           );
         })}
       </div>
-      <div ref={containerRef} style={{ width: '100%', height }} />
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} role="group" aria-label="Chart tools">
+        <button type="button" aria-pressed={drawing} style={pill(drawing)} onClick={() => setDrawing((v) => !v)}>Draw level</button>
+        {levels.length > 0 && <button type="button" style={pill(false)} onClick={() => saveLevels(levels.slice(0, -1))}>Undo level</button>}
+        {levels.length > 0 && <button type="button" style={pill(false)} onClick={() => saveLevels([])}>Clear levels ({levels.length})</button>}
+        <button type="button" style={pill(false)} onClick={() => chartRef.current?.timeScale().fitContent()}>Fit</button>
+        <button type="button" style={pill(false)} onClick={fullScreen}>Full screen</button>
+        <button type="button" style={pill(false)} onClick={savePng}>Save PNG</button>
+        {drawing && <span style={{ fontSize: '0.75rem', color: colors.textSecondary }}>Click the chart at the price to mark.</span>}
+      </div>
+      {candles.length === 0 ? (
+        <div style={{ height, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.textMuted, fontSize: '0.84rem' }}>
+          No candles to show.
+        </div>
+      ) : (
+        <div ref={containerRef} style={{ width: '100%', height, flexGrow: 1, cursor: drawing ? 'crosshair' : undefined }} />
+      )}
     </div>
   );
 }

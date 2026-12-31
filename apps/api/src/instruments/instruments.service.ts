@@ -27,6 +27,9 @@ function isCandleInterval(value: string): value is CandleInterval {
   return Object.values(CandleInterval).some((interval) => interval === value);
 }
 
+const MAX_PROVIDER_SLOTS = 20_000;
+const MAX_PROVIDER_BARS = 2_000;
+
 @Injectable()
 export class InstrumentsService implements OnModuleInit {
   constructor(
@@ -184,14 +187,16 @@ export class InstrumentsService implements OnModuleInit {
       });
     }
 
-    const count = Math.max(
-      0,
-      (Math.floor(to.getTime() / intervalMs) - Math.ceil(from.getTime() / intervalMs)),
-    );
-    if (count > MAX_CANDLE_COUNT) {
+    // Real bars exist only in market hours, so a calendar range may be far longer than the bars it returns.
+    const providerBacked =
+      (instrument.instrumentType === InstrumentType.EQUITY || instrument.instrumentType === InstrumentType.INDEX) &&
+      this.marketData !== undefined;
+    const slots = Math.max(0, Math.floor(to.getTime() / intervalMs) - Math.ceil(from.getTime() / intervalMs));
+    const limit = providerBacked ? MAX_PROVIDER_SLOTS : MAX_CANDLE_COUNT;
+    if (slots > limit) {
       throw new BadRequestException({
         code: 'CANDLE_RANGE_TOO_LARGE',
-        message: `At most ${MAX_CANDLE_COUNT} candles may be requested`,
+        message: `At most ${limit} candle slots may be requested`,
       });
     }
 
@@ -203,14 +208,10 @@ export class InstrumentsService implements OnModuleInit {
       [CandleInterval.D1]: '1d',
     };
     const providerInterval = intervalMap[interval];
-    if (
-      providerInterval &&
-      (instrument.instrumentType === InstrumentType.EQUITY || instrument.instrumentType === InstrumentType.INDEX) &&
-      this.marketData
-    ) {
+    if (providerInterval && providerBacked && this.marketData) {
       const realBars = await this.marketData.getCandles(instrument.symbol, providerInterval, from, to);
       if (realBars && realBars.length > 0) {
-        const candles: MarketCandleDto[] = realBars.map((bar) => ({
+        const candles: MarketCandleDto[] = realBars.slice(-MAX_PROVIDER_BARS).map((bar) => ({
           instrumentId: instrument.id,
           symbol: instrument.symbol,
           interval,
@@ -236,6 +237,7 @@ export class InstrumentsService implements OnModuleInit {
       }
     }
 
+    if (slots > MAX_CANDLE_COUNT) from = new Date(to.getTime() - MAX_CANDLE_COUNT * intervalMs);
     const candles = generateSyntheticCandles(
       instrument.id,
       instrument.symbol,
