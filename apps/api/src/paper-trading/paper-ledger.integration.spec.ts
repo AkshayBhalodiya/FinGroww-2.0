@@ -125,12 +125,12 @@ describe('PaperTradingService ledger (replica set)', () => {
     await trader.fillPendingLimitOrders();
     const filled = await orderModel.findById(buyAt.id);
     expect([filled?.status, filled?.fillPrice]).toEqual(['FILLED', 890]);
-    expect(await statusOf(stale.id)).toBe('PENDING');
+    expect(await statusOf(stale.id)).toBe('CANCELLED');
     expect(await ledgerModel.countDocuments({ orderId: filled?._id })).toBe(1);
     const afterBuy = await readAccount(account.id);
     expect(afterBuy?.cashBalance).toBe(round2(100000 - 8900 - filled!.charges));
-    // Only the older order still holds money back.
-    expect(afterBuy?.reservedCash).toBe((await orderModel.findById(stale.id))?.reservedAmount);
+    // Neither the filled order nor the expired one holds money back.
+    expect(afterBuy?.reservedCash).toBe(0);
 
     const sellAt = await trader.submitOrder(userId, { ...order, side: SetupDirection.SELL, requestedPrice: 950, clientOrderId: 'lim-sell-000001' });
     await trader.fillPendingLimitOrders();
@@ -139,6 +139,34 @@ describe('PaperTradingService ledger (replica set)', () => {
     await trader.fillPendingLimitOrders();
     expect(await statusOf(sellAt.id)).toBe('FILLED');
     expect((await trader.reconcile(userId, account.id)).balanced).toBe(true);
+  });
+
+  it('cancels a limit order left from an earlier day even when the market is closed', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const account = await newAccount();
+    const waiting = await service.submitOrder(userId, {
+      accountId: account.id, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'LIMIT', quantity: 10,
+      requestedPrice: 900, clientOrderId: 'lim-old-000001',
+    });
+    expect((await readAccount(account.id))?.reservedCash).toBeGreaterThan(0);
+    process.env.ENFORCE_MARKET_HOURS_IN_TEST = 'true';
+    try {
+      // After the close on the same day the order is still today's, so it stays.
+      jest.setSystemTime(new Date('2026-12-31T20:00:00+05:30'));
+      await service.fillPendingLimitOrders();
+      expect((await orderModel.findById(waiting.id))?.status).toBe('PENDING');
+
+      jest.setSystemTime(new Date('2027-01-01T00:05:00+05:30'));
+      await service.fillPendingLimitOrders();
+      expect((await orderModel.findById(waiting.id))?.status).toBe('CANCELLED');
+      expect((await readAccount(account.id))?.reservedCash).toBe(0);
+    } finally {
+      delete process.env.ENFORCE_MARKET_HOURS_IN_TEST;
+      jest.useRealTimers();
+    }
   });
 
   it('an exit that names no product takes the product of the position it closes', async () => {

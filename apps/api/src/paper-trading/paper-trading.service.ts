@@ -917,9 +917,10 @@ export class PaperTradingService {
 
   /**
    * Fills waiting LIMIT orders whose price has been reached. A limit order is good for the IST day it was
-   * placed; an older one is left alone, so nothing placed long ago can trade by surprise.
+   * placed; an older one is cancelled, which releases the money it held back.
    */
   async fillPendingLimitOrders(): Promise<void> {
+    await this.expireLimitOrders();
     try {
       this.assertMarketOpen();
     } catch {
@@ -935,6 +936,18 @@ export class PaperTradingService {
         if (reached) await this.fillLimitOrder(order, round2(price));
       } catch (err) {
         this.logger.warn(`limit order ${order._id.toString()} not filled: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  private async expireLimitOrders(): Promise<void> {
+    const old = await this.orderModel.find({ status: 'PENDING', orderType: 'LIMIT', createdAt: { $lt: istDayStart(new Date()) } });
+    for (const order of old) {
+      try {
+        const cancelled = await this.cancelPendingOrder(order._id);
+        if (cancelled) this.realtime?.emitToUser(cancelled.userId.toString(), 'paper.order.updated', this.toOrderDto(cancelled));
+      } catch (err) {
+        this.logger.warn(`limit order ${order._id.toString()} not expired: ${(err as Error).message}`);
       }
     }
   }
