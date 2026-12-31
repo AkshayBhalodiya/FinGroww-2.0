@@ -203,20 +203,67 @@ export function CandlestickChart({
       level(setupOverlay.stopLoss, '#e5484d', 'SL', LineStyle.Solid);
       setupOverlay.targets.slice(0, 3).forEach((t, i) => level(t, '#4cc38a', `T${i + 1}`, LineStyle.Dotted));
     }
-    for (const price of levels) level(price, '#eab308', 'Your level', LineStyle.Solid);
+    // What can be picked up with the pointer: its place on screen, and how it follows.
+    const handles: Array<{ at: () => { x: number | null; y: number | null }; move: (price: number, time: number | null) => void; save: () => void }> = [];
+    const atPrice = (price: () => number) => () => ({ x: null, y: main.priceToCoordinate(price()) });
+
+    levels.forEach((saved, index) => {
+      let value = saved;
+      const drawnLine = level(value, '#eab308', 'Your level', LineStyle.Solid);
+      handles.push({
+        at: atPrice(() => value),
+        move: (price) => {
+          value = price;
+          drawnLine.applyOptions({ price });
+        },
+        save: () => saveLevels(levels.map((p, i) => (i === index ? value : p))),
+      });
+    });
 
     const barTimes = sorted.map(([time]) => time);
-    for (const d of drawings) {
+    drawings.forEach((d, index) => {
+      const next = { ...d };
+      const save = () => saveDrawings(drawings.map((old, i) => (i === index ? next : old)));
       if (d.kind === 'FIB') {
-        for (const f of fibRetracements(d.a.price, d.b.price)) level(f.price, '#2dd4bf', `Fib ${Math.round(f.ratio * 1000) / 10}%`, LineStyle.Dotted);
-        continue;
+        const lines = fibRetracements(d.a.price, d.b.price).map((f) => level(f.price, '#2dd4bf', `Fib ${Math.round(f.ratio * 1000) / 10}%`, LineStyle.Dotted));
+        // The 100% line is where the move started and the 0% line where it ended; dragging either redraws the rest.
+        for (const end of ['a', 'b'] as const) {
+          handles.push({
+            at: atPrice(() => next[end].price),
+            move: (price) => {
+              next[end] = { ...next[end], price };
+              fibRetracements(next.a.price, next.b.price).forEach((f, i) => lines[i].applyOptions({ price: f.price }));
+            },
+            save,
+          });
+        }
+        return;
       }
-      const ends = trendPoints(d.a, d.b, barTimes);
-      if (!ends) continue;
-      chart
-        .addSeries(LineSeries, { color: '#eab308', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false })
-        .setData(ends.map((e) => ({ time: (e.time + IST_SECONDS) as UTCTimestamp, value: e.price })));
-    }
+      if (!trendPoints(d.a, d.b, barTimes)) return;
+      const series = chart.addSeries(LineSeries, { color: '#eab308', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      const plot = () => {
+        const ends = trendPoints(next.a, next.b, barTimes);
+        if (ends) series.setData(ends.map((e) => ({ time: (e.time + IST_SECONDS) as UTCTimestamp, value: e.price })));
+      };
+      plot();
+      for (const end of ['a', 'b'] as const) {
+        const other = end === 'a' ? 'b' : 'a';
+        handles.unshift({
+          at: () => {
+            const ends = trendPoints(next.a, next.b, barTimes)!;
+            const shown = ends[next[end].time <= next[other].time ? 0 : 1];
+            return { x: chart.timeScale().timeToCoordinate((shown.time + IST_SECONDS) as UTCTimestamp), y: main.priceToCoordinate(shown.price) };
+          },
+          move: (price, time) => {
+            const moved = { time: time ?? next[end].time, price };
+            // Both ends on one bar would leave no line.
+            next[end] = trendPoints(moved, next[other], barTimes) ? moved : { ...next[end], price };
+            plot();
+          },
+          save,
+        });
+      }
+    });
     if (pending) level(pending.price, '#94a3b8', 'First point', LineStyle.Dotted);
 
     chart.subscribeClick((event) => {
@@ -242,12 +289,63 @@ export function CandlestickChart({
       setTool(null);
     });
 
+    const REACH = 8;
+    let held: (typeof handles)[number] | null = null;
+    let moved = false;
+    const spot = (event: PointerEvent) => {
+      const box = el.getBoundingClientRect();
+      return { x: event.clientX - box.left, y: event.clientY - box.top };
+    };
+    const under = ({ x, y }: { x: number; y: number }) =>
+      handles.find((h) => {
+        const at = h.at();
+        return at.y !== null && Math.abs(at.y - y) <= REACH && (at.x === null || Math.abs(at.x - x) <= REACH);
+      }) ?? null;
+    const grab = (event: PointerEvent) => {
+      if (tool || event.button !== 0) return;
+      held = under(spot(event));
+      if (!held) return;
+      moved = false;
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+      el.setPointerCapture(event.pointerId);
+    };
+    const drag = (event: PointerEvent) => {
+      if (tool) return;
+      const at = spot(event);
+      if (!held) {
+        el.style.cursor = under(at) ? 'grab' : '';
+        return;
+      }
+      const value = main.coordinateToPrice(at.y);
+      if (value === null) return;
+      const time = chart.timeScale().coordinateToTime(at.x);
+      moved = true;
+      el.style.cursor = 'grabbing';
+      held.move(Math.round(value * 100) / 100, typeof time === 'number' ? time - IST_SECONDS : null);
+    };
+    const drop = () => {
+      if (!held) return;
+      const done = held;
+      held = null;
+      el.style.cursor = '';
+      chart.applyOptions({ handleScroll: true, handleScale: true });
+      if (moved) done.save();
+    };
+    el.addEventListener('pointerdown', grab, true);
+    el.addEventListener('pointermove', drag);
+    el.addEventListener('pointerup', drop);
+    el.addEventListener('pointercancel', drop);
+
     // Right after a range or interval change the old bars are still here; their view must not pass to the new ones.
     const dataKey = `${viewKey}|${bars[0].openTime}`;
     if (view.current?.key === dataKey) chart.timeScale().setVisibleLogicalRange(view.current.range);
     else chart.timeScale().fitContent();
 
     return () => {
+      el.removeEventListener('pointerdown', grab, true);
+      el.removeEventListener('pointermove', drag);
+      el.removeEventListener('pointerup', drop);
+      el.removeEventListener('pointercancel', drop);
       const range = chart.timeScale().getVisibleLogicalRange();
       view.current = range ? { key: dataKey, range } : null;
       chartRef.current = null;
