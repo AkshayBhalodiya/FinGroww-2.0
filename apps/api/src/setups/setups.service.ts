@@ -91,6 +91,13 @@ export class SetupsService implements OnModuleInit {
 
   private readonly logger = new Logger(SetupsService.name);
 
+  private readonly scanLog: Array<{ at: Date; scanned: number; found: number; rejected: number }> = [];
+
+  /** The last scans of this server run, newest last. */
+  recentScans() {
+    return [...this.scanLog];
+  }
+
   private readonly signalAuditLog: Array<{
     signalKey: string | null;
     symbol: string;
@@ -1102,6 +1109,8 @@ export class SetupsService implements OnModuleInit {
 
     const buyCount = combined.filter((c) => c.direction === SetupDirection.BUY).length;
     const sellCount = combined.filter((c) => c.direction === SetupDirection.SELL).length;
+    this.scanLog.push({ at: to, scanned, found: combined.length, rejected: rejectedLowProb });
+    if (this.scanLog.length > 30) this.scanLog.shift();
     return { scanned, candidatesFound, rejectedLowProb, found: combined.length, buyCount, sellCount, swingCount: topSwings.length };
   }
 

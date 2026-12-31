@@ -2,6 +2,7 @@ import type { ReportCardRow,
   LiveStatusDto,
   LiveSafetySettingsDto,
   BrokerOrderDto,
+  ActivityItemDto,
 } from '@atp/types';
 import {
   ApiErrorResponse,
@@ -745,6 +746,7 @@ export class AtpApiClient {
   }
 
   // Phase 4: Brokers, Orders, Tax Reports & Developer API Keys
+  listActivity(): Promise<ApiSuccessResponse<ActivityItemDto[]>> { return this.request('/api/v1/activity'); }
   getLiveStatus(): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety'); }
   updateLiveSafety(changes: Partial<LiveSafetySettingsDto>): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety', { method: 'PUT', body: JSON.stringify(changes) }); }
   checkLiveOrder(order: { symbol: string; quantity: number; orderType: 'MARKET' | 'LIMIT'; price?: number }): Promise<ApiSuccessResponse<{ estimatedValue: number | null; reasons: string[] }>> { return this.request('/api/v1/live/preview', { method: 'POST', body: JSON.stringify(order) }); }

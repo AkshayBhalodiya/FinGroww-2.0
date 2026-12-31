@@ -16,6 +16,7 @@ import { MarketOverviewModule } from './market-overview/market-overview.module';
 import { RiskModule } from './risk/risk.module';
 import { TradesModule } from './trades/trades.module';
 import { SetupsModule } from './setups/setups.module';
+import { ActivityModule } from './activity/activity.module';
 import { WatchlistsModule } from './watchlists/watchlists.module';
 import { AlertsModule } from './alerts/alerts.module';
 import { JournalModule } from './journal/journal.module';
@@ -87,6 +88,7 @@ import { PushModule } from './push/push.module';
     RiskModule,
     TradesModule,
     SetupsModule,
+    ActivityModule,
     WatchlistsModule,
     AlertsModule,
     JournalModule,

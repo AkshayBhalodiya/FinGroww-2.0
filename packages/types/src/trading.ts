@@ -418,3 +418,10 @@ export interface LiveStatusDto {
   checks: LiveCheckDto[];
   ready: boolean;
 }
+
+export interface ActivityItemDto {
+  at: string;
+  group: 'RADAR' | 'TIPS' | 'ORDERS';
+  title: string;
+  detail: string;
+}

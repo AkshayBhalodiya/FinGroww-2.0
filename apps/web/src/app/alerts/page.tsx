@@ -252,7 +252,7 @@ export default function AlertsPage() {
               </div>
             </div>
             {!n.read && (
-              <button onClick={() => apiClient.markNotificationRead(n.id).then(load)} style={{ background: 'none', border: 'none', color: colors.brandPrimary, cursor: 'pointer' }}>
+              <button onClick={() => apiClient.markNotificationRead(n.id).then(() => { window.dispatchEvent(new Event('atp:notifications-changed')); return load(); })} style={{ background: 'none', border: 'none', color: colors.brandPrimary, cursor: 'pointer' }}>
                 Mark Read
               </button>
             )}
