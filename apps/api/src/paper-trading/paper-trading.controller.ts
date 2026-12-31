@@ -42,6 +42,12 @@ class ClosePaperPositionDto {
   @IsOptional() @IsString() exitReason?: string;
 }
 
+class PositionLevelsDto {
+  @IsString() accountId!: string;
+  @IsOptional() @IsNumber() @Min(0.05) stopLoss?: number | null;
+  @IsOptional() @IsNumber() @Min(0.05) targetPrice?: number | null;
+}
+
 class SetInstrumentsDto {
   @IsArray() @IsIn(['STOCKS', 'INDEX_OPTIONS', 'INDEX_FUTURES'], { each: true })
   instruments!: Array<'STOCKS' | 'INDEX_OPTIONS' | 'INDEX_FUTURES'>;
@@ -158,6 +164,12 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Close an open simulated long at market (paper only)' })
   closePosition(@Req() req: { user: AuthenticatedUser }, @Param('symbol') symbol: string, @Body() dto: ClosePaperPositionDto) {
     return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey, dto.exitReason);
+  }
+
+  @Patch('positions/:symbol/levels')
+  @ApiOperation({ summary: 'Set or clear the stop-loss and target of an open simulated position' })
+  setLevels(@Req() req: { user: AuthenticatedUser }, @Param('symbol') symbol: string, @Body() dto: PositionLevelsDto) {
+    return this.paperService.setLevels(req.user.sub, dto.accountId, symbol, dto);
   }
 
   @Post('accounts/:id/evaluate-exits')

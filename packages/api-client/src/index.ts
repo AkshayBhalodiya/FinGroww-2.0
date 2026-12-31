@@ -659,6 +659,12 @@ export class AtpApiClient {
   listPaperPositions(accountId: string): Promise<ApiSuccessResponse<PaperPositionDto[]>> {
     return this.request(`/api/v1/paper/positions?accountId=${encodeURIComponent(accountId)}`);
   }
+  setPaperLevels(accountId: string, symbol: string, stopLoss: number | null, targetPrice: number | null): Promise<ApiSuccessResponse<PaperOrderDto>> {
+    return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/levels`, {
+      method: 'PATCH',
+      body: JSON.stringify({ accountId, stopLoss, targetPrice }),
+    });
+  }
   closePaperPosition(accountId: string, symbol: string, idempotencyKey: string, exitReason?: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/close`, {
       method: 'POST',

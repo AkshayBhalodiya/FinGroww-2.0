@@ -89,6 +89,7 @@ export default function OrdersPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ accountId: string; symbol: string; stop: string; target: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -122,6 +123,21 @@ export default function OrdersPage() {
     setBusy(false);
   }
 
+  async function saveLevels() {
+    if (!editing) return;
+    const { accountId, symbol, stop, target } = editing;
+    setBusy(true);
+    try {
+      await apiClient.setPaperLevels(accountId, symbol, stop ? Number(stop) : null, target ? Number(target) : null);
+      setMessage(`Saved the stop-loss and target of ${symbol}.`);
+      setEditing(null);
+    } catch (err) {
+      setMessage(`Could not save ${symbol}: ${(err as Error).message}`);
+    }
+    await load();
+    setBusy(false);
+  }
+
   if (!books) return error ? <ErrorState message={error} /> : <LoadingState label="Loading orders" />;
 
   const previousClose = (symbol: string) => {
@@ -139,7 +155,7 @@ export default function OrdersPage() {
   }
 
   // The portfolio is named on each line only when more than one is on screen.
-  const named = <T,>(pick: (b: Book) => T[]) => books.flatMap((b) => pick(b).map((item) => ({ item, portfolio: books.length > 1 ? b.account.name : undefined })));
+  const named = <T,>(pick: (b: Book) => T[]) => books.flatMap((b) => pick(b).map((item) => ({ item, accountId: b.account.id, portfolio: books.length > 1 ? b.account.name : undefined })));
   const orders = named((b) => b.orders).sort((a, b) => tradedAt(b.item).localeCompare(tradedAt(a.item)));
   const closed = named((b) => b.closed).sort((a, b) => b.item.closedAt.localeCompare(a.item.closedAt));
   const holdings = named((b) => b.rows);
@@ -151,7 +167,7 @@ export default function OrdersPage() {
   const waiting = orders.filter((o) => o.item.status === 'PENDING' && fromSource(o.item.source ?? 'Manual'));
   const open = holdings
     .map((h) => ({ ...h, source: sourceOfRow(h.item.symbol, h.portfolio) }))
-    .filter((h) => (h.item.stop !== undefined || h.item.target !== undefined) && fromSource(h.source));
+    .filter((h) => fromSource(h.source));
   const dated = closed.filter((t) => fromSource(t.item.strategy)).map((t) => ({ ...t, closedAt: t.item.closedAt }));
   const trades = inPeriod(dated, period);
   const raw = inPeriod(orders.filter((o) => fromSource(o.item.source ?? 'Manual')).map((o) => ({ ...o, closedAt: tradedAt(o.item) })), period);
@@ -218,18 +234,43 @@ export default function OrdersPage() {
 
       {tab === 'OPEN' && (
         <Card title="Stop-losses and targets" subtitle="Levels watched on open positions, checked about every 15 seconds">
-          <Table columns={[['Symbol', true], ['Qty'], ['Average'], ['Price now'], ['Stop-loss'], ['Target'], ['P&L']]} empty={open.length ? null : 'No open position has a stop-loss or target.'}>
-            {open.map(({ item: h, portfolio, source: from }) => (
-              <tr key={`${portfolio}-${h.symbol}`} style={line}>
-                <Name symbol={h.symbol} source={from} portfolio={portfolio} />
-                <td style={cell()}>{h.quantity}</td>
-                <td style={cell()}>{money(h.average)}</td>
-                <td style={cell()}>{price(h.price)}</td>
-                <td style={cell()}>{price(h.stop)}</td>
-                <td style={cell()}>{price(h.target)}</td>
-                <td style={{ ...cell(), color: tone(h.pnl), fontWeight: 500 }}>{h.price === undefined ? '—' : signed(h.pnl)}</td>
-              </tr>
-            ))}
+          <Table columns={[['Symbol', true], ['Qty'], ['Average'], ['Price now'], ['Stop-loss'], ['Target'], ['P&L'], ['']]} empty={open.length ? null : 'No open positions.'}>
+            {open.map(({ item: h, accountId, portfolio, source: from }) => {
+              const edit = editing?.accountId === accountId && editing.symbol === h.symbol ? editing : null;
+              const field = (label: string, key: 'stop' | 'target') => (
+                <input
+                  type="number"
+                  min="0.05"
+                  step="0.05"
+                  aria-label={`${label} for ${h.symbol}`}
+                  value={edit?.[key] ?? ''}
+                  onChange={(e) => edit && setEditing({ ...edit, [key]: e.target.value })}
+                  placeholder="None"
+                  style={{ ...button, width: 100, textAlign: 'right' }}
+                />
+              );
+              return (
+                <tr key={`${accountId}-${h.symbol}`} style={line}>
+                  <Name symbol={h.symbol} source={from} portfolio={portfolio} />
+                  <td style={cell()}>{h.quantity}</td>
+                  <td style={cell()}>{money(h.average)}</td>
+                  <td style={cell()}>{price(h.price)}</td>
+                  <td style={cell()}>{edit ? field('Stop-loss', 'stop') : price(h.stop)}</td>
+                  <td style={cell()}>{edit ? field('Target', 'target') : price(h.target)}</td>
+                  <td style={{ ...cell(), color: tone(h.pnl), fontWeight: 500 }}>{h.price === undefined ? '—' : signed(h.pnl)}</td>
+                  <td style={cell()}>
+                    {edit ? (
+                      <>
+                        <button type="button" disabled={busy} style={button} onClick={() => void saveLevels()}>Save</button>{' '}
+                        <button type="button" style={button} onClick={() => setEditing(null)}>Close</button>
+                      </>
+                    ) : (
+                      <button type="button" style={button} onClick={() => setEditing({ accountId, symbol: h.symbol, stop: h.stop?.toString() ?? '', target: h.target?.toString() ?? '' })}>Edit</button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </Table>
           <div style={{ marginTop: 12, fontSize: '0.8125rem' }}><Link href="/holdings">Sell or review positions in Holdings</Link></div>
         </Card>

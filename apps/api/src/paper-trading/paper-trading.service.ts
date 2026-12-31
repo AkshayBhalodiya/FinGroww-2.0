@@ -1017,6 +1017,54 @@ export class PaperTradingService {
     return dto;
   }
 
+  /** Replaces the stop-loss and target watched on an open position. A missing level means none. */
+  async setLevels(
+    userId: string,
+    accountId: string,
+    symbol: string,
+    levels: { stopLoss?: number | null; targetPrice?: number | null },
+  ): Promise<PaperOrderDto> {
+    await this.getOwnedAccount(userId, accountId);
+    const name = symbol.trim().toUpperCase();
+    const orders = await this.orderModel.find({ accountId: new Types.ObjectId(accountId), symbol: name, status: 'FILLED' }).sort({ createdAt: 1 });
+
+    // The buys that make up the position held now.
+    let held = 0;
+    let open: typeof orders = [];
+    for (const order of orders) {
+      held += order.side === 'BUY' ? order.quantity : -order.quantity;
+      if (order.side === 'BUY') open.push(order);
+      if (held <= 0) open = [];
+    }
+    const latest = open[open.length - 1];
+    if (!latest) throw new NotFoundException({ code: 'PAPER_POSITION_NOT_FOUND', message: `No open position in ${name}` });
+
+    const stopLoss = levels.stopLoss ?? undefined;
+    const targetPrice = levels.targetPrice ?? undefined;
+    if (stopLoss !== undefined || targetPrice !== undefined) {
+      // A level already passed would sell at once.
+      const price = (await this.quote(name))?.price;
+      if (!price) throw new ConflictException({ code: 'PAPER_QUOTE_UNAVAILABLE', message: `No price for ${name} right now` });
+      if (stopLoss !== undefined && stopLoss >= price) {
+        throw new BadRequestException({ code: 'PAPER_LEVEL_INVALID', message: `The stop-loss must be below the current price ₹${round2(price)}` });
+      }
+      if (targetPrice !== undefined && targetPrice <= price) {
+        throw new BadRequestException({ code: 'PAPER_LEVEL_INVALID', message: `The target must be above the current price ₹${round2(price)}` });
+      }
+    } else {
+      // Otherwise an older buy's levels would take over.
+      await this.orderModel.updateMany({ _id: { $in: open.map((o) => o._id) } }, { $unset: { stopLoss: 1, targetPrice: 1, trailTarget: 1 } });
+    }
+
+    latest.stopLoss = stopLoss;
+    latest.targetPrice = targetPrice;
+    latest.trailTarget = targetPrice;
+    await latest.save();
+    const dto = this.toOrderDto(latest);
+    this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
+    return dto;
+  }
+
   /** Compares the stored virtual cash with initial balance plus every ledger cash delta (Review: ledger integrity). */
   async reconcile(
     userId: string,

@@ -327,6 +327,28 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect((await bot.runAiAutoTradeCycle(userId, account.id)).entered).toEqual([]);
   });
 
+  it('replaces the stop-loss and target of an open position, and clears them', async () => {
+    const account = await newAccount();
+    await service.submitOrder(userId, {
+      accountId: account.id, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET',
+      quantity: 2, requestedPrice: 1000, clientOrderId: 'lvl-buy-000001', stopLoss: 900,
+    });
+    await buy(account.id, 'lvl-buy-000002', 3);
+
+    await expect(service.setLevels(userId, account.id, 'RELIANCE', { stopLoss: 1100 })).rejects.toThrow('below the current price');
+    await expect(service.setLevels(userId, account.id, 'RELIANCE', { targetPrice: 950 })).rejects.toThrow('above the current price');
+    await expect(service.setLevels(userId, account.id, 'TCS', { stopLoss: 900 })).rejects.toThrow('No open position');
+    await expect(service.setLevels('6b35c6f4d43eff7b83a699c7', account.id, 'RELIANCE', {})).rejects.toThrow('Access denied');
+
+    const changed = await service.setLevels(userId, account.id, 'reliance', { stopLoss: 950, targetPrice: 1200 });
+    expect([changed.stopLoss, changed.targetPrice, changed.quantity]).toEqual([950, 1200, 3]);
+
+    // Clearing removes the older order's stop too, so nothing is left watching.
+    await service.setLevels(userId, account.id, 'RELIANCE', { stopLoss: null, targetPrice: null });
+    const buys = await orderModel.find({ accountId: new Types.ObjectId(account.id), side: 'BUY' }).lean();
+    expect(buys.filter((o) => o.stopLoss || o.targetPrice)).toEqual([]);
+  });
+
   it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {
     const account = await newAccount(100000);
     await buy(account.id, 'funds-1');
