@@ -1,4 +1,8 @@
-import type { ReportCardRow } from '@atp/types';
+import type { ReportCardRow,
+  LiveStatusDto,
+  LiveSafetySettingsDto,
+  BrokerOrderDto,
+} from '@atp/types';
 import {
   ApiErrorResponse,
   ApiSuccessResponse,
@@ -33,7 +37,6 @@ import {
   BacktestTradeDto,
   BrokerCapabilityDto,
   BrokerConnectionDto,
-  BrokerOrderDto,
   CandleInterval,
   CoachWeeklyReviewDto,
   DeveloperApiKeyDto,
@@ -742,6 +745,11 @@ export class AtpApiClient {
   }
 
   // Phase 4: Brokers, Orders, Tax Reports & Developer API Keys
+  getLiveStatus(): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety'); }
+  updateLiveSafety(changes: Partial<LiveSafetySettingsDto>): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety', { method: 'PUT', body: JSON.stringify(changes) }); }
+  checkLiveOrder(order: { symbol: string; quantity: number; orderType: 'MARKET' | 'LIMIT'; price?: number }): Promise<ApiSuccessResponse<{ estimatedValue: number | null; reasons: string[] }>> { return this.request('/api/v1/live/preview', { method: 'POST', body: JSON.stringify(order) }); }
+  listLiveOrders(): Promise<ApiSuccessResponse<BrokerOrderDto[]>> { return this.request('/api/v1/broker-trades'); }
+  cancelLiveOrder(id: string): Promise<ApiSuccessResponse<BrokerOrderDto>> { return this.request(`/api/v1/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' }); }
   listBrokers(): Promise<ApiSuccessResponse<BrokerCapabilityDto[]>> {
     return this.request('/api/v1/brokers');
   }

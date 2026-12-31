@@ -398,3 +398,23 @@ export interface JournalSummary {
   totalNetPnl: number;
   assumptionsNote: string;
 }
+
+export interface LiveSafetySettingsDto {
+  killSwitch: boolean;
+  maxOrderValue: number;
+  maxOrdersPerDay: number;
+  dailyLossLimit: number;
+}
+
+export interface LiveCheckDto {
+  id: 'SERVER' | 'BROKER' | 'KILL_SWITCH' | 'SENDING';
+  label: string;
+  ok: boolean;
+  detail?: string;
+}
+
+export interface LiveStatusDto {
+  settings: LiveSafetySettingsDto;
+  checks: LiveCheckDto[];
+  ready: boolean;
+}

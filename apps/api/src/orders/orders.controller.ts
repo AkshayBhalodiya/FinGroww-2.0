@@ -1,14 +1,29 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { OrdersService } from './orders.service';
+import { LiveSafetyService } from './live-safety.service';
 
 class OrderPreviewDto {
   @IsString() connectionId!: string;
   @IsString() symbol!: string;
   @IsEnum(SetupDirection) side!: SetupDirection;
+  @IsInt() @Min(1) quantity!: number;
+  @IsEnum(['MARKET', 'LIMIT']) orderType!: 'MARKET' | 'LIMIT';
+  @IsOptional() @IsNumber() @Min(0.05) price?: number;
+}
+
+class LiveSafetyDto {
+  @IsOptional() @IsBoolean() killSwitch?: boolean;
+  @IsOptional() @IsNumber() @Min(1) @Max(100_000_000) maxOrderValue?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(500) maxOrdersPerDay?: number;
+  @IsOptional() @IsNumber() @Min(1) @Max(100_000_000) dailyLossLimit?: number;
+}
+
+class LiveCheckOrderDto {
+  @IsString() symbol!: string;
   @IsInt() @Min(1) quantity!: number;
   @IsEnum(['MARKET', 'LIMIT']) orderType!: 'MARKET' | 'LIMIT';
   @IsOptional() @IsNumber() @Min(0.05) price?: number;
@@ -24,7 +39,28 @@ class SubmitOrderDto extends OrderPreviewDto {
 @UseGuards(JwtAuthGuard)
 @Controller('api/v1')
 export class OrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(
+    private readonly ordersService: OrdersService,
+    private readonly safety: LiveSafetyService,
+  ) {}
+
+  @Get('live/safety')
+  @ApiOperation({ summary: 'Live order limits, kill switch and readiness checks' })
+  liveStatus(@Req() req: { user: AuthenticatedUser }) {
+    return this.safety.status(req.user.sub);
+  }
+
+  @Put('live/safety')
+  @ApiOperation({ summary: 'Change the live order limits or the kill switch' })
+  updateLiveSafety(@Req() req: { user: AuthenticatedUser }, @Body() dto: LiveSafetyDto) {
+    return this.safety.update(req.user.sub, { ...dto });
+  }
+
+  @Post('live/preview')
+  @ApiOperation({ summary: 'Check an order against the live limits (never saves or sends)' })
+  livePreview(@Req() req: { user: AuthenticatedUser }, @Body() dto: LiveCheckOrderDto) {
+    return this.safety.refusals(req.user.sub, dto);
+  }
 
   @Post('orders/preview')
   @ApiOperation({ summary: 'Validate and preview broker order (never submits)' })
