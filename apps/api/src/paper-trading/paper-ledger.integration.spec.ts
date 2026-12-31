@@ -649,6 +649,95 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect((await bot.reconcile(userId, account.id)).balanced).toBe(true);
   });
 
+  it('runs the breakout desk by its own settings, and moves stops to cost after a target', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const contract = (strike: number) => `NIFTY-${expiry.replace(/-/g, '')}-${strike}-CE`;
+    const signal = (extra: Record<string, unknown> = {}) => ({
+      underlying: 'NIFTY',
+      expiry,
+      lotSize: 65,
+      live: true,
+      barTime: '2026-12-31T09:50:00+05:30',
+      signals: { orb: { side: 'CE', tier: 'A' }, range: null },
+      legs: { CE: [25250, 25300, 25350].map((strike) => ({ strike, optionType: 'CE', ltp: 100, stopLoss: 85, target: 130 })), PE: [] },
+      ...extra,
+    });
+    const proposals = conn.model(PaperProposal.name, PaperProposalSchema as any);
+    await proposals.init();
+    await proposals.deleteMany({});
+    let indices = [signal({ live: false })];
+    const prices = new Map<string, number>();
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 25300, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 10 }) } as never,
+      undefined,
+      { scanComeBack: async () => ({ indices }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      proposals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async (symbol: string) => ({ price: prices.get(symbol) ?? 100, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Breakout', 500000);
+    const buys = () => orderModel.countDocuments({ side: 'BUY', status: 'FILLED' });
+
+    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', budget: 30000, maxSignalsPerDay: 1, moveToCost: true });
+    // A model price, then a bar that closed too long ago, are not bought on.
+    await bot.sweepComeBackDesk(true);
+    indices = [signal({ barTime: '2026-12-31T09:30:00+05:30' })];
+    await bot.sweepComeBackDesk(true);
+    indices = [signal()];
+    await bot.sweepComeBackDesk(false);
+    expect(await buys()).toBe(0);
+
+    await bot.sweepComeBackDesk(true);
+    await bot.sweepComeBackDesk(true);
+    const orders = await orderModel.find({ side: 'BUY' }).sort({ createdAt: 1 }).lean();
+    expect(orders.map((o) => [o.symbol, o.quantity, o.stopLoss, o.targetPrice])).toEqual([25250, 25300, 25350].map((k) => [contract(k), 65, 85, 130]));
+    expect((await bot.listOrders(userId, account.id)).map((o) => o.source)).toEqual(['ComeBack ORB', 'ComeBack ORB', 'ComeBack ORB']);
+
+    // One leg reaches its target: the others, in profit, can no longer lose.
+    prices.set(contract(25250), 131);
+    prices.set(contract(25300), 110);
+    prices.set(contract(25350), 95);
+    await bot.evaluateTrailingExits(userId, account.id);
+    await bot.evaluateTrailingExits(userId, account.id);
+    const stops = await Promise.all([25300, 25350].map(async (k) => (await orderModel.findOne({ side: 'BUY', symbol: contract(k) }))?.stopLoss));
+    const cost = (await orderModel.findOne({ side: 'BUY', symbol: contract(25300) }))?.fillPrice;
+    expect(cost).toBeGreaterThanOrEqual(100);
+    expect(stops).toEqual([cost, 85]);
+
+    // The put side is a second signal of the day.
+    indices = [signal({ signals: { orb: { side: 'PE', tier: 'C' }, range: null }, legs: { CE: [], PE: [{ strike: 25300, optionType: 'PE', ltp: 100, stopLoss: 85, target: 130 }] } })];
+    for (const k of [25300, 25350]) {
+      prices.set(contract(k), 20);
+      await bot.closePosition(userId, account.id, contract(k), `out-${k}-000`);
+    }
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(3);
+
+    // With room for it, ask first.
+    await bot.setComeBackDesk(userId, account.id, { mode: 'ASK', maxSignalsPerDay: 3 });
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(3);
+    expect((await bot.listProposals(userId, account.id)).length).toBe(1);
+
+    // A day that has lost more than the limit buys nothing more.
+    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', dailyLossLimit: 1 });
+    indices = [signal({ signals: { orb: null, range: { side: 'CE' } } })];
+    prices.clear();
+    prices.set(contract(25250), 100);
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(3);
+    jest.useRealTimers();
+  });
+
   it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {
     const limits = { dailyLossLimit: 3000, maxOpenPositions: 5, autoPaused: true, autoCapital: 0 };
     const bot = new PaperTradingService(

@@ -53,6 +53,10 @@ export class PaperAccount {
   @Prop({ type: SchemaTypes.Mixed })
   indexDesk?: Record<string, unknown>;
 
+  /** Breakout desk settings; unset fields take the defaults. */
+  @Prop({ type: SchemaTypes.Mixed })
+  comeBackDesk?: Record<string, unknown>;
+
   /** Auto buys wait for the owner's approval. */
   @Prop({ default: false })
   approvalRequired?: boolean;

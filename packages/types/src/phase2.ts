@@ -472,6 +472,8 @@ export interface ComeBackIndexDto {
   expiry: string;
   lotSize: number;
   minRange: number;
+  /** The contract prices come from the live exchange chain, not a model. */
+  live: boolean;
   sessionDate: string | null;
   barTime: string | null;
   levels: ComeBackLevels | null;

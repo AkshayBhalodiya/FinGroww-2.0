@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -169,6 +169,16 @@ function bookingSteps(
   return steps.length ? steps : undefined;
 }
 
+const COMEBACK_DESK_DEFAULTS: ComeBackDeskSettings = {
+  mode: 'MANUAL', budget: 50_000, capitalCap: 0, maxSignalsPerDay: 2, dailyLossLimit: 0, moveToCost: false, indices: ['NIFTY', 'BANKNIFTY'],
+};
+const comeBackDeskOf = (account: { comeBackDesk?: unknown }): ComeBackDeskSettings => ({ ...COMEBACK_DESK_DEFAULTS, ...((account.comeBackDesk ?? {}) as Partial<ComeBackDeskSettings>) });
+/** One signal of the breakout desk: its strategy, index and side, however many legs were bought. */
+const comeBackSignalOf = (clientOrderId?: string): string | undefined =>
+  /^cb-(orb|range|manual)(?:-auto)?-([A-Z]+)-\d{8}-\d+-(CE|PE)-/.exec(clientOrderId ?? '')?.slice(1).join('|');
+/** A 5-minute bar is acted on only this long after it closed. */
+const COMEBACK_FRESH_MS = 10 * 60_000;
+
 const SENT_FOR_APPROVAL = 'Sent for your approval';
 
 @Injectable()
@@ -300,6 +310,7 @@ export class PaperTradingService {
       priceWait: doc.priceWait ?? 'OFF',
       priceWaitBand: doc.priceWaitBand ?? 0.5,
       indexDesk: indexDeskOf(doc),
+      comeBackDesk: comeBackDeskOf(doc),
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
@@ -470,6 +481,108 @@ export class PaperTradingService {
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
   }
 
+  async setComeBackDesk(userId: string, accountId: string, settings: Partial<ComeBackDeskSettings>): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const given = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { comeBackDesk: { ...comeBackDeskOf(account), ...given } } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** Buys, or asks about, the breakout desk's live signals for the portfolios that switched it on. */
+  async sweepComeBackDesk(open = getNseMarketSession().open): Promise<void> {
+    if (!open || !this.setupsService || pastDayEnd(new Date())) return;
+    const accounts = (await this.accountModel.find({ deletedAt: null })).filter((a) => comeBackDeskOf(a).mode !== 'MANUAL');
+    if (accounts.length === 0) return;
+    const { indices } = await this.setupsService.scanComeBack();
+    for (const account of accounts) {
+      await this.enterComeBackDesk(account, indices).catch((err: Error) => this.logger.warn(`breakout desk failed for account ${account._id}: ${err.message}`));
+    }
+  }
+
+  private async enterComeBackDesk(account: PaperAccountDocument, indices: Awaited<ReturnType<SetupsService['scanComeBack']>>['indices']): Promise<void> {
+    const userId = account.userId.toString();
+    const accountId = account._id.toString();
+    const desk = comeBackDeskOf(account);
+    const today = istDayStart(new Date());
+    for (const index of indices) {
+      const { orb, range } = index.signals;
+      const signal = orb ? { strategy: 'orb', side: orb.side } : range ? { strategy: 'range', side: range.side } : null;
+      // A model price, or a bar that closed a while ago, is good enough to look at but not to buy on.
+      const age = index.barTime ? Date.now() - new Date(index.barTime).getTime() - 5 * 60_000 : Infinity;
+      if (!signal || !index.live || age > COMEBACK_FRESH_MS || !desk.indices.includes(index.underlying)) continue;
+
+      const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED', side: SetupDirection.BUY });
+      const asked = (await this.proposals?.find({ accountId: account._id, createdAt: { $gte: today } })) ?? [];
+      const used = new Set(
+        [...orders.filter((o) => o.createdAt >= today), ...asked].flatMap((o) => comeBackSignalOf(o.clientOrderId) ?? []),
+      );
+      if (used.has(`${signal.strategy}|${index.underlying}|${signal.side}`)) continue;
+      if (used.size >= desk.maxSignalsPerDay) return;
+      if (desk.dailyLossLimit > 0) {
+        const net = (await this.getPerformance(userId, accountId)).trades
+          .filter((t) => t.strategy.startsWith('ComeBack') && new Date(t.closedAt) >= today)
+          .reduce((total, t) => total + t.netPnl, 0);
+        if (net <= -desk.dailyLossLimit) return;
+      }
+      const deskSymbols = new Set(orders.filter((o) => isDeskOrder(o.clientOrderId)).map((o) => o.symbol));
+      const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && deskSymbols.has(p.symbol));
+      if (held.some((p) => parseContract(p.symbol)?.underlying === index.underlying)) continue;
+
+      let invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+      const bought: string[] = [];
+      for (const leg of index.legs[signal.side]) {
+        const symbol = `${index.underlying}-${index.expiry.replace(/-/g, '')}-${leg.strike}-${signal.side}`;
+        const quantity = Math.floor(desk.budget / 3 / (leg.ltp * index.lotSize)) * index.lotSize;
+        if (quantity < 1) continue;
+        const cost = investedValue(symbol, quantity, leg.ltp);
+        if (desk.capitalCap > 0 && invested + cost > desk.capitalCap) continue;
+        try {
+          const order = await this.autoBuy(
+            userId,
+            {
+              accountId,
+              symbol,
+              side: SetupDirection.BUY,
+              orderType: 'MARKET',
+              quantity,
+              requestedPrice: leg.ltp,
+              clientOrderId: `cb-${signal.strategy}-auto-${symbol}-${istDateOf(new Date())}`,
+              stopLoss: leg.stopLoss,
+              targetPrice: leg.target,
+              trailingSl: true,
+            },
+            desk.mode === 'ASK',
+          );
+          invested += cost;
+          bought.push(`${paperSymbolLabel(symbol)} qty ${order.quantity} at ₹${order.fillPrice ?? leg.ltp}`);
+        } catch (err) {
+          this.logger.log(`breakout desk did not buy ${symbol}: ${(err as Error).message}`);
+        }
+      }
+      if (bought.length) this.alert(userId, 'Breakout desk entry', bought.join(', '), 'TRADES');
+    }
+  }
+
+  /** After one leg is sold at its target, the other legs on that index and side stop at their cost. */
+  private async moveDeskStopsToCost(userId: string, accountId: string, sold: string, result: ExitEvaluation): Promise<void> {
+    const from = parseContract(sold);
+    if (!from || !comeBackDeskOf(await this.getOwnedAccount(userId, accountId)).moveToCost) return;
+    for (const pos of await this.listPositions(userId, accountId)) {
+      const contract = parseContract(pos.symbol);
+      if (pos.quantity <= 0 || pos.symbol === sold || contract?.underlying !== from.underlying || !pos.symbol.endsWith(sold.slice(-3))) continue;
+      const protector = protectiveOrder(
+        await this.orderModel.find({ accountId: new Types.ObjectId(accountId), symbol: pos.symbol, status: 'FILLED' }).sort({ createdAt: 1 }),
+      );
+      if (!protector || !isDeskOrder(protector.clientOrderId) || (protector.stopLoss ?? 0) >= pos.averagePrice) continue;
+      const quote = await this.quote(pos.symbol);
+      // Below the buy price a stop at cost would sell at once, so that leg keeps its stop.
+      if (!quote || this.isStale(quote) || quote.price <= pos.averagePrice) continue;
+      const stopLoss = round2(pos.averagePrice);
+      await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss } });
+      result.updatedStops.push({ symbol: pos.symbol, oldSl: protector.stopLoss ?? 0, newSl: stopLoss, stage: 'BREAKEVEN_LOCKED' });
+    }
+  }
+
   /** Buys, or asks about, the index desk's confirmed setups for the portfolios that switched it on. */
   async sweepIndexDesk(open = getNseMarketSession().open): Promise<void> {
     if (!open || !this.setupsService) return;
@@ -563,7 +676,7 @@ export class PaperTradingService {
     // A holding belongs to auto-trade when its latest buy did.
     const latest = new Map(orders.map((o) => [o.symbol, o.clientOrderId]));
     const used = (await this.listPositions(userId, request.accountId))
-      .filter((p) => p.quantity > 0 && /^(zth-)?auto-/.test(latest.get(p.symbol) ?? ''))
+      .filter((p) => p.quantity > 0 && /^(zth-|cb-(orb|range)-)?auto-/.test(latest.get(p.symbol) ?? ''))
       .reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
     if (used + investedValue(request.symbol, request.quantity, request.requestedPrice) > cap) {
       throw new ConflictException({ code: 'PAPER_AUTO_CAPITAL_CAP', message: `Over the auto-trade capital cap of ₹${cap}` });
@@ -1606,6 +1719,7 @@ export class PaperTradingService {
               : 'AI_STOP_LOSS_HIT';
           const order = await this.closePosition(userId, accountId, pos.symbol, `ai-exit-${Date.now()}`, reason);
           result.closed.push({ symbol: pos.symbol, reason, exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+          if (hitTarget && isDeskOrder(protector?.clientOrderId)) await this.moveDeskStopsToCost(userId, accountId, pos.symbol, result);
           continue;
         }
 

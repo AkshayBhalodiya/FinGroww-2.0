@@ -1517,6 +1517,7 @@ export class SetupsService implements OnModuleInit {
           expiry: chain?.expiry ?? '',
           lotSize: chain?.lotSize ?? lotSize,
           minRange,
+          live: chain?.source === 'NSE_LIVE_OPTION_CHAIN',
           ...result,
           legs: { CE: legsFor(OptionType.CE), PE: legsFor(OptionType.PE) },
         };

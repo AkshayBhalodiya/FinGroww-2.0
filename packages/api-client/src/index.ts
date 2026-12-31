@@ -6,6 +6,7 @@ import type { ReportCardRow,
   PaperProposalDto,
   PaperWaitingDto,
   IndexDeskSettings,
+  ComeBackDeskSettings,
   PriceWaitMode,
   OptionMoversDto,
   OptionChartDto,
@@ -665,6 +666,10 @@ export class AtpApiClient {
   }
   setIndexDesk(accountId: string, settings: Partial<IndexDeskSettings>): Promise<ApiSuccessResponse<PaperAccountDto>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/index-desk`, { method: 'PATCH', body: JSON.stringify(settings) });
+  }
+
+  setComeBackDesk(accountId: string, settings: Partial<ComeBackDeskSettings>): Promise<ApiSuccessResponse<PaperAccountDto>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/comeback-desk`, { method: 'PATCH', body: JSON.stringify(settings) });
   }
   listPaperWaiting(accountId: string): Promise<ApiSuccessResponse<PaperWaitingDto[]>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/waiting`);

@@ -70,6 +70,16 @@ class IndexDeskDto {
   @IsOptional() @IsNumber() @Min(0) lossStop?: number;
 }
 
+class ComeBackDeskDto {
+  @IsOptional() @IsIn(['MANUAL', 'ASK', 'AUTO']) mode?: 'MANUAL' | 'ASK' | 'AUTO';
+  @IsOptional() @IsNumber() @Min(1000) @Max(10_000_000) budget?: number;
+  @IsOptional() @IsNumber() @Min(0) capitalCap?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(12) maxSignalsPerDay?: number;
+  @IsOptional() @IsNumber() @Min(0) dailyLossLimit?: number;
+  @IsOptional() @IsBoolean() moveToCost?: boolean;
+  @IsOptional() @IsArray() @IsIn(['NIFTY', 'BANKNIFTY'], { each: true }) indices?: string[];
+}
+
 class ProposalDecisionDto {
   @IsBoolean() approve!: boolean;
 }
@@ -232,6 +242,12 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Settings of the index option desk for one portfolio' })
   setIndexDesk(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: IndexDeskDto) {
     return this.paperService.setIndexDesk(req.user.sub, id, dto);
+  }
+
+  @Patch('accounts/:id/comeback-desk')
+  @ApiOperation({ summary: 'Set how the breakout desk buys and protects for this portfolio' })
+  setComeBackDesk(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: ComeBackDeskDto) {
+    return this.paperService.setComeBackDesk(req.user.sub, id, dto);
   }
 
   @Get('accounts/:id/waiting')

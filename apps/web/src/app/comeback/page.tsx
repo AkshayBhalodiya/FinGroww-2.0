@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ComeBackIndexDto, ComeBackLeg, ComeBackScanDto, ComeBackSide, SetupDirection } from '@atp/types';
+import { ComeBackDeskSettings, ComeBackIndexDto, ComeBackLeg, ComeBackScanDto, ComeBackSide, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
+import { Approvals } from '../../components/Approvals';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { Book, loadBook } from '../../lib/book';
@@ -12,10 +13,10 @@ import { inPeriod, stats } from '../../lib/performance';
 
 const SOURCE = 'ComeBack';
 const BUDGET_KEY = 'atp_comeback_budget';
-type Tab = 'DESK' | 'LOG' | 'HISTORY' | 'RULES';
+type Tab = 'DESK' | 'LOG' | 'HISTORY' | 'SETTINGS' | 'RULES';
 type Strategy = 'orb' | 'range' | 'manual';
 
-const TABS: Array<[Tab, string]> = [['DESK', 'Live desk'], ['LOG', 'Scan log'], ['HISTORY', 'Trade history'], ['RULES', 'Rules']];
+const TABS: Array<[Tab, string]> = [['DESK', 'Live desk'], ['LOG', 'Scan log'], ['HISTORY', 'Trade history'], ['SETTINGS', 'Settings'], ['RULES', 'Rules']];
 const TIER = { A: 'also past the 5-day level', B: "also past the previous day's level", C: 'opening range only' } as const;
 const SIDE = { CE: 'Call (CE)', PE: 'Put (PE)' } as const;
 
@@ -64,6 +65,58 @@ function Table({ columns, empty, children }: { columns: Array<[string, boolean?]
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
 const level = (n: number | null | undefined) => (n === null || n === undefined ? '—' : fmt2(n));
+
+const MODES: Array<[ComeBackDeskSettings['mode'], string]> = [['MANUAL', 'I place each buy'], ['ASK', 'Ask me, then buy'], ['AUTO', 'Buy automatically']];
+const MODE_NOTE = { MANUAL: 'You place each buy yourself', ASK: 'The server asks before it buys', AUTO: 'The server buys live signals' };
+const NUMBERS: Array<['budget' | 'capitalCap' | 'maxSignalsPerDay' | 'dailyLossLimit', string]> = [
+  ['budget', 'Budget per automatic signal (₹)'],
+  ['capitalCap', 'Capital cap (₹, 0 = none)'],
+  ['maxSignalsPerDay', 'Most signals a day'],
+  ['dailyLossLimit', "Stop after today's loss of (₹, 0 = never)"],
+];
+
+function DeskSettings({ saved, busy, onSave }: { saved: ComeBackDeskSettings; busy: boolean; onSave: (next: ComeBackDeskSettings) => void }) {
+  const [draft, setDraft] = useState(saved);
+  const field = { ...button, width: 230 };
+  const check = { display: 'inline-flex', alignItems: 'center', gap: 6 } as const;
+  return (
+    <Card title="Desk settings" subtitle="For this portfolio. No real orders are sent.">
+      <form style={{ display: 'grid', gap: 14, fontSize: '0.8125rem' }} onSubmit={(e) => { e.preventDefault(); onSave(draft); }}>
+        <label style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>Buying
+          <select style={field} value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as ComeBackDeskSettings['mode'] })}>
+            {MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <div style={row}>
+          {NUMBERS.map(([key, label]) => (
+            <label key={key} style={{ display: 'grid', gap: 4 }}>{label}
+              <input type="number" min={0} style={field} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} />
+            </label>
+          ))}
+        </div>
+        <div style={row}>
+          {['NIFTY', 'BANKNIFTY'].map((name) => (
+            <label key={name} style={check}>
+              <input
+                type="checkbox"
+                checked={draft.indices.includes(name)}
+                onChange={(e) => setDraft({ ...draft, indices: e.target.checked ? [...draft.indices, name] : draft.indices.filter((i) => i !== name) })}
+              />
+              {name}
+            </label>
+          ))}
+          <label style={check}>
+            <input type="checkbox" checked={draft.moveToCost} onChange={(e) => setDraft({ ...draft, moveToCost: e.target.checked })} />
+            Move to cost
+          </label>
+        </div>
+        <div style={muted}>Move to cost: when one leg is sold at its target, the stop-loss of the other legs that are in profit moves up to their buy price. It also covers buys you place yourself here.</div>
+        <div><button type="submit" style={button} disabled={busy}>Save settings</button></div>
+        <div style={muted}>Automatic and ask-first buying check for signals every 3 minutes, on live NSE prices only and within 10 minutes of the bar closing. The daily loss limit counts trades already closed, not open ones. &ldquo;Stop all auto buying&rdquo; on AI Radar stops them too.</div>
+      </form>
+    </Card>
+  );
+}
 
 /** The strategy a buy on this side belongs to right now. */
 const strategyFor = (index: ComeBackIndexDto, side: ComeBackSide): Strategy =>
@@ -202,7 +255,23 @@ export default function ComeBackPage() {
     }
   }
 
+  async function run(action: () => Promise<string>) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const done = await action();
+      await load();
+      setMessage(done);
+    } catch (err) {
+      setMessage(`Error: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loading) return <LoadingState label="Loading ComeBack" />;
+
+  const mode = book?.account.comeBackDesk?.mode ?? 'MANUAL';
 
   const orders = book?.orders ?? [];
   const sourceOf = (symbol: string) => orders.find((o) => o.symbol === symbol && o.side === 'BUY' && o.status === 'FILLED')?.source;
@@ -252,10 +321,10 @@ export default function ComeBackPage() {
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; ComeBack</div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>ComeBack</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            NIFTY and BANKNIFTY option buys on breakouts and range moves · No new signal after 14:30 IST · You place each buy yourself
+            NIFTY and BANKNIFTY option buys on breakouts and range moves · No new signal after 14:30 IST · {MODE_NOTE[mode]}
           </div>
         </div>
-        <label style={{ ...row, fontSize: '0.8125rem' }}>Budget per signal (₹)
+        <label style={{ ...row, fontSize: '0.8125rem' }}>Budget for your buys (₹)
           <input
             type="number"
             min={1000}
@@ -292,6 +361,7 @@ export default function ComeBackPage() {
 
       {tab === 'DESK' && (
         <>
+          {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 16 }}>
             {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} budget={budget} busy={busy || !book} onBuy={(side, legs) => void buy(index, side, legs)} />)}
           </div>
@@ -352,8 +422,20 @@ export default function ComeBackPage() {
         </>
       )}
 
+      {tab === 'SETTINGS' && book?.account.comeBackDesk && (
+        <DeskSettings
+          key={book.account.id}
+          saved={book.account.comeBackDesk}
+          busy={busy}
+          onSave={(next) => void run(async () => {
+            await apiClient.setComeBackDesk(book.account.id, next);
+            return 'Desk settings saved.';
+          })}
+        />
+      )}
+
       {tab === 'RULES' && (
-        <Card title="How a signal is picked" subtitle="Fixed rules; only the budget can be changed">
+        <Card title="How a signal is picked" subtitle="The signal rules are fixed; buying is set in Settings">
           <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6, fontSize: '0.8125rem' }}>
             <li>Signals come from closed 5-minute bars. The opening range is 09:15–09:30 IST.</li>
             <li>Breakout: a close above the opening range is a call signal, below it a put signal. Grade A also clears the 5-day level, grade B the previous day's, grade C neither.</li>
@@ -361,7 +443,7 @@ export default function ComeBackPage() {
             <li>Three legs: one strike in the money, at the money and one strike out. Each gets a third of the budget, in whole lots.</li>
             <li>Stop-loss is 15% below the option price; the target is 30% above it. The stop-loss trails.</li>
             <li>No new signal after 14:30 IST. From 15:15 IST the server sells what was bought here and takes no new desk buy. A contract you also bought elsewhere is sold whole.</li>
-            <li>Nothing is bought without your click.</li>
+            <li>{MODE_NOTE[mode]}. An automatic signal is bought once a day for each index, strategy and side, and not while that index has an open desk position.</li>
           </ul>
         </Card>
       )}

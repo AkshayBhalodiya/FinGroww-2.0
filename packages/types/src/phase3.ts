@@ -15,6 +15,7 @@ export interface PaperAccountDto {
   /** Percent either side of the entry, for RANGE. */
   priceWaitBand?: number;
   indexDesk?: IndexDeskSettings;
+  comeBackDesk?: ComeBackDeskSettings;
   id: string;
   name: string;
   initialBalance: number;
@@ -177,6 +178,21 @@ export interface AutoTradeResult {
   exits: { checked: number; updatedStops: number; closed: number };
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
+}
+
+/** The breakout desk's own switches. Zero means no limit for capitalCap and dailyLossLimit. */
+export interface ComeBackDeskSettings {
+  /** MANUAL: the owner places each buy. ASK: each leg waits for approval. AUTO: bought at once. */
+  mode: 'MANUAL' | 'ASK' | 'AUTO';
+  /** Shared equally between the three legs of a signal. */
+  budget: number;
+  capitalCap: number;
+  maxSignalsPerDay: number;
+  /** No more automatic buying once today's closed desk trades have lost this much. */
+  dailyLossLimit: number;
+  /** When a leg is sold at its target, the stop of the others in profit moves up to their buy price. */
+  moveToCost: boolean;
+  indices: string[];
 }
 
 /** The index option desk's own switches. Zero means no limit for capitalCap and lossStop. */

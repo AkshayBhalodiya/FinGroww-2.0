@@ -37,6 +37,7 @@ export class PaperExitMonitor implements OnModuleInit, OnModuleDestroy {
     try {
       await this.paper.sweepAutoTrades();
       await this.paper.sweepIndexDesk();
+      await this.paper.sweepComeBackDesk();
     } catch (err) {
       this.logger.warn(`server auto-trade failed: ${(err as Error).message}`);
     } finally {
