@@ -6,7 +6,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 
 | Status | Area | Sub-sections / capabilities to compare |
 |---|---|---|
-| [~] | Dashboard | index strip, balance/invested/P&L cards, recent orders, portfolios, movers |
+| [~] | Dashboard | index strip, balance/invested/P&L cards, recent orders with where each came from and last price for shares and contracts, portfolios, share movers; top gainers and losers list shares only, not option or future contracts; contract orders show no day change |
 | [~] | Markets | shares and NIFTY / BANKNIFTY contracts views; contract list has futures plus calls and puts 5 strikes each side of the money, type filters, strike search, lot sizes, ticket with stop-loss and target; checked in the browser on a temporary database with the market closed, so no contract fill was seen there; no last price or change columns; BSE and commodity (MCX) contracts not available |
 | [~] | Option chain | indices and F&O stocks, expiry, 5 to 20 strikes, spot/ATM/PCR/max pain, strike or CE/PE filter, chart link, ticket with lots, MIS/NRML and editable stop-loss and target; checked in the browser with the market closed, so no option fill was seen there; NIFTYNXT50 and BSE indices not offered; symbols the data source does not know still get a model-derived chain |
 | [~] | Performance | period, strategy and one or all portfolios; net, gross, charges, today, week, win rate, profit factor, expectancy, drawdown, best and worst, holding time; running P&L curve; results by week, entry time, exit reason and strategy; winners, losers and recent trades; checked in the browser on seeded trades; CSV/Excel download not tried; no open mark-to-market, R multiple or per-strategy capital |

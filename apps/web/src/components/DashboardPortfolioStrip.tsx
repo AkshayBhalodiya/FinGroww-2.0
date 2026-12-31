@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Activity, Briefcase, TrendingUp, Wallet } from 'lucide-react';
-import { PaperAccountDto, PaperOrderDto, PaperPositionDto } from '@atp/types';
+import { PaperAccountDto, PaperOrderDto, PaperPositionDto, paperSymbolLabel } from '@atp/types';
 import { Card } from './ui/Primitives';
 import { useLiveMarket } from './AppShell';
 import { apiClient } from '../lib/api';
@@ -19,11 +19,11 @@ interface AccountData {
   orders: PaperOrderDto[];
 }
 
-function getSourceBadge(o: PaperOrderDto): { label: string; color: string; bg: string } {
-  const strat = (o.why?.strategy ?? '').toUpperCase();
-  if (strat.includes('ZTH')) return { label: 'AI - ZTH', color: '#c084fc', bg: 'rgba(192,132,252,0.14)' };
-  if (o.why) return { label: 'AI Radar', color: '#60a5fa', bg: 'rgba(96,165,250,0.14)' };
-  return { label: 'Manual', color: 'var(--text-secondary)', bg: 'var(--bg-elevated)' };
+// The server names where each order came from.
+function sourceColor(source: string): { color: string; bg: string } {
+  if (source === 'Manual') return { color: 'var(--text-secondary)', bg: 'var(--bg-elevated)' };
+  if (source.includes('ZTH')) return { color: '#c084fc', bg: 'rgba(192,132,252,0.14)' };
+  return { color: '#60a5fa', bg: 'rgba(96,165,250,0.14)' };
 }
 
 export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.ReactNode }) {
@@ -32,6 +32,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
   const [activeId, setActiveId] = useState<string>('');
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [byAccount, setByAccount] = useState<Record<string, AccountData>>({});
+  const [quotes, setQuotes] = useState<Record<string, number>>({});
 
   const load = useCallback(async (overrideId?: string) => {
     try {
@@ -71,6 +72,22 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
     }
     return map;
   }, [overview]);
+
+  // Contracts are not in the share snapshot, so their listed orders are quoted one by one.
+  const unquoted = [...new Set(orders.map((o) => o.symbol))].filter((s) => s.includes('-') && !ltpMap.has(s.toUpperCase())).join(',');
+  useEffect(() => {
+    if (!unquoted) return;
+    const fetchQuotes = () =>
+      unquoted.split(',').forEach((symbol) => {
+        apiClient
+          .getPaperQuote(symbol)
+          .then((res) => setQuotes((q) => ({ ...q, [symbol]: res.data.price })))
+          .catch(() => {});
+      });
+    fetchQuotes();
+    const timer = setInterval(fetchQuotes, 15_000);
+    return () => clearInterval(timer);
+  }, [unquoted]);
 
   const primary = accounts.find((a) => a.id === activeId) ?? accounts[0] ?? null;
 
@@ -194,9 +211,10 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                   </thead>
                   <tbody>
                     {orders.map((o) => {
-                      const badge = getSourceBadge(o);
-                      const baseSym = o.symbol.split('-')[0].toUpperCase();
-                      const quote = ltpMap.get(baseSym);
+                      const source = o.source ?? 'Manual';
+                      const badge = sourceColor(source);
+                      const quote = ltpMap.get(o.symbol.toUpperCase());
+                      const contractPrice = quote ? undefined : quotes[o.symbol];
                       const isCancelled = o.status === 'CANCELLED' || o.status === 'REJECTED';
                       return (
                         <tr key={o.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
@@ -206,11 +224,14 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                           </td>
                           <td style={{ padding: 8 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <span style={{ fontWeight: 500 }}>{o.symbol}</span>
+                              <span style={{ fontWeight: 500 }}>{paperSymbolLabel(o.symbol)}</span>
                               <span style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4, backgroundColor: badge.bg, color: badge.color }}>
-                                {badge.label}
+                                {source}
                               </span>
                             </div>
+                            {contractPrice !== undefined && (
+                              <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2 }}>LTP ₹{fmt2(contractPrice)}</div>
+                            )}
                             {quote && (
                               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2 }}>
                                 LTP ₹{fmt2(quote.lastPrice)}{' '}
