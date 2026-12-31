@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import type { PaperAccountDto, PaperClosedTradeDto, PaperOrderDto } from '@atp/types';
+import type { PaperOrderDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
 import { dayPnl } from '../../lib/day-pnl';
 import { downloadTable } from '../../lib/download';
-import { HoldingRow, holdingRows } from '../../lib/holdings';
+import type { HoldingRow } from '../../lib/holdings';
+import { Book, loadBook } from '../../lib/book';
 import { Period, inPeriod, stats } from '../../lib/performance';
 
 type Tab = 'WAITING' | 'OPEN' | 'TRADES';
@@ -74,27 +75,6 @@ function Table({ columns, empty, children }: { columns: Array<[string, boolean?]
       </table>
     </div>
   );
-}
-
-interface Book {
-  account: PaperAccountDto;
-  rows: HoldingRow[];
-  orders: PaperOrderDto[];
-  closed: PaperClosedTradeDto[];
-}
-
-async function loadBook(account: PaperAccountDto): Promise<Book> {
-  const [positions, orders, performance] = await Promise.all([
-    apiClient.listPaperPositions(account.id),
-    apiClient.listPaperOrders(account.id),
-    apiClient.getPaperPerformance(account.id),
-  ]);
-  const unpriced = positions.data.filter((p) => p.quantity > 0 && p.lastPrice === undefined);
-  const quotes = await Promise.all(
-    unpriced.map((p) => apiClient.getPaperQuote(p.symbol).then((r) => [p.symbol, r.data.price] as const).catch(() => null)),
-  );
-  const prices = new Map(quotes.filter((q): q is readonly [string, number] => q !== null));
-  return { account, orders: orders.data, closed: performance.data.trades, rows: holdingRows(positions.data, orders.data, (s) => prices.get(s)) };
 }
 
 export default function OrdersPage() {
