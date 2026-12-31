@@ -60,7 +60,7 @@ describe('PaperTradingService', () => {
 
     const result = await service.listAccounts(userId.toString());
 
-    expect(mockAccountModel.find).toHaveBeenCalledWith({ userId });
+    expect(mockAccountModel.find).toHaveBeenCalledWith({ userId, deletedAt: null });
     expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
     expect(result).toEqual([
       expect.objectContaining({

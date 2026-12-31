@@ -115,6 +115,12 @@ export class PaperTradingController {
     return this.paperService.addFunds(req.user.sub, id, dto.amount);
   }
 
+  @Delete('accounts/:id')
+  @ApiOperation({ summary: 'Remove an empty simulated portfolio' })
+  deleteAccount(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.deleteAccount(req.user.sub, id);
+  }
+
   @Get('accounts/:id/reconcile')
   @ApiOperation({ summary: 'Check that virtual cash equals initial balance plus every ledger entry' })
   reconcile(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {

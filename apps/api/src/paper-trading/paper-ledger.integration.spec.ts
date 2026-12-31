@@ -349,6 +349,27 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(buys.filter((o) => o.stopLoss || o.targetPrice)).toEqual([]);
   });
 
+  it('removes an empty portfolio but never one holding something, or the last one', async () => {
+    const keep = await newAccount();
+    await expect(service.deleteAccount(userId, keep.id)).rejects.toThrow('only portfolio');
+
+    const extra = await newAccount();
+    await buy(extra.id, 'del-buy-000001', 1);
+    await expect(service.deleteAccount(userId, extra.id)).rejects.toThrow('Sell the open positions');
+    await expect(service.deleteAccount('6b35c6f4d43eff7b83a699c7', extra.id)).rejects.toThrow('Access denied');
+
+    await service.submitOrder(userId, {
+      accountId: extra.id, symbol: 'RELIANCE', side: SetupDirection.SELL, orderType: 'MARKET',
+      quantity: 1, requestedPrice: 1000, clientOrderId: 'del-sell-000001', exitReason: 'MANUAL',
+    });
+    await service.deleteAccount(userId, extra.id);
+
+    expect((await service.listAccounts(userId)).map((a) => a.id)).toEqual([keep.id]);
+    await expect(buy(extra.id, 'del-buy-000002', 1)).rejects.toThrow('not found');
+    // History stays.
+    expect(await orderModel.countDocuments({ accountId: new Types.ObjectId(extra.id) })).toBe(2);
+  });
+
   it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {
     const account = await newAccount(100000);
     await buy(account.id, 'funds-1');

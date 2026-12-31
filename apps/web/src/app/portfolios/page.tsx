@@ -37,6 +37,7 @@ export default function PortfoliosPage() {
   const [name, setName] = useState('');
   const [cash, setCash] = useState(1_000_000);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -152,11 +153,25 @@ export default function PortfoliosPage() {
                       <button type="submit" disabled={busy} style={button}>Save</button>
                       <button type="button" style={button} onClick={() => setEditing(null)}>Cancel</button>
                     </form>
+                  ) : deleting === account.id ? (
+                    <div style={{ ...row, marginTop: 12 }}>
+                      <span>Delete {account.name}? It leaves your lists and cannot be brought back.</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        style={{ ...button, color: 'var(--bearish)' }}
+                        onClick={() => void run(async () => { await apiClient.deletePaperAccount(account.id); }).then(() => setDeleting(null))}
+                      >
+                        Delete
+                      </button>
+                      <button type="button" style={button} onClick={() => setDeleting(null)}>Keep</button>
+                    </div>
                   ) : (
                     <div style={{ ...row, marginTop: 12 }}>
                       <Link href="/holdings" style={button} onClick={() => activate(account.id)}>Open holdings</Link>
                       {!active && <button type="button" style={button} onClick={() => activate(account.id)}>Set active</button>}
                       <button type="button" style={button} onClick={() => setEditing({ id: account.id, name: account.name })}>Rename</button>
+                      {books.length > 1 && <button type="button" style={button} onClick={() => setDeleting(account.id)}>Delete</button>}
                     </div>
                   )}
                 </div>

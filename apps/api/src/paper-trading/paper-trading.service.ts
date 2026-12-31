@@ -297,7 +297,7 @@ export class PaperTradingService {
       throw new NotFoundException({ code: 'PAPER_ACCOUNT_NOT_FOUND', message: 'Paper account not found' });
     }
     const doc = await this.accountModel.findById(id);
-    if (!doc) {
+    if (!doc || doc.deletedAt) {
       throw new NotFoundException({ code: 'PAPER_ACCOUNT_NOT_FOUND', message: 'Paper account not found' });
     }
     if (doc.userId.toString() !== userId) {
@@ -359,6 +359,20 @@ export class PaperTradingService {
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
   }
 
+  /** Hides an empty portfolio. Orders and ledger stay for the record. */
+  async deleteAccount(userId: string, accountId: string): Promise<void> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const refuse = (message: string) => new ConflictException({ code: 'PAPER_ACCOUNT_IN_USE', message });
+    if ((await this.listPositions(userId, accountId)).some((p) => p.quantity > 0)) {
+      throw refuse('Sell the open positions before deleting this portfolio');
+    }
+    if (await this.orderModel.exists({ accountId: account._id, status: 'PENDING' })) {
+      throw refuse('Cancel the waiting orders before deleting this portfolio');
+    }
+    if ((await this.listAccounts(userId)).length <= 1) throw refuse('This is your only portfolio; create another first');
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { deletedAt: new Date() } });
+  }
+
   /** More virtual cash. It raises the starting balance too, so it never shows up as profit. */
   async addFunds(userId: string, accountId: string, amount: number): Promise<PaperAccountDto> {
     const account = await this.getOwnedAccount(userId, accountId);
@@ -369,7 +383,7 @@ export class PaperTradingService {
 
   async listAccounts(userId: string): Promise<PaperAccountDto[]> {
     const docs = await this.accountModel
-      .find({ userId: new Types.ObjectId(userId) })
+      .find({ userId: new Types.ObjectId(userId), deletedAt: null })
       .sort({ createdAt: -1 });
     return docs.map((doc) => this.toAccountDto(doc));
   }

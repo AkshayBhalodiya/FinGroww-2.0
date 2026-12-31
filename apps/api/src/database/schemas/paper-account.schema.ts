@@ -36,6 +36,10 @@ export class PaperAccount {
   /** BALANCE: size by available cash (25% per trade). RISK: also limit by the risk-per-trade setting. */
   @Prop({ type: String, enum: ['BALANCE', 'RISK'], default: 'BALANCE' })
   autoSizing?: 'BALANCE' | 'RISK';
+
+  /** Set when the owner removes the portfolio; its orders and ledger are kept. */
+  @Prop()
+  deletedAt?: Date;
 }
 
 export const PaperAccountSchema = SchemaFactory.createForClass(PaperAccount);

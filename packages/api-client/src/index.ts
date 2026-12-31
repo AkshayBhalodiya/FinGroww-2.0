@@ -659,6 +659,9 @@ export class AtpApiClient {
   listPaperPositions(accountId: string): Promise<ApiSuccessResponse<PaperPositionDto[]>> {
     return this.request(`/api/v1/paper/positions?accountId=${encodeURIComponent(accountId)}`);
   }
+  deletePaperAccount(accountId: string): Promise<ApiSuccessResponse<void>> {
+    return this.request(`/api/v1/paper/accounts/${accountId}`, { method: 'DELETE' });
+  }
   setPaperLevels(accountId: string, symbol: string, stopLoss: number | null, targetPrice: number | null): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/levels`, {
       method: 'PATCH',
