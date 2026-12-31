@@ -1555,14 +1555,16 @@ export class PaperTradingService {
     const ids = orders.map((o) => setupIdOf(o.clientOrderId)).filter((id): id is string => Boolean(id && Types.ObjectId.isValid(id)));
     const setups = ids.length && this.setupModel ? await this.setupModel.find({ _id: { $in: ids } }, { strategyType: 1 }) : [];
     const strategies = new Map(setups.map((s) => [String(s._id), s.strategyType]));
+    // A waiting limit order trades later than it was placed, so fills are ordered by when they traded.
+    const tradedAt = (o: PaperOrderDocument) => o.filledAt ?? (o as unknown as { createdAt: Date }).createdAt;
     return summarisePerformance(
-      orders.map((o) => ({
+      [...orders].sort((a, b) => tradedAt(a).getTime() - tradedAt(b).getTime()).map((o) => ({
         symbol: o.symbol,
         side: o.side === SetupDirection.BUY ? 'BUY' : 'SELL',
         quantity: o.quantity,
         price: o.fillPrice ?? o.requestedPrice,
         charges: o.charges,
-        filledAt: ((o as unknown as { updatedAt?: Date }).updatedAt ?? o.createdAt).toISOString(),
+        filledAt: tradedAt(o).toISOString(),
         exitReason: o.exitReason,
         origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
         strategy: LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ?? strategies.get(setupIdOf(o.clientOrderId) ?? ''),

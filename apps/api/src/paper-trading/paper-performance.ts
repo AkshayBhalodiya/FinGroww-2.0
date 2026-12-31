@@ -1,4 +1,5 @@
-import type { PaperPerformanceDto, PaperPerformanceGroupDto, PaperPerformanceSummaryDto } from '@atp/types';
+import type { PaperClosedTradeDto, PaperPerformanceDto, PaperPerformanceGroupDto, PaperPerformanceSummaryDto } from '@atp/types';
+import { investedValue } from './derivatives';
 
 /** One filled paper order, oldest first. */
 export interface PerformanceFill {
@@ -14,15 +15,7 @@ export interface PerformanceFill {
 }
 
 /** A sell matched against the average cost of the position it reduced. */
-interface ClosedTrade {
-  netPnl: number;
-  charges: number;
-  closedAt: string;
-  instrument: string;
-  origin: string;
-  strategy: string;
-  exit: string;
-}
+type ClosedTrade = PaperClosedTradeDto;
 
 interface OpenPosition {
   quantity: number;
@@ -30,6 +23,7 @@ interface OpenPosition {
   buyCharges: number;
   origin: string;
   strategy: string;
+  openedAt: string;
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -56,7 +50,7 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
     if (fill.side === 'BUY') {
       const origin = fill.origin === 'AUTO' ? 'Auto-trade' : 'Manual';
       // Adding to a position keeps the label of the order that opened it.
-      const position = held ?? { quantity: 0, cost: 0, buyCharges: 0, origin, strategy: fill.strategy ?? origin };
+      const position = held ?? { quantity: 0, cost: 0, buyCharges: 0, origin, strategy: fill.strategy ?? origin, openedAt: fill.filledAt };
       position.quantity += fill.quantity;
       position.cost += fill.price * fill.quantity;
       position.buyCharges += fill.charges;
@@ -69,7 +63,15 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
     const cost = held.cost * share;
     const buyCharges = held.buyCharges * share;
     const charges = buyCharges + fill.charges;
+    const entryPrice = cost / quantity;
     closed.push({
+      symbol: fill.symbol,
+      quantity,
+      entryPrice: round2(entryPrice),
+      exitPrice: fill.price,
+      invested: investedValue(fill.symbol, quantity, entryPrice),
+      grossPnl: round2(fill.price * quantity - cost),
+      openedAt: held.openedAt,
       netPnl: round2(fill.price * quantity - cost - charges),
       charges: round2(charges),
       closedAt: fill.filledAt,
@@ -133,6 +135,7 @@ export function summarisePerformance(fills: PerformanceFill[], initialBalance: n
     maxDrawdown,
     maxDrawdownPercent: initialBalance > 0 ? round2((maxDrawdown / initialBalance) * 100) : 0,
     equityCurve,
+    trades,
     byStrategy: groupBy(trades, 'strategy'),
     byOrigin: groupBy(trades, 'origin'),
     byInstrument: groupBy(trades, 'instrument'),

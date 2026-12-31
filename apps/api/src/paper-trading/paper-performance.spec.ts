@@ -48,3 +48,32 @@ describe('summarisePerformance', () => {
     expect(r.byExit.map((g) => g.key).sort()).toEqual(['Closed by you', 'Target booked']);
   });
 });
+
+describe('closed trade rows', () => {
+  it('lists each exit with its share of the entry, when it was opened and what it earned', () => {
+    const r = summarisePerformance(
+      [
+        fill('BUY', 100, 10, { charges: 10, filledAt: '2026-01-01T04:00:00.000Z' }),
+        fill('SELL', 110, 5, { charges: 2, filledAt: '2026-01-01T05:00:00.000Z' }),
+        fill('SELL', 90, 5, { charges: 2, filledAt: '2026-01-01T06:00:00.000Z' }),
+      ],
+      100000,
+    );
+    expect(r.trades).toHaveLength(2);
+    expect(r.trades[0]).toMatchObject({
+      symbol: 'TCS',
+      quantity: 5,
+      entryPrice: 100,
+      exitPrice: 110,
+      invested: 500,
+      charges: 7,
+      grossPnl: 50,
+      netPnl: 43,
+      openedAt: '2026-01-01T04:00:00.000Z',
+      closedAt: '2026-01-01T05:00:00.000Z',
+      origin: 'Manual',
+      exit: 'Sold by you',
+    });
+    expect(r.trades[1]).toMatchObject({ charges: 7, netPnl: -57 });
+  });
+});
