@@ -95,6 +95,36 @@ import {
   WatchlistDto,
 } from '@atp/types';
 
+export interface RejectionTotals {
+  total: number;
+  savedLoss: number;
+  missedWinner: number;
+  neutral: number;
+  pending: number;
+  noData: number;
+  accuracyPercent: number | null;
+  savedR: number;
+  missedR: number;
+  netR: number;
+}
+
+/** A setup the scanner refused, and what the candles after it did. */
+export interface RejectionItem {
+  symbol: string;
+  service: 'DIRECTIONAL' | 'SWING' | 'POSITIONAL';
+  gate: string;
+  reason: string;
+  direction: 'BUY' | 'SELL';
+  entry: number;
+  stop: number;
+  target: number;
+  at: string;
+  verdict: 'SAVED_LOSS' | 'MISSED_WINNER' | 'NEUTRAL' | 'PENDING' | 'NO_DATA';
+  r: number;
+  exit: number | null;
+  exitAt: string | null;
+}
+
 export class ApiClientError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
@@ -377,20 +407,16 @@ export class AtpApiClient {
   }>> {
     return this.request('/api/v1/setups/radar-monitor');
   }
-  getRejectionBacktrack(): Promise<ApiSuccessResponse<{
-    totalEvaluated: number;
-    savedCount: number;
-    missedCount: number;
-    filterAccuracyPercent: number;
-    savedR: number;
-    missedR: number;
-    netIfTakenR: number;
-    verdict: string;
-    byGate: Array<{ gate: string; total: number; saved: number; missed: number; netR: number; accuracyPercent: number }>;
-    items: Array<{ symbol: string; gate: string; reason: string; at: string; verdict: string; simulatedR: number }>;
+  getRejectionBacktrack(days = 30): Promise<ApiSuccessResponse<{
+    days: number;
+    summary: RejectionTotals;
+    byService: Array<RejectionTotals & { name: string }>;
+    byGate: Array<RejectionTotals & { name: string }>;
+    byDay: Array<RejectionTotals & { name: string }>;
+    items: RejectionItem[];
     timestamp: string;
   }>> {
-    return this.request('/api/v1/setups/rejection-backtrack');
+    return this.request(`/api/v1/setups/rejection-backtrack?days=${days}`);
   }
   scanLiveSetups(): Promise<ApiSuccessResponse<{ scanned: number; candidatesFound?: number; rejectedLowProb?: number; found: number; buyCount: number; sellCount: number; swingCount?: number }>> {
     return this.request('/api/v1/setups/scan-live', { method: 'POST' });

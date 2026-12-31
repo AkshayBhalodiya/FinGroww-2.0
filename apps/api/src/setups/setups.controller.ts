@@ -65,9 +65,9 @@ export class SetupsController {
 
   @Get('setups/rejection-backtrack')
   @UseGuards(OptionalJwtAuthGuard)
-  @ApiOperation({ summary: 'Backtrack rejected AI signals against subsequent market bars' })
-  getRejectionBacktrack() {
-    return this.setupsService.backtrackRejections();
+  @ApiOperation({ summary: 'Replay the setups the scanner refused against the daily bars that followed' })
+  getRejectionBacktrack(@Query('days') days?: string) {
+    return this.setupsService.rejectionReport(Number(days ?? 30));
   }
 
   @Get('setups/zth/scan')

@@ -19,7 +19,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [~] | Multi-strategy options | capital pool, per-strategy on/off, manual/auto |
 | [~] | Charts | stocks and indices with search, five ranges, 1m to 1d, candles/Heikin-Ashi/line/area, EMA, VWAP, Supertrend, RSI, MACD, 20-bar levels, drawn price levels, readings with stop and target, paper order ticket with holding and exit; no option or future candles, trendline or Fibonacci tools, 3m bars or forming bar |
 | [~] | Long-term picks | F&O stocks ranked on up to three years of daily prices, filters, stock sheet, SIP calculator, paper buy and own holdings and P&L; no company fundamentals, fair value, price targets, market-cap bands, news inside the page, track record of past picks or settings |
-| [~] | Reports | daily and weekly rejection backtracking, run now |
+| [x] | Reports | scanner rejections stored with their levels and replayed on later daily candles: by day, scan and gate, each rejection, CSV and Markdown. No scheduled run or ZTH/ComeBack rejections |
 | [~] | Portfolios | create with starting cash, rename, switch |
 | [~] | Alerts | Telegram, email, push, sound, per-event switches |
 | [~] | Live trading | readiness checks, order preview, live orders, limits |

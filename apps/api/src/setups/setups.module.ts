@@ -1,3 +1,4 @@
+import { RadarRejection, RadarRejectionSchema } from '../database/schemas/radar-rejection.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Setup, SetupSchema } from '../database/schemas/setup.schema';
@@ -27,6 +28,7 @@ import { RiskModule } from '../risk/risk.module';
     MessagingModule,
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },
+      { name: RadarRejection.name, schema: RadarRejectionSchema },
       { name: Setup.name, schema: SetupSchema },
       { name: SetupEvent.name, schema: SetupEventSchema },
       { name: AppliedSetup.name, schema: AppliedSetupSchema },

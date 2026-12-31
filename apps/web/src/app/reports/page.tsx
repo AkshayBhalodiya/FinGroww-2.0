@@ -1,182 +1,248 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Card, LoadingState } from '../../components/ui/Primitives';
+import { useCallback, useEffect, useState } from 'react';
+import { RejectionItem, RejectionTotals } from '@atp/api-client';
+import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
+import { downloadTable } from '../../lib/download';
+
+type Report = Awaited<ReturnType<typeof apiClient.getRejectionBacktrack>>['data'];
+type Group = Report['byGate'][number];
+type Verdict = RejectionItem['verdict'];
+
+const PERIODS: Array<[number, string]> = [[1, 'Last 24 hours'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+const SERVICE: Record<string, string> = { DIRECTIONAL: 'Directional', SWING: 'Swing', POSITIONAL: 'Positional' };
+const VERDICT: Record<Verdict, [string, string]> = {
+  SAVED_LOSS: ['Saved a loss', 'var(--bullish)'],
+  MISSED_WINNER: ['Missed a winner', 'var(--warning)'],
+  NEUTRAL: ['Neither level', 'var(--text-secondary)'],
+  PENDING: ['Still running', 'var(--text-secondary)'],
+  NO_DATA: ['Awaiting candles', 'var(--text-muted)'],
+};
+const GATE: Record<string, string> = {
+  RSI_EXHAUSTED: 'RSI exhausted',
+  CLIMAX_EXTENDED: 'Move over-extended',
+  CHART_RESISTANCE_AHEAD: 'Level blocks target',
+  MACD_OPPOSING: 'MACD against',
+  LOW_VOLATILITY: 'Too quiet',
+  RR_BELOW_MIN: 'Reward below risk',
+  HISTORY_CHECK: 'Weak history',
+  OPTION_CONTRACT: 'No option contract',
+};
+
+const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rValue = (n: number) => `${n > 0 ? '+' : ''}${fmt2(n)}R`;
+const accuracy = (t: RejectionTotals) => (t.accuracyPercent === null ? '—' : `${fmt2(t.accuracyPercent)}%`);
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' });
+// Above zero the refused trades would have made money, so the filters cost us.
+const netTone = (n: number) => (n > 0 ? 'var(--warning)' : n < 0 ? 'var(--bullish)' : 'var(--text-primary)');
+
+const button = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
+const chip = (on: boolean) => ({ ...button, borderColor: on ? 'var(--border-strong)' : 'var(--border-subtle)', backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)' }) as const;
+const table = { width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' } as const;
+const line = { borderBottom: '1px solid var(--border-subtle)' } as const;
+const cell = (left = false) => ({ padding: 8, textAlign: left ? 'left' : 'right' }) as const;
+const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
+const row = { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } as const;
+
+function Tile({ label, value, note, color }: { label: string; value: string; note: string; color?: string }) {
+  return (
+    <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{label}</div>
+      <div style={{ fontSize: '1.375rem', fontWeight: 500, color }}>{value}</div>
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{note}</div>
+    </div>
+  );
+}
+
+function Table({ columns, children }: { columns: string[]; children: React.ReactNode }) {
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={table} className="tabular-nums">
+        <thead>
+          <tr style={{ ...line, color: 'var(--text-secondary)' }}>
+            {columns.map((c, i) => <th key={c} style={{ ...cell(i === 0), fontWeight: 500 }}>{c}</th>)}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function GroupTable({ first, groups, name }: { first: string; groups: Group[]; name: (key: string) => string }) {
+  return (
+    <Table columns={[first, 'Total', 'Saved', 'Missed', 'Neither', 'Open', 'Accuracy', 'Saved R', 'Missed R', 'Net if taken']}>
+      {groups.map((g) => (
+        <tr key={g.name} style={line}>
+          <td style={{ ...cell(true), fontWeight: 500 }}>{name(g.name)}</td>
+          <td style={cell()}>{g.total}</td>
+          <td style={cell()}>{g.savedLoss}</td>
+          <td style={cell()}>{g.missedWinner}</td>
+          <td style={cell()}>{g.neutral}</td>
+          <td style={cell()}>{g.pending + g.noData}</td>
+          <td style={cell()}>{accuracy(g)}</td>
+          <td style={cell()}>{fmt2(g.savedR)}R</td>
+          <td style={cell()}>{fmt2(g.missedR)}R</td>
+          <td style={{ ...cell(), color: netTone(g.netR) }}>{rValue(g.netR)}</td>
+        </tr>
+      ))}
+    </Table>
+  );
+}
+
+function markdown(report: Report) {
+  const s = report.summary;
+  const rows = (title: string, groups: Group[], name: (key: string) => string) => [
+    '', `## ${title}`, '| Name | Total | Saved | Missed | Accuracy | Net R |', '| --- | --- | --- | --- | --- | --- |',
+    ...groups.map((g) => `| ${name(g.name)} | ${g.total} | ${g.savedLoss} | ${g.missedWinner} | ${accuracy(g)} | ${rValue(g.netR)} |`),
+  ];
+  return [
+    `# Rejection report — last ${report.days} day(s)`,
+    `Generated ${when(report.timestamp)} IST`,
+    '',
+    `- Rejections: ${s.total} (${s.pending + s.noData} still open)`,
+    `- Accuracy: ${accuracy(s)} (${s.savedLoss} losses saved, ${s.missedWinner} winners missed)`,
+    `- Saved loss ${fmt2(s.savedR)}R, missed winners ${fmt2(s.missedR)}R, net if taken ${rValue(s.netR)}`,
+    ...rows('By scan', report.byService, (k) => SERVICE[k] ?? k),
+    ...rows('By gate', report.byGate, (k) => GATE[k] ?? k),
+    ...rows('By day', report.byDay, dayLabel),
+  ].join('\n');
+}
+
+function save(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8;' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function ReportsPage() {
-  const [tab, setTab] = useState<'DAILY' | 'WEEKLY'>('DAILY');
-  const [data, setData] = useState<Awaited<ReturnType<typeof apiClient.getRejectionBacktrack>>['data'] | null>(null);
+  const [days, setDays] = useState(30);
+  const [report, setReport] = useState<Report | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [service, setService] = useState('ALL');
+  const [verdict, setVerdict] = useState<Verdict | 'ALL'>('ALL');
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const res = await apiClient.getRejectionBacktrack();
-      setData(res.data);
-    } catch {
-      // ignore
+      setReport((await apiClient.getRejectionBacktrack(days)).data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not build the report');
     } finally {
       setLoading(false);
     }
-  }
+  }, [days]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
-  function onDownloadMarkdown() {
-    if (!data) return;
-    const lines = [
-      `# AI Reports — Rejection Backtracking (${tab})`,
-      `- Filter Accuracy: ${data.filterAccuracyPercent}% (${data.savedCount} saved · ${data.missedCount} missed)`,
-      `- Saved Loss: +${data.savedR}R | Missed Winners: ${data.missedR}R | Verdict: ${data.verdict}`,
-      '',
-      '## Gate-by-Gate Audit',
-      ...data.byGate.map((g) => `- ${g.gate}: ${g.total} evaluated, ${g.saved} saved, ${g.missed} missed (${g.accuracyPercent}% acc, ${g.netR}R)`),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ai-rejection-report-${tab.toLowerCase()}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const items = (report?.items ?? []).filter((i) => (service === 'ALL' || i.service === service) && (verdict === 'ALL' || i.verdict === verdict));
+
+  function downloadCsv() {
+    downloadTable(`rejections-${days}d`, 'csv', [
+      ['Rejected at', 'Symbol', 'Scan', 'Side', 'Gate', 'Reason', 'Entry', 'Stop', 'Target', 'Verdict', 'Exit', 'R'],
+      ...items.map((i) => [i.at, i.symbol, SERVICE[i.service], i.direction, GATE[i.gate] ?? i.gate, i.reason, i.entry, i.stop, i.target, VERDICT[i.verdict][0], i.exit ?? '', i.r]),
+    ]);
   }
 
+  const s = report?.summary;
+
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 20 }}>
+      <div style={{ ...row, justifyContent: 'space-between', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI Reports — Rejection Backtracking</h1>
-          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            Post-market backtracking across AI - Radar, AI - ZTH &amp; ComeBack (MANUAL &amp; TELEGRAM excluded)
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Rejection report</h1>
+          <div style={{ ...muted, color: 'var(--text-secondary)', marginTop: 4 }}>
+            Setups the scanner turned down, replayed on the daily candles that followed
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button
-            type="button"
-            onClick={onDownloadMarkdown}
-            disabled={!data}
-            style={{
-              height: 36,
-              padding: '0 14px',
-              borderRadius: 8,
-              border: '1px solid var(--border-subtle)',
-              backgroundColor: 'var(--bg-elevated)',
-              color: 'var(--text-primary)',
-              fontSize: '0.8125rem',
-            }}
-          >
-            View Markdown
-          </button>
-          <button
-            type="button"
-            onClick={() => void load()}
-            style={{
-              height: 36,
-              padding: '0 16px',
-              borderRadius: 8,
-              border: 'none',
-              backgroundColor: '#ededed',
-              color: '#141415',
-              fontWeight: 500,
-              fontSize: '0.875rem',
-            }}
-          >
-            Run Backtrack Now
-          </button>
+        <div style={row}>
+          <button type="button" style={button} disabled={!report?.summary.total} onClick={() => report && save(`rejections-${days}d.md`, markdown(report))}>Download Markdown</button>
+          <button type="button" style={button} disabled={!items.length} onClick={downloadCsv}>Download CSV</button>
+          <button type="button" style={button} disabled={loading} onClick={() => void load()}>Run again</button>
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8 }}>
-        {(['DAILY', 'WEEKLY'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            style={{
-              height: 32,
-              padding: '0 12px',
-              borderRadius: 8,
-              border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-              backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
-              color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
-              fontSize: '0.8125rem',
-            }}
-          >
-            {t === 'DAILY' ? 'Daily Report' : 'Weekly Combined'}
-          </button>
+      <div style={row}>
+        {PERIODS.map(([value, label]) => (
+          <button key={value} type="button" style={chip(days === value)} aria-pressed={days === value} onClick={() => setDays(value)}>{label}</button>
         ))}
       </div>
 
       {loading ? (
-        <LoadingState label="Running rejection backtrack" />
-      ) : data ? (
+        <LoadingState label="Replaying rejections" />
+      ) : error ? (
+        <ErrorState message={error} />
+      ) : !report || !s?.total ? (
+        <Card title="Nothing to replay yet">
+          <div style={muted}>No setup has been rejected in this period. Rejections are recorded every time the Radar scan runs, and can be judged from the next trading session.</div>
+        </Card>
+      ) : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
-            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Filter Accuracy</div>
-              <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4 }}>{data.filterAccuracyPercent}%</div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{data.savedCount} saved · {data.missedCount} missed</div>
-            </div>
-            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Saved Loss (R)</div>
-              <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--bullish)', marginTop: 4 }}>+{data.savedR}R</div>
-            </div>
-            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Missed Winners (R)</div>
-              <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--warning)', marginTop: 4 }}>{data.missedR}R</div>
-            </div>
-            <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Verdict</div>
-              <div style={{ fontSize: '1.375rem', fontWeight: 500, marginTop: 4, color: data.verdict === 'NET_SAVED' ? 'var(--bullish)' : 'var(--warning)' }}>
-                {data.verdict}
-              </div>
-            </div>
+            <Tile label="Rejection accuracy" value={accuracy(s)} note={`${s.savedLoss + s.missedWinner} of ${s.total} decided`} />
+            <Tile label="Loss avoided" value={`${fmt2(s.savedR)}R`} note={`${s.savedLoss} hit the stop`} />
+            <Tile label="Winners missed" value={`${fmt2(s.missedR)}R`} note={`${s.missedWinner} hit the target`} />
+            <Tile label="Net if all were taken" value={rValue(s.netR)} color={netTone(s.netR)} note={s.netR > 0 ? 'the filters cost more than they saved' : s.netR < 0 ? 'the filters saved money' : 'nothing gained or lost'} />
           </div>
 
-          <Card title={tab === 'WEEKLY' ? 'Weekly Combined Gate Audit (7-Day Rolling)' : 'Gate-by-Gate Audit'} subtitle={`${data.totalEvaluated} rejected signals evaluated`}>
-            {tab === 'WEEKLY' && (
-              <div style={{ padding: 12, marginBottom: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, fontSize: '0.8125rem' }} className="tabular-nums">
-                <span>Rolling Net Edge: <strong style={{ color: data.savedR >= data.missedR ? 'var(--bullish)' : 'var(--warning)' }}>{(data.savedR - data.missedR).toFixed(2)}R</strong></span>
-                <span>Gates Active: <strong>{data.byGate.length}</strong></span>
-                <span>Filter Verdict: <strong>{data.verdict}</strong></span>
-              </div>
-            )}
-            {data.byGate.length === 0 ? (
-              <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No rejected signals logged yet — run a Radar Scan first.</div>
+          <Card title="By day">
+            <GroupTable first="Rejected on" groups={report.byDay} name={dayLabel} />
+          </Card>
+          <Card title="By scan">
+            <GroupTable first="Scan" groups={report.byService} name={(k) => SERVICE[k] ?? k} />
+          </Card>
+          <Card title="By gate" subtitle="Which check refused the setup">
+            <GroupTable first="Gate" groups={report.byGate} name={(k) => GATE[k] ?? k} />
+          </Card>
+
+          <Card title="Each rejection" subtitle="R is the result in multiples of the amount risked to the stop">
+            <div style={{ ...row, marginBottom: 12 }}>
+              <select aria-label="Filter by scan" value={service} onChange={(e) => setService(e.target.value)} style={button}>
+                <option value="ALL">All scans</option>
+                {Object.entries(SERVICE).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+              <select aria-label="Filter by verdict" value={verdict} onChange={(e) => setVerdict(e.target.value as Verdict | 'ALL')} style={button}>
+                <option value="ALL">All verdicts</option>
+                {Object.entries(VERDICT).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+              <span style={muted}>{items.length} shown</span>
+            </div>
+            {items.length === 0 ? (
+              <div style={muted}>Nothing matches these filters.</div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
-                  <thead>
-                    <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
-                      <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>GATE</th>
-                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>EVALUATED</th>
-                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>SAVED</th>
-                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>MISSED</th>
-                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>ACCURACY</th>
-                      <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>NET R</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.byGate.map((g) => (
-                      <tr key={g.gate} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                        <td style={{ padding: 8, fontWeight: 500 }}>{g.gate}</td>
-                        <td style={{ padding: 8, textAlign: 'right' }}>{g.total}</td>
-                        <td style={{ padding: 8, textAlign: 'right', color: 'var(--bullish)' }}>{g.saved}</td>
-                        <td style={{ padding: 8, textAlign: 'right', color: 'var(--warning)' }}>{g.missed}</td>
-                        <td style={{ padding: 8, textAlign: 'right' }}>{g.accuracyPercent}%</td>
-                        <td style={{ padding: 8, textAlign: 'right' }}>{g.netR}R</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table columns={['Symbol', 'Rejected', 'Scan', 'Side', 'Reason', 'Entry', 'Stop', 'Target', 'Exit', 'R', 'Verdict']}>
+                {items.map((i) => (
+                  <tr key={`${i.symbol}-${i.service}-${i.at}`} style={line}>
+                    <td style={{ ...cell(true), fontWeight: 500 }}>{i.symbol}</td>
+                    <td style={cell()}>{when(i.at)}</td>
+                    <td style={cell()}>{SERVICE[i.service]}</td>
+                    <td style={cell()}>{i.direction === 'BUY' ? 'Buy' : 'Sell'}</td>
+                    <td style={{ ...cell(), whiteSpace: 'normal', minWidth: 220 }}>
+                      {GATE[i.gate] ?? i.gate}
+                      <div style={{ ...muted, fontSize: '0.75rem' }}>{i.reason}</div>
+                    </td>
+                    <td style={cell()}>{fmt2(i.entry)}</td>
+                    <td style={cell()}>{fmt2(i.stop)}</td>
+                    <td style={cell()}>{fmt2(i.target)}</td>
+                    <td style={cell()}>{i.exit === null ? '—' : fmt2(i.exit)}</td>
+                    <td style={cell()}>{i.verdict === 'NO_DATA' ? '—' : rValue(i.r)}</td>
+                    <td style={{ ...cell(), color: VERDICT[i.verdict][1] }}>{VERDICT[i.verdict][0]}</td>
+                  </tr>
+                ))}
+              </Table>
             )}
           </Card>
         </>
-      ) : null}
+      )}
     </div>
   );
 }

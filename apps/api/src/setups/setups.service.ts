@@ -16,6 +16,8 @@ import { BreakoutStrategyService } from '../strategy/breakout-strategy.service';
 import { computeAtr, computeEma, round2 } from '../strategy/indicators';
 import { computeMacd, computeRsi } from '../strategy/indicators-extended';
 import { evaluateRadarGates } from '../strategy/radar-gates';
+import { RadarRejection, RadarRejectionDocument } from '../database/schemas/radar-rejection.schema';
+import { buildRejectionReport, istDay, RejectionRecord, RejectionService, ReplayBar, replayRejection } from './rejection-replay';
 import { CandidateCheck, PrecomputedSetup, ScanBar, ScanMode, verifyCandidate } from './verify-candidate';
 import { detectMarketRegime, TrendRegime } from '../strategy/market-regime.engine';
 import { OhlcvBar } from '../strategy/indicators';
@@ -84,6 +86,7 @@ export class SetupsService implements OnModuleInit {
     @Optional() private readonly riskService?: RiskService,
     @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
     @Optional() private readonly messaging?: MessagingService,
+    @Optional() @InjectModel(RadarRejection.name) private readonly rejectionModel?: Model<RadarRejectionDocument>,
   ) {}
 
   private readonly logger = new Logger(SetupsService.name);
@@ -122,71 +125,62 @@ export class SetupsService implements OnModuleInit {
     };
   }
 
-  async backtrackRejections() {
-    const rejected = this.signalAuditLog.filter((l) => l.action === 'REJECTED').slice(-40);
-    const results: Array<{
-      symbol: string;
-      gate: string;
-      reason: string;
-      at: string;
-      verdict: 'VALID_SAVED_LOSS' | 'FALSE_MISSED_WINNER' | 'NEUTRAL';
-      simulatedR: number;
-    }> = [];
+  /** Replays the setups the scanner refused over the last `days` days. */
+  async rejectionReport(days = 30, now = new Date()) {
+    const span = Math.min(180, Math.max(1, Math.floor(days) || 30));
+    const since = new Date(now.getTime() - span * 86_400_000);
+    const stored = this.rejectionModel
+      ? await this.rejectionModel.find({ rejectedAt: { $gte: since } }).sort({ rejectedAt: -1 }).limit(500)
+      : [];
 
-    if (this.marketData) {
-      const now = new Date();
-      const from = new Date(now.getTime() - 10 * 86_400_000);
-      for (const item of rejected.slice(0, 20)) {
-        const gate = item.reason.split(':')[0].trim() || 'OTHER';
-        const bars = await this.marketData.getCandles(item.symbol, '1d', from, now).catch(() => null);
-        if (!bars || bars.length < 2) {
-          results.push({ symbol: item.symbol, gate, reason: item.reason, at: item.timestamp, verdict: 'NEUTRAL', simulatedR: 0 });
-          continue;
-        }
-        const prev = bars[bars.length - 2];
-        const last = bars[bars.length - 1];
-        const range = Math.max(0.01, prev.high - prev.low);
-        const moveR = round2((last.close - prev.close) / range);
-        const verdict = moveR <= -0.25 ? 'VALID_SAVED_LOSS' : moveR >= 0.5 ? 'FALSE_MISSED_WINNER' : 'NEUTRAL';
-        results.push({ symbol: item.symbol, gate, reason: item.reason, at: item.timestamp, verdict, simulatedR: moveR });
-      }
+    const symbols = [...new Set(stored.map((r) => r.symbol))];
+    const barsBySymbol = new Map<string, ReplayBar[]>();
+    for (let i = 0; i < symbols.length && this.marketData; i += 20) {
+      await Promise.all(
+        symbols.slice(i, i + 20).map(async (symbol) => {
+          const bars = await this.marketData!.getCandles(symbol, '1d', since, now).catch(() => null);
+          barsBySymbol.set(symbol, (bars ?? []).filter((b) => this.isBarClosed(b.time, '1d', now.getTime())));
+        }),
+      );
     }
 
-    const saved = results.filter((r) => r.verdict === 'VALID_SAVED_LOSS');
-    const missed = results.filter((r) => r.verdict === 'FALSE_MISSED_WINNER');
-    const denom = saved.length + missed.length;
-    const filterAccuracyPercent = denom > 0 ? round2((saved.length / denom) * 100) : 0;
-    const savedR = round2(saved.reduce((a, b) => a + Math.abs(b.simulatedR), 0));
-    const missedR = round2(missed.reduce((a, b) => a + Math.abs(b.simulatedR), 0));
-    const netIfTakenR = round2(missedR - savedR);
-
-    const byGateMap = new Map<string, { total: number; saved: number; missed: number; netR: number }>();
-    for (const r of results) {
-      const cur = byGateMap.get(r.gate) ?? { total: 0, saved: 0, missed: 0, netR: 0 };
-      cur.total += 1;
-      if (r.verdict === 'VALID_SAVED_LOSS') cur.saved += 1;
-      if (r.verdict === 'FALSE_MISSED_WINNER') cur.missed += 1;
-      cur.netR = round2(cur.netR + r.simulatedR);
-      byGateMap.set(r.gate, cur);
-    }
+    const rows = stored.map((r) => {
+      const record: RejectionRecord = {
+        symbol: r.symbol,
+        service: r.service,
+        gate: r.gate,
+        reason: r.reason,
+        direction: r.direction,
+        entry: r.entry,
+        stop: r.stop,
+        target: r.target,
+        rejectedAt: r.rejectedAt,
+      };
+      return { ...record, ...replayRejection(record, barsBySymbol.get(r.symbol) ?? []) };
+    });
 
     return {
-      totalEvaluated: results.length,
-      savedCount: saved.length,
-      missedCount: missed.length,
-      filterAccuracyPercent,
-      savedR,
-      missedR,
-      netIfTakenR,
-      verdict: netIfTakenR <= 0 ? 'NET_SAVED' : 'NEEDS_TUNING',
-      byGate: [...byGateMap.entries()].map(([gate, s]) => ({
-        gate,
-        ...s,
-        accuracyPercent: s.saved + s.missed > 0 ? round2((s.saved / (s.saved + s.missed)) * 100) : 0,
+      days: span,
+      ...buildRejectionReport(rows),
+      items: rows.map(({ rejectedAt, exitAt, ...row }) => ({
+        ...row,
+        at: rejectedAt.toISOString(),
+        exitAt: exitAt?.toISOString() ?? null,
       })),
-      items: results,
-      timestamp: new Date().toISOString(),
+      timestamp: now.toISOString(),
     };
+  }
+
+  private async saveRejections(rejections: RejectionRecord[]) {
+    if (!this.rejectionModel || !rejections.length) return;
+    await this.rejectionModel
+      .bulkWrite(
+        rejections.map((r) => {
+          const key = `${r.symbol}|${r.service}|${istDay(r.rejectedAt)}`;
+          return { updateOne: { filter: { key }, update: { $setOnInsert: { key, ...r } }, upsert: true } };
+        }),
+      )
+      .catch((error) => this.logger.warn(`Could not store scanner rejections: ${error}`));
   }
 
   private recordAudit(entry: {
@@ -765,6 +759,32 @@ export class SetupsService implements OnModuleInit {
     let scanned = 0;
     let candidatesFound = 0;
     let rejectedLowProb = 0;
+    const refused: RejectionRecord[] = [];
+    const keepRefused = (
+      symbol: string,
+      service: RejectionService,
+      gate: string,
+      reason: string,
+      setup: {
+        direction: string;
+        entryZone: { min: number; max: number };
+        stopLoss: number;
+        targets: number[];
+        explanation?: { entryPrice?: number | null };
+      },
+    ) => {
+      refused.push({
+        symbol,
+        service,
+        gate,
+        reason,
+        direction: setup.direction === 'SELL' ? 'SELL' : 'BUY',
+        entry: setup.explanation?.entryPrice ?? (setup.entryZone.min + setup.entryZone.max) / 2,
+        stop: setup.stopLoss,
+        target: setup.targets[0],
+        rejectedAt: to,
+      });
+    };
 
     for (let i = 0; i < FNO_UNIVERSE.length; i += 20) {
       const batch = FNO_UNIVERSE.slice(i, i + 20);
@@ -829,6 +849,7 @@ export class SetupsService implements OnModuleInit {
               action: 'REJECTED',
               reason: `${gateRes.gate}: ${gateRes.reason}`,
             });
+            keepRefused(stock.symbol, 'DIRECTIONAL', String(gateRes.gate), String(gateRes.reason), evalResult);
           } else {
             candidatesFound += 1;
             const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'DIRECTIONAL', evalResult);
@@ -848,6 +869,7 @@ export class SetupsService implements OnModuleInit {
                 action: 'REJECTED',
                 reason: check.report?.reason ?? 'LOW_PROBABILITY_BACKTEST',
               });
+              keepRefused(stock.symbol, 'DIRECTIONAL', 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY_BACKTEST', evalResult);
             }
           }
         }
@@ -873,6 +895,7 @@ export class SetupsService implements OnModuleInit {
               action: 'REJECTED',
               reason: check.report?.reason ?? 'LOW_PROBABILITY_SWING',
             });
+            keepRefused(stock.symbol, 'SWING', 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY_SWING', swingResult);
           }
         }
         const posResult = this.strategy!.evaluatePositionalSetup(mappedBars, stock.symbol, {
@@ -897,10 +920,13 @@ export class SetupsService implements OnModuleInit {
               action: 'REJECTED',
               reason: check.report?.reason ?? 'LOW_PROBABILITY_POSITIONAL',
             });
+            keepRefused(stock.symbol, 'POSITIONAL', 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY_POSITIONAL', posResult);
           }
         }
       });
     }
+
+    await this.saveRejections(refused);
 
     const topStocks = stockCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
     const topSwings = swingCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
@@ -932,6 +958,7 @@ export class SetupsService implements OnModuleInit {
           const check = this.verifyCandidateHistory(mapped, idxSym, idxMode, res);
           if (!check.passed) {
             rejectedLowProb += 1;
+            keepRefused(idxSym, idxMode, 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY', res);
             continue;
           }
           const verifyNote =
@@ -950,6 +977,7 @@ export class SetupsService implements OnModuleInit {
           });
           if (!optAnalysis.accepted || !optAnalysis.optionContractAnalysis) {
             rejectedLowProb += 1;
+            keepRefused(idxSym, idxMode, 'OPTION_CONTRACT', 'No suitable option contract', res);
             continue;
           }
           const opt = optAnalysis.optionContractAnalysis;
