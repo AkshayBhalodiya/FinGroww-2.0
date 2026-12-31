@@ -197,7 +197,7 @@ export class PaperTradingService {
    * A stock or index quote from the provider, or the model price of an index option/future. A derived price
    * keeps the index quote's time and source, so the same freshness rule applies to it.
    */
-  private async quote(symbol: string): Promise<{ price: number; asOf: Date; source: string } | null> {
+  private async quote(symbol: string): Promise<{ price: number; asOf: Date; source: string; changePercent?: number } | null> {
     const clean = symbol.toUpperCase().trim();
     const contract = parseContract(clean);
     if (contract) {
@@ -205,8 +205,9 @@ export class PaperTradingService {
         const liveOpt = await this.nseOptionChain
           .getLiveOptionQuote(contract.underlying, contract.strike, contract.optionType === 'PE' ? OptionType.PE : OptionType.CE, contract.expiry)
           .catch(() => null);
-        if (liveOpt && liveOpt.ltp > 0) {
-          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source };
+        // The chain answers with its nearest strike or expiry when it lacks the one asked for; that is another contract.
+        if (liveOpt && liveOpt.ltp > 0 && liveOpt.strike === contract.strike && liveOpt.expiry === contract.expiry) {
+          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source, changePercent: liveOpt.changePercent };
         }
       }
       const [spot, vix] = await Promise.all([
@@ -227,8 +228,8 @@ export class PaperTradingService {
       const optionType = optKind === 'PE' ? OptionType.PE : OptionType.CE;
       if (this.nseOptionChain) {
         const liveOpt = await this.nseOptionChain.getLiveOptionQuote(underlying, strike, optionType, expiryIso).catch(() => null);
-        if (liveOpt && liveOpt.ltp > 0) {
-          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source };
+        if (liveOpt && liveOpt.ltp > 0 && liveOpt.strike === strike && liveOpt.expiry === expiryIso) {
+          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source, changePercent: liveOpt.changePercent };
         }
       }
       const spot = await this.marketData.getQuote(underlying);
@@ -522,7 +523,8 @@ export class PaperTradingService {
     const clean = symbol.toUpperCase().trim();
     const quote = await this.quote(clean);
     if (!quote) throw new ServiceUnavailableException({ code: 'STALE_FEED', message: 'No quote for this symbol' });
-    return { symbol: clean, price: quote.price, asOf: quote.asOf, estimated: Boolean(parseContract(clean)) };
+    const changePercent = 'changePercent' in quote ? quote.changePercent : undefined;
+    return { symbol: clean, price: quote.price, asOf: quote.asOf, estimated: Boolean(parseContract(clean)), changePercent };
   }
 
   /** Positions with the server's price, which the browser cannot derive for options and futures. */

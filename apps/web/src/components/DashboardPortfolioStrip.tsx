@@ -32,7 +32,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
   const [activeId, setActiveId] = useState<string>('');
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [byAccount, setByAccount] = useState<Record<string, AccountData>>({});
-  const [quotes, setQuotes] = useState<Record<string, number>>({});
+  const [quotes, setQuotes] = useState<Record<string, { price: number; changePercent?: number }>>({});
 
   const load = useCallback(async (overrideId?: string) => {
     try {
@@ -81,7 +81,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
       unquoted.split(',').forEach((symbol) => {
         apiClient
           .getPaperQuote(symbol)
-          .then((res) => setQuotes((q) => ({ ...q, [symbol]: res.data.price })))
+          .then((res) => setQuotes((q) => ({ ...q, [symbol]: res.data })))
           .catch(() => {});
       });
     fetchQuotes();
@@ -214,7 +214,8 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                       const source = o.source ?? 'Manual';
                       const badge = sourceColor(source);
                       const quote = ltpMap.get(o.symbol.toUpperCase());
-                      const contractPrice = quote ? undefined : quotes[o.symbol];
+                      const contract = quote ? undefined : quotes[o.symbol];
+                      const last = quote ? { price: quote.lastPrice, changePercent: quote.changePercent } : contract;
                       const isCancelled = o.status === 'CANCELLED' || o.status === 'REJECTED';
                       return (
                         <tr key={o.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
@@ -229,15 +230,14 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                                 {source}
                               </span>
                             </div>
-                            {contractPrice !== undefined && (
-                              <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2 }}>LTP ₹{fmt2(contractPrice)}</div>
-                            )}
-                            {quote && (
+                            {last && (
                               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                                LTP ₹{fmt2(quote.lastPrice)}{' '}
-                                <span style={{ color: quote.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
-                                  {quote.changePercent >= 0 ? '+' : ''}{quote.changePercent.toFixed(2)}%
-                                </span>
+                                LTP ₹{fmt2(last.price)}{' '}
+                                {last.changePercent !== undefined && (
+                                  <span style={{ color: last.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+                                    {last.changePercent >= 0 ? '+' : ''}{last.changePercent.toFixed(2)}%
+                                  </span>
+                                )}
                               </div>
                             )}
                           </td>

@@ -1032,6 +1032,35 @@ describe('PaperTradingService', () => {
     });
   });
 
+  describe('exchange price of a contract', () => {
+    const chainWith = (quote: object) => {
+      const getLiveOptionQuote = jest.fn().mockResolvedValue({
+        strike: 25000, expiry: '2099-12-29', ltp: 140, changePercent: 12.5, source: 'NSE_LIVE_OPTION_CHAIN', timestamp: new Date().toISOString(), ...quote,
+      });
+      return new PaperTradingService(
+        mockAccountModel as never, mockOrderModel as never, mockLedgerModel as never, mockMarketData as never, mockRisk as never,
+        undefined, undefined, undefined, undefined, undefined, undefined, { getLiveOptionQuote } as never,
+      );
+    };
+
+    it.each(['NIFTY-20991229-25000-CE', 'RELIANCE-20991229-25000-CE'])('gives the price and day change of %s', async (symbol) => {
+      expect(await chainWith({}).getPaperQuote(symbol)).toMatchObject({ price: 140, changePercent: 12.5 });
+    });
+
+    it.each([
+      ['another expiry', { expiry: '2100-01-05' }],
+      ['the nearest strike instead', { strike: 25050 }],
+    ])('does not take the price of %s', async (_case, other) => {
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(1));
+
+      for (const symbol of ['NIFTY-20991229-25000-CE', 'RELIANCE-20991229-25000-CE']) {
+        const quote = await chainWith(other).getPaperQuote(symbol);
+        expect(quote.price).not.toBe(140);
+        expect(quote.changePercent).toBeUndefined();
+      }
+    });
+  });
+
   describe('closePosition', () => {
     const userId = new Types.ObjectId();
     const accountId = new Types.ObjectId();

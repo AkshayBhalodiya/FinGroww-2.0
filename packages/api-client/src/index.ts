@@ -655,7 +655,7 @@ export class AtpApiClient {
   getPaperContracts(underlying: string): Promise<ApiSuccessResponse<{ underlying: string; spot: number; atmStrike: number; strikeStep: number; lotSize: number; optionExpiries: string[]; futureExpiries: string[] }>> {
     return this.request(`/api/v1/paper/contracts?underlying=${encodeURIComponent(underlying)}`);
   }
-  getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean }>> {
+  getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean; changePercent?: number }>> {
     return this.request(`/api/v1/paper/quote?symbol=${encodeURIComponent(symbol)}`);
   }
   setPaperAutoTrade(accountId: string, settings: { enabled?: boolean; approval?: boolean }): Promise<ApiSuccessResponse<PaperAccountDto>> {
