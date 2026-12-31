@@ -14,6 +14,7 @@ export interface PaperAccountDto {
   priceWait?: PriceWaitMode;
   /** Percent either side of the entry, for RANGE. */
   priceWaitBand?: number;
+  indexDesk?: IndexDeskSettings;
   id: string;
   name: string;
   initialBalance: number;
@@ -176,6 +177,20 @@ export interface AutoTradeResult {
   exits: { checked: number; updatedStops: number; closed: number };
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
+}
+
+/** The index option desk's own switches. Zero means no limit for capitalCap and lossStop. */
+export interface IndexDeskSettings {
+  /** MANUAL: the owner places each buy. ASK: each one waits for approval. AUTO: bought at once. */
+  mode: 'MANUAL' | 'ASK' | 'AUTO';
+  amountPerTrade: number;
+  capitalCap: number;
+  maxTradesPerDay: number;
+  stopPct: number;
+  targetPct: number;
+  indices: string[];
+  /** Stops buying once the desk's closed trades have lost this much. */
+  lossStop: number;
 }
 
 export type PriceWaitMode = 'OFF' | 'RANGE' | 'FIXED';

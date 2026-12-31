@@ -9,6 +9,7 @@ import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.sc
 import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
 import { PaperTradingService } from './paper-trading.service';
 import { reconcileAccount, round2 } from './paper-fill';
+import { expiryDates } from './derivatives';
 
 jest.setTimeout(180_000);
 
@@ -543,6 +544,64 @@ describe('PaperTradingService ledger (replica set)', () => {
     await bot.fillWaitingEntries();
     expect(await orderModel.countDocuments({ symbol: 'TCS' })).toBe(0);
     expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+  });
+
+  it('buys confirmed index option setups for a portfolio that asked, within its own limits', async () => {
+    const proposals = conn.model(PaperProposal.name, PaperProposalSchema as any);
+    await proposals.init();
+    await proposals.deleteMany({});
+    const expiry = expiryDates('BANKNIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const niftyExpiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const nifty = `NIFTY-${niftyExpiry.replace(/-/g, '')}-25300-CE`;
+    const bank = `BANKNIFTY-${expiry.replace(/-/g, '')}-62900-CE`;
+    const index = (underlying: string, strike: number, extra = {}) => ({
+      underlying,
+      status: 'SQUEEZE_CONFIRMED',
+      reason: 'Writer Squeeze Breakout',
+      live: true,
+      candidate: { strike, optionType: 'CE', expiry: underlying === 'NIFTY' ? niftyExpiry : expiry, ltp: 100, lotSize: 65 },
+      ...extra,
+    });
+    let indices = [index('NIFTY', 25300), index('BANKNIFTY', 62900, { live: false })];
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: symbol === 'NIFTY' ? 25300 : symbol === 'BANKNIFTY' ? 62900 : 100, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+      undefined,
+      { scanZth: async () => ({ indices }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      proposals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: 100, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Desk', 200000);
+    const bought = async () => (await orderModel.find({ side: 'BUY', status: 'FILLED' }).lean()).map((o) => [o.symbol, o.quantity, o.stopLoss, o.targetPrice]);
+
+    // By default the owner places each buy.
+    await bot.sweepIndexDesk(true);
+    expect(await bought()).toEqual([]);
+
+    await bot.setIndexDesk(userId, account.id, { mode: 'AUTO', amountPerTrade: 14000, stopPct: 20, targetPct: 50, maxTradesPerDay: 1 });
+    await bot.sweepIndexDesk(false);
+    expect(await bought()).toEqual([]);
+
+    await bot.sweepIndexDesk(true);
+    await bot.sweepIndexDesk(true);
+    // Two lots fit 14,000 at 100 x 65; the BANKNIFTY chain was not live.
+    expect(await bought()).toEqual([[nifty, 130, 80, 150]]);
+    expect((await bot.listOrders(userId, account.id))[0].source).toBe('AI - ZTH');
+
+    // A second index is held back by the trades-a-day limit, then asked about rather than bought.
+    indices = [index('BANKNIFTY', 62900)];
+    await bot.sweepIndexDesk(true);
+    expect((await bought()).length).toBe(1);
+    await bot.setIndexDesk(userId, account.id, { mode: 'ASK', maxTradesPerDay: 3 });
+    await bot.sweepIndexDesk(true);
+    expect((await bought()).length).toBe(1);
+    expect((await bot.listProposals(userId, account.id)).map((p) => p.symbol)).toEqual([bank]);
+    expect((await bot.getAccount(userId, account.id)).indexDesk).toMatchObject({ mode: 'ASK', amountPerTrade: 14000, stopPct: 20 });
   });
 
   it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {

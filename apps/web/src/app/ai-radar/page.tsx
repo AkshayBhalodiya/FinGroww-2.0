@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { PaperInstrument, PaperProposalDto, PaperWaitingDto, PriceWaitMode, SetupItem, paperSymbolLabel } from '@atp/types';
+import { PaperInstrument, PaperWaitingDto, PriceWaitMode, SetupItem, paperSymbolLabel } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
+import { Approvals } from '../../components/Approvals';
 import { Book, loadBook } from '../../lib/book';
 import { dayPnl } from '../../lib/day-pnl';
 import { inPeriod, stats } from '../../lib/performance';
@@ -41,46 +42,6 @@ function Tile({ label, value, note, color }: { label: string; value: string; not
       <div style={{ fontSize: '1.375rem', fontWeight: 500, color }}>{value}</div>
       {note && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{note}</div>}
     </div>
-  );
-}
-
-/** Auto-trade buys parked until the owner says yes or no. Hidden when there are none. */
-function Approvals({ accountId, busy, run }: { accountId: string; busy: boolean; run: (action: () => Promise<string>) => Promise<void> }) {
-  const [waiting, setWaiting] = useState<PaperProposalDto[]>([]);
-
-  // `busy` flips after every action, which refreshes the list.
-  useEffect(() => {
-    const load = () => void apiClient.listPaperProposals(accountId).then((res) => setWaiting(res.data)).catch(() => {});
-    load();
-    const timer = setInterval(load, 15_000);
-    return () => clearInterval(timer);
-  }, [accountId, busy]);
-
-  if (waiting.length === 0) return null;
-  const decide = (p: PaperProposalDto, approve: boolean) =>
-    void run(async () => {
-      await apiClient.decidePaperProposal(p.id, approve);
-      return approve ? `Bought ${paperSymbolLabel(p.symbol)}.` : `Dropped ${paperSymbolLabel(p.symbol)}.`;
-    });
-
-  return (
-    <Card title={`Waiting for your approval (${waiting.length})`} subtitle="Approve buys at the current price. Good for today only.">
-      <Table columns={[['Symbol', true], ['Qty'], ['Price then'], ['Stop-loss'], ['Target'], ['']]} empty={null}>
-        {waiting.map((p) => (
-          <tr key={p.id} style={line}>
-            <td style={{ ...cell(false), fontWeight: 500 }}>{paperSymbolLabel(p.symbol)}</td>
-            <td style={cell()}>{p.quantity}</td>
-            <td style={cell()}>{money(p.price)}</td>
-            <td style={cell()}>{price(p.stopLoss)}</td>
-            <td style={cell()}>{price(p.targetPrice)}</td>
-            <td style={cell()}>
-              <button type="button" style={button} disabled={busy} onClick={() => decide(p, true)}>Approve</button>{' '}
-              <button type="button" style={button} disabled={busy} onClick={() => decide(p, false)}>Reject</button>
-            </td>
-          </tr>
-        ))}
-      </Table>
-    </Card>
   );
 }
 

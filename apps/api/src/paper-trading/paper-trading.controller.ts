@@ -57,6 +57,17 @@ class AutoTradeSettingDto {
   @IsOptional() @IsNumber() @Min(0.1) @Max(5) priceWaitBand?: number;
 }
 
+class IndexDeskDto {
+  @IsOptional() @IsIn(['MANUAL', 'ASK', 'AUTO']) mode?: 'MANUAL' | 'ASK' | 'AUTO';
+  @IsOptional() @IsNumber() @Min(1000) @Max(10_000_000) amountPerTrade?: number;
+  @IsOptional() @IsNumber() @Min(0) capitalCap?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(20) maxTradesPerDay?: number;
+  @IsOptional() @IsNumber() @Min(5) @Max(90) stopPct?: number;
+  @IsOptional() @IsNumber() @Min(5) @Max(500) targetPct?: number;
+  @IsOptional() @IsArray() @IsIn(['NIFTY', 'BANKNIFTY'], { each: true }) indices?: string[];
+  @IsOptional() @IsNumber() @Min(0) lossStop?: number;
+}
+
 class ProposalDecisionDto {
   @IsBoolean() approve!: boolean;
 }
@@ -213,6 +224,12 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Approve (buy at the current price) or reject a waiting auto-trade buy' })
   decideProposal(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: ProposalDecisionDto) {
     return this.paperService.decideProposal(req.user.sub, id, dto.approve);
+  }
+
+  @Patch('accounts/:id/index-desk')
+  @ApiOperation({ summary: 'Settings of the index option desk for one portfolio' })
+  setIndexDesk(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: IndexDeskDto) {
+    return this.paperService.setIndexDesk(req.user.sub, id, dto);
   }
 
   @Get('accounts/:id/waiting')

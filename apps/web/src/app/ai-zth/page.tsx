@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { SetupDirection } from '@atp/types';
+import { IndexDeskSettings, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
+import { Approvals } from '../../components/Approvals';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { Book, loadBook } from '../../lib/book';
@@ -11,11 +12,11 @@ import { dayPnl } from '../../lib/day-pnl';
 import { inPeriod, stats } from '../../lib/performance';
 
 const SOURCE = 'AI - ZTH';
-type Tab = 'DESK' | 'SCANS' | 'HISTORY' | 'RULES';
+type Tab = 'DESK' | 'SCANS' | 'HISTORY' | 'SETTINGS' | 'RULES';
 type Scan = Awaited<ReturnType<typeof apiClient.scanZth>>['data'];
 type Index = Scan['indices'][number];
 
-const TABS: Array<[Tab, string]> = [['DESK', 'Live desk'], ['SCANS', 'Scans'], ['HISTORY', 'Trade history'], ['RULES', 'Rules']];
+const TABS: Array<[Tab, string]> = [['DESK', 'Live desk'], ['SCANS', 'Scans'], ['HISTORY', 'Trade history'], ['SETTINGS', 'Settings'], ['RULES', 'Rules']];
 
 const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money = (n: number) => `${n < 0 ? '-' : ''}₹${fmt2(Math.abs(n))}`;
@@ -44,6 +45,13 @@ function Tile({ label, value, note, color }: { label: string; value: string; not
   );
 }
 
+/** The option price with the stop and target from the portfolio's settings. */
+function withLevels(c: NonNullable<Index['candidate']>, desk?: IndexDeskSettings) {
+  if (!desk) return c;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return { ...c, sl: round(c.ltp * (1 - desk.stopPct / 100)), t1: round(c.ltp * (1 + desk.targetPct / 100)) };
+}
+
 function Table({ columns, empty, children }: { columns: Array<[string, boolean?]>; empty: string | null; children: React.ReactNode }) {
   if (empty) return <div style={muted}>{empty}</div>;
   return (
@@ -60,9 +68,57 @@ function Table({ columns, empty, children }: { columns: Array<[string, boolean?]
   );
 }
 
-function IndexCard({ index, busy, onBuy }: { index: Index; busy: boolean; onBuy: (lots: number) => void }) {
+const MODES: Array<[IndexDeskSettings['mode'], string]> = [['MANUAL', 'I place each buy'], ['ASK', 'Ask me, then buy'], ['AUTO', 'Buy automatically']];
+const MODE_NOTE = { MANUAL: 'You place each buy yourself', ASK: 'The server asks before it buys', AUTO: 'The server buys confirmed setups' };
+const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices'>, string]> = [
+  ['amountPerTrade', 'Amount per trade (₹)'],
+  ['capitalCap', 'Capital cap (₹, 0 = none)'],
+  ['maxTradesPerDay', 'Most trades a day'],
+  ['stopPct', 'Stop-loss below price (%)'],
+  ['targetPct', 'Target above price (%)'],
+  ['lossStop', 'Stop after losing (₹, 0 = never)'],
+];
+
+function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy: boolean; onSave: (next: IndexDeskSettings) => void }) {
+  const [draft, setDraft] = useState(saved);
+  const field = { ...button, width: 190 };
+  return (
+    <Card title="Desk settings" subtitle="For this portfolio. No real orders are sent.">
+      <form style={{ display: 'grid', gap: 14, fontSize: '0.8125rem' }} onSubmit={(e) => { e.preventDefault(); onSave(draft); }}>
+        <label style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>Buying
+          <select style={field} value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as IndexDeskSettings['mode'] })}>
+            {MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <div style={row}>
+          {NUMBERS.map(([key, label]) => (
+            <label key={key} style={{ display: 'grid', gap: 4 }}>{label}
+              <input type="number" min={0} style={field} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} />
+            </label>
+          ))}
+        </div>
+        <div style={row}>
+          {['NIFTY', 'BANKNIFTY'].map((name) => (
+            <label key={name} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input
+                type="checkbox"
+                checked={draft.indices.includes(name)}
+                onChange={(e) => setDraft({ ...draft, indices: e.target.checked ? [...draft.indices, name] : draft.indices.filter((i) => i !== name) })}
+              />
+              {name}
+            </label>
+          ))}
+        </div>
+        <div><button type="submit" style={button} disabled={busy}>Save settings</button></div>
+        <div style={muted}>Automatic and ask-first buying check for setups every 3 minutes, between 09:20 and 14:40 IST, on live NSE prices only. &ldquo;Stop all auto buying&rdquo; on AI Radar stops them too.</div>
+      </form>
+    </Card>
+  );
+}
+
+function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDeskSettings; busy: boolean; onBuy: (lots: number) => void }) {
   const [lots, setLots] = useState(1);
-  const c = index.candidate;
+  const c = index.candidate && withLevels(index.candidate, desk);
   const confirmed = index.status === 'SQUEEZE_CONFIRMED';
   return (
     <Card title={index.underlying} subtitle={`Spot ${money(index.spot)} · VWAP ${price(index.vwap)} · PCR ${index.pcr ?? '—'} · Max pain ${index.maxPain ?? '—'}`}>
@@ -128,8 +184,8 @@ export default function AiZthPage() {
   }, [load]);
 
   async function buy(index: Index, lots: number) {
-    const c = index.candidate;
-    if (!c || !book) return;
+    if (!index.candidate || !book) return;
+    const c = withLevels(index.candidate, book.account.indexDesk);
     setBusy(true);
     setMessage(null);
     try {
@@ -148,6 +204,20 @@ export default function AiZthPage() {
       });
       setMessage(`${res.data.status}: ${symbol} x${res.data.quantity} at ${money(res.data.fillPrice ?? c.ltp)}`);
       await load();
+    } catch (err) {
+      setMessage(`Error: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function run(action: () => Promise<string>) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const done = await action();
+      await load();
+      setMessage(done);
     } catch (err) {
       setMessage(`Error: ${(err as Error).message}`);
     } finally {
@@ -197,7 +267,7 @@ export default function AiZthPage() {
         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; AI - ZTH</div>
         <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI - ZTH</h1>
         <div style={{ fontSize: '0.8125rem', color: scan?.windowOpen ? 'var(--bullish)' : 'var(--text-secondary)', marginTop: 4 }}>
-          NIFTY and BANKNIFTY option buys · {scan?.windowOpen ? 'Scan window open (09:20–14:40 IST)' : 'Outside the 09:20–14:40 IST scan window'} · You place each buy yourself
+          NIFTY and BANKNIFTY option buys · {scan?.windowOpen ? 'Scan window open (09:20–14:40 IST)' : 'Outside the 09:20–14:40 IST scan window'} · {MODE_NOTE[book?.account.indexDesk?.mode ?? 'MANUAL']}
         </div>
       </div>
 
@@ -222,8 +292,9 @@ export default function AiZthPage() {
 
       {tab === 'DESK' && (
         <>
+          {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} busy={busy || !book} onBuy={(lots) => void buy(index, lots)} />)}
+            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} desk={book?.account.indexDesk} busy={busy || !book} onBuy={(lots) => void buy(index, lots)} />)}
           </div>
           <Card title={`Open positions (${open.length})`} subtitle="Stop-loss and target are watched by the server">
             <Table columns={[['Contract', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No position from this desk is open.'}>
@@ -262,16 +333,28 @@ export default function AiZthPage() {
 
       {tab === 'HISTORY' && <Card title={`Closed trades (${closed.length})`} subtitle={`${signed(all.netPnl)} after ${money(all.charges)} charges`}>{trades(closed, 'No closed trades from this desk yet.')}</Card>}
 
+      {tab === 'SETTINGS' && book?.account.indexDesk && (
+        <DeskSettings
+          key={book.account.id}
+          saved={book.account.indexDesk}
+          busy={busy}
+          onSave={(next) => void run(async () => {
+            await apiClient.setIndexDesk(book.account.id, next);
+            return 'Desk settings saved.';
+          })}
+        />
+      )}
+
       {tab === 'RULES' && (
-        <Card title="How a setup is picked" subtitle="Fixed rules; this page has no switches that change them">
+        <Card title="How a setup is picked" subtitle="The signal rules are fixed; amounts and levels are in Settings">
           <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6, fontSize: '0.8125rem' }}>
             <li>Scans run between 09:20 and 14:40 IST on NIFTY and BANKNIFTY.</li>
             <li>A call setup needs the index at or above its VWAP with put-call ratio 1.05 or higher.</li>
             <li>A put setup needs the index at or below its VWAP with put-call ratio 0.88 or lower.</li>
             <li>The contract is one strike out of the money on the nearest expiry.</li>
-            <li>Stop-loss is 35% below the option price; the target is 60% above it.</li>
+            <li>Stop-loss is {book?.account.indexDesk?.stopPct ?? 35}% below the option price; the target is {book?.account.indexDesk?.targetPct ?? 60}% above it.</li>
             <li>The stop-loss trails: the server can move it up as the price rises.</li>
-            <li>Nothing is bought without your click.</li>
+            <li>{MODE_NOTE[book?.account.indexDesk?.mode ?? 'MANUAL']}. An automatic buy happens at most once per contract a day, and one open position per index.</li>
           </ul>
         </Card>
       )}

@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperWaitingDto, PriceWaitMode, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -140,6 +140,11 @@ function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
   if (desk) return desk;
   return LAB_STRATEGIES.find((s) => s.id === doc.labStrategy)?.name ?? strategy ?? (doc.clientOrderId?.startsWith('auto-') ? 'Auto-trade' : 'Manual');
 }
+
+const INDEX_DESK_DEFAULTS: IndexDeskSettings = {
+  mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, targetPct: 60, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
+};
+const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ ...INDEX_DESK_DEFAULTS, ...((account.indexDesk ?? {}) as Partial<IndexDeskSettings>) });
 
 const SENT_FOR_APPROVAL = 'Sent for your approval';
 
@@ -271,6 +276,7 @@ export class PaperTradingService {
       approvalRequired: Boolean(doc.approvalRequired),
       priceWait: doc.priceWait ?? 'OFF',
       priceWaitBand: doc.priceWaitBand ?? 0.5,
+      indexDesk: indexDeskOf(doc),
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
@@ -434,13 +440,83 @@ export class PaperTradingService {
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
   }
 
-  /** Sends an auto-trade buy, or parks it for approval when the portfolio asks for that. */
-  private async autoBuy(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1]): Promise<PaperOrderDto> {
+  async setIndexDesk(userId: string, accountId: string, settings: Partial<IndexDeskSettings>): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const given = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { indexDesk: { ...indexDeskOf(account), ...given } } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** Buys, or asks about, the index desk's confirmed setups for the portfolios that switched it on. */
+  async sweepIndexDesk(open = getNseMarketSession().open): Promise<void> {
+    if (!open || !this.setupsService) return;
+    const accounts = (await this.accountModel.find({ deletedAt: null })).filter((a) => indexDeskOf(a).mode !== 'MANUAL');
+    if (accounts.length === 0) return;
+    const { indices } = await this.setupsService.scanZth();
+    for (const account of accounts) {
+      await this.enterIndexDesk(account, indices).catch((err: Error) => this.logger.warn(`index desk failed for account ${account._id}: ${err.message}`));
+    }
+  }
+
+  private async enterIndexDesk(account: PaperAccountDocument, indices: Awaited<ReturnType<SetupsService['scanZth']>>['indices']): Promise<void> {
+    const userId = account.userId.toString();
+    const accountId = account._id.toString();
+    const desk = indexDeskOf(account);
+    for (const index of indices) {
+      const c = index.candidate;
+      // A model price is good enough to look at, not to buy on.
+      if (!c || !index.live || index.status !== 'SQUEEZE_CONFIRMED' || !desk.indices.includes(index.underlying)) continue;
+
+      const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED' }).sort({ createdAt: 1 });
+      const mine = orders.filter((o) => o.side === SetupDirection.BUY && o.clientOrderId?.startsWith('zth-'));
+      const dayStart = istDayStart(new Date()).getTime();
+      if (mine.filter((o) => o.createdAt.getTime() >= dayStart).length >= desk.maxTradesPerDay) return;
+      if (desk.lossStop > 0) {
+        const own = (await this.getPerformance(userId, accountId)).byStrategy.find((g) => g.key === 'AI - ZTH');
+        if (own && own.netPnl <= -desk.lossStop) return;
+      }
+      const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && mine.some((o) => o.symbol === p.symbol));
+      if (held.some((p) => parseContract(p.symbol)?.underlying === index.underlying)) continue;
+
+      const symbol = `${index.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
+      const clientOrderId = `zth-auto-${symbol}-${istDateOf(new Date())}`;
+      if (orders.some((o) => o.clientOrderId === clientOrderId)) continue;
+      const quantity = Math.floor(desk.amountPerTrade / (c.ltp * c.lotSize)) * c.lotSize;
+      if (quantity < 1) continue;
+      const invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+      if (desk.capitalCap > 0 && invested + investedValue(symbol, quantity, c.ltp) > desk.capitalCap) continue;
+
+      try {
+        const order = await this.autoBuy(
+          userId,
+          {
+            accountId,
+            symbol,
+            side: SetupDirection.BUY,
+            orderType: 'MARKET',
+            quantity,
+            requestedPrice: c.ltp,
+            clientOrderId,
+            stopLoss: round2(c.ltp * (1 - desk.stopPct / 100)),
+            targetPrice: round2(c.ltp * (1 + desk.targetPct / 100)),
+            trailingSl: true,
+          },
+          desk.mode === 'ASK',
+        );
+        this.alert(userId, 'Index desk entry', `${paperSymbolLabel(symbol)} qty ${order.quantity} at ₹${order.fillPrice ?? c.ltp}`, 'TRADES');
+      } catch (err) {
+        this.logger.log(`index desk did not buy ${symbol}: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  /** Sends an auto-trade buy, or parks it for approval when `ask` or the portfolio asks for that. */
+  private async autoBuy(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1], ask?: boolean): Promise<PaperOrderDto> {
     const account = await this.getOwnedAccount(userId, request.accountId);
     const { autoPaused, autoCapital } = await this.risk.getSettings(userId);
     if (autoPaused) throw new Error('Auto-trade is stopped in your limits');
     await this.assertWithinAutoCapital(userId, request, autoCapital);
-    if (!account.approvalRequired || !this.proposals) return this.submitOrder(userId, request);
+    if (!(ask ?? account.approvalRequired) || !this.proposals) return this.submitOrder(userId, request);
 
     const added = await this.proposals
       .create({ userId: account.userId, accountId: account._id, clientOrderId: request.clientOrderId, request })
@@ -464,7 +540,7 @@ export class PaperTradingService {
     // A holding belongs to auto-trade when its latest buy did.
     const latest = new Map(orders.map((o) => [o.symbol, o.clientOrderId]));
     const used = (await this.listPositions(userId, request.accountId))
-      .filter((p) => p.quantity > 0 && latest.get(p.symbol)?.startsWith('auto-'))
+      .filter((p) => p.quantity > 0 && /^(zth-)?auto-/.test(latest.get(p.symbol) ?? ''))
       .reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
     if (used + investedValue(request.symbol, request.quantity, request.requestedPrice) > cap) {
       throw new ConflictException({ code: 'PAPER_AUTO_CAPITAL_CAP', message: `Over the auto-trade capital cap of ₹${cap}` });

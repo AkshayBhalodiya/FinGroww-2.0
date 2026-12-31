@@ -1387,6 +1387,8 @@ export class SetupsService implements OnModuleInit {
       barTime: string;
       status: string;
       reason: string;
+      /** The chain is NSE's live one, not a model. */
+      live: boolean;
       candidate: {
         strike: number;
         optionType: OptionType;
@@ -1471,6 +1473,7 @@ export class SetupsService implements OnModuleInit {
         barTime,
         status,
         reason,
+        live: chain?.source === 'NSE_LIVE_OPTION_CHAIN',
         candidate,
       });
     }

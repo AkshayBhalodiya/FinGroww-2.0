@@ -5,6 +5,7 @@ import type { ReportCardRow,
   ActivityItemDto,
   PaperProposalDto,
   PaperWaitingDto,
+  IndexDeskSettings,
   PriceWaitMode,
   OptionMoversDto,
   OptionChartDto,
@@ -661,6 +662,9 @@ export class AtpApiClient {
   }
   getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean; changePercent?: number }>> {
     return this.request(`/api/v1/paper/quote?symbol=${encodeURIComponent(symbol)}`);
+  }
+  setIndexDesk(accountId: string, settings: Partial<IndexDeskSettings>): Promise<ApiSuccessResponse<PaperAccountDto>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/index-desk`, { method: 'PATCH', body: JSON.stringify(settings) });
   }
   listPaperWaiting(accountId: string): Promise<ApiSuccessResponse<PaperWaitingDto[]>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/waiting`);
