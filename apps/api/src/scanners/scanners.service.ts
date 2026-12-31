@@ -1,3 +1,6 @@
+import { LongTermPickDto, LongTermPicksDto } from '@atp/types';
+import { longTermMetrics } from './long-term';
+import { FNO_UNIVERSE, sectorForSymbol } from '../market-overview/fno-universe';
 import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -176,6 +179,38 @@ export class ScannersService {
       });
     }
     return { rows, source, label };
+  }
+
+  private longTerm?: { at: number; result: Promise<LongTermPicksDto> };
+
+  /** F&O stocks ranked on up to three years of daily prices. The same list for everyone, so it is kept for an hour. */
+  longTermPicks(): Promise<LongTermPicksDto> {
+    if (this.longTerm && Date.now() - this.longTerm.at < 3_600_000) return this.longTerm.result;
+    const result = this.scanLongTerm();
+    this.longTerm = { at: Date.now(), result };
+    // A failed or empty scan must not be served for the next hour.
+    result.then((r) => { if (r.picks.length === 0) this.longTerm = undefined; }, () => { this.longTerm = undefined; });
+    return result;
+  }
+
+  private async scanLongTerm(): Promise<LongTermPicksDto> {
+    const picks: LongTermPickDto[] = [];
+    let source = 'NONE';
+    let label: string | undefined;
+    for (let i = 0; i < FNO_UNIVERSE.length; i += 25) {
+      const batch = FNO_UNIVERSE.slice(i, i + 25);
+      const dailies = await Promise.all(batch.map((stock) => this.daily.getDailyBars(stock.symbol, 750)));
+      batch.forEach((stock, idx) => {
+        const daily = dailies[idx];
+        const metrics = longTermMetrics(daily.bars);
+        if (!metrics) return;
+        source = daily.source;
+        label = daily.label;
+        picks.push({ symbol: stock.symbol, name: stock.name, sector: sectorForSymbol(stock.symbol), nifty50: stock.indices.includes('NIFTY50'), ...metrics });
+      });
+    }
+    picks.sort((a, b) => b.score - a.score || b.return1y - a.return1y);
+    return { asOf: new Date().toISOString(), source, label, picks, skipped: FNO_UNIVERSE.length - picks.length };
   }
 
   async list(userId: string): Promise<ScannerDefinitionDto[]> {

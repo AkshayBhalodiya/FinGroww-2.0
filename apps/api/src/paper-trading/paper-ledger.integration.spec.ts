@@ -382,4 +382,11 @@ describe('PaperTradingService ledger (replica set)', () => {
     const sources = (await service.listOrders(userId, account.id)).filter((o) => o.side === 'BUY').map((o) => o.source);
     expect(sources.sort()).toEqual(['ComeBack', 'ComeBack ORB', 'ComeBack Range']);
   });
+
+  it('names a long-term buy as AI - Wealth', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'wealth-RELIANCE-1');
+
+    expect((await service.listOrders(userId, account.id))[0].source).toBe('AI - Wealth');
+  });
 });

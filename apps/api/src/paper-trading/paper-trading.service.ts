@@ -121,6 +121,7 @@ const TIP_SOURCE = 'Pasted tip';
 function deskOf(clientOrderId?: string): string | undefined {
   if (clientOrderId?.startsWith('tip-')) return TIP_SOURCE;
   if (clientOrderId?.startsWith('zth-')) return 'AI - ZTH';
+  if (clientOrderId?.startsWith('wealth-')) return 'AI - Wealth';
   if (clientOrderId?.startsWith('cb-orb-')) return 'ComeBack ORB';
   if (clientOrderId?.startsWith('cb-range-')) return 'ComeBack Range';
   return clientOrderId?.startsWith('cb-') ? 'ComeBack' : undefined;

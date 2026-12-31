@@ -18,7 +18,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [~] | Breakout and range-move desk | NIFTY and BANKNIFTY signals from closed 5-minute bars, three legs sized from a budget, scan log, history by strategy; no automatic entry, approval queue, end-of-day exit, move-to-cost, daily loss limit, backtest or SENSEX |
 | [~] | Multi-strategy options | capital pool, per-strategy on/off, manual/auto |
 | [~] | Charts | stocks and indices with search, five ranges, 1m to 1d, candles/Heikin-Ashi/line/area, EMA, VWAP, Supertrend, RSI, MACD, 20-bar levels, drawn price levels, readings with stop and target, paper order ticket with holding and exit; no option or future candles, trendline or Fibonacci tools, 3m bars or forming bar |
-| [~] | Long-term picks | ranked list and filters, stock dossier, return simulator, news and settings |
+| [~] | Long-term picks | F&O stocks ranked on up to three years of daily prices, filters, stock sheet, SIP calculator, paper buy and own holdings and P&L; no company fundamentals, fair value, price targets, market-cap bands, news inside the page, track record of past picks or settings |
 | [~] | Reports | daily and weekly rejection backtracking, run now |
 | [~] | Portfolios | create with starting cash, rename, switch |
 | [~] | Alerts | Telegram, email, push, sound, per-event switches |

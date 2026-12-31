@@ -50,6 +50,12 @@ export class ScannersController {
     return this.scannersService.runPreset(presetId, req.user.role);
   }
 
+  @Get('long-term')
+  @ApiOperation({ summary: 'Stocks ranked on their daily price record' })
+  longTerm() {
+    return this.scannersService.longTermPicks();
+  }
+
   @Get('runs/:runId')
   @ApiOperation({ summary: 'Read scanner run results' })
   getRun(@Req() req: { user: AuthenticatedUser }, @Param('runId') runId: string) {

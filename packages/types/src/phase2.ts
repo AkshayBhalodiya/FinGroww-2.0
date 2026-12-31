@@ -484,3 +484,40 @@ export interface ComeBackScanDto {
   evaluatedAt: string;
   indices: ComeBackIndexDto[];
 }
+
+export type LongTermZone = 'NEAR_HIGH' | 'PULLBACK' | 'BELOW_AVERAGE';
+
+/** Measured from daily prices only; no company fundamentals. Percentages are in percent. */
+export interface LongTermMetrics {
+  lastPrice: number;
+  return1y: number;
+  /** Null with under two years of history. */
+  cagr: number | null;
+  years: number;
+  high52: number;
+  offHigh: number;
+  /** Distance from the 200-day average. */
+  aboveAverage: number;
+  volatility: number;
+  maxDrawdown: number;
+  /** 0-100: trend, growth, steadiness and drawdown, 25 each. */
+  score: number;
+  parts: { trend: number; growth: number; steadiness: number; drawdown: number };
+  zone: LongTermZone;
+}
+
+export interface LongTermPickDto extends LongTermMetrics {
+  symbol: string;
+  name: string;
+  sector: string;
+  nifty50: boolean;
+}
+
+export interface LongTermPicksDto {
+  asOf: string;
+  source: string;
+  label?: string;
+  picks: LongTermPickDto[];
+  /** Stocks left out for short or suspect history. */
+  skipped: number;
+}
