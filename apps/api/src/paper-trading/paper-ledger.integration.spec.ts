@@ -71,6 +71,14 @@ describe('PaperTradingService ledger (replica set)', () => {
     });
   }
 
+  it('an exit that names no product takes the product of the position it closes', async () => {
+    const account = await newAccount();
+    const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'MARKET' as const, requestedPrice: 1000 };
+    await service.submitOrder(userId, { ...order, side: SetupDirection.BUY, quantity: 10, clientOrderId: 'prod-buy-000001', product: 'MIS' });
+    const sell = await service.submitOrder(userId, { ...order, side: SetupDirection.SELL, quantity: 10, clientOrderId: 'prod-sell-000001' });
+    expect(sell.product).toBe('MIS');
+  });
+
   it('a MARKET BUY writes one order, one ledger entry, and a balance that reconciles', async () => {
     const account = await newAccount();
     await buy(account.id, 'order-000001');

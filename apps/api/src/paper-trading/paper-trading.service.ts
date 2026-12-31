@@ -107,6 +107,14 @@ function labReason(strategyId: string, ltp: number): PaperEntryReason {
   };
 }
 
+interface OrderCosts {
+  brokeragePerOrder?: number;
+  intradayBrokerage?: number;
+  slippagePct?: number;
+  dpCharge?: number;
+  product?: 'NRML' | 'MIS';
+}
+
 @Injectable()
 export class PaperTradingService {
   private readonly logger = new Logger(PaperTradingService.name);
@@ -243,6 +251,7 @@ export class PaperTradingService {
       requestedPrice: doc.requestedPrice,
       fillPrice: doc.fillPrice,
       slippage: doc.slippage,
+      product: doc.product,
       charges: doc.charges,
       stopLoss: doc.stopLoss,
       targetPrice: doc.targetPrice,
@@ -383,9 +392,15 @@ export class PaperTradingService {
     );
   }
 
-  private async userCosts(userId: string): Promise<{ brokeragePerOrder?: number; slippagePct?: number; dpCharge?: number }> {
+  private async userCosts(userId: string, product?: 'NRML' | 'MIS'): Promise<OrderCosts> {
     const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
-    return { brokeragePerOrder: pref?.brokeragePerOrder, slippagePct: pref?.slippagePct, dpCharge: pref?.dpCharge };
+    return {
+      brokeragePerOrder: pref?.brokeragePerOrder,
+      intradayBrokerage: pref?.intradayBrokerage,
+      slippagePct: pref?.slippagePct,
+      dpCharge: pref?.dpCharge,
+      product: product ?? pref?.defaultProduct,
+    };
   }
 
   computeOrderFill(
@@ -393,7 +408,7 @@ export class PaperTradingService {
     requestedPrice: number,
     quantity: number,
     symbol = '',
-    costs: { brokeragePerOrder?: number; slippagePct?: number; dpCharge?: number } = {},
+    costs: OrderCosts = {},
   ) {
     const rates = costRates(symbol);
     const slippageRate = costs.slippagePct == null ? rates.slippage : costs.slippagePct / 100;
@@ -402,8 +417,11 @@ export class PaperTradingService {
     const turnover = round2(fillPrice * quantity);
     // The depository charges for taking shares out of the account, so only a share sale pays it.
     const isShare = !parseContract(symbol) && !/-\d{8}-\d+(\.\d+)?-(CE|PE)$/.test(symbol);
-    const dpCharge = side === SetupDirection.SELL && isShare ? (costs.dpCharge ?? 0) : 0;
-    const charges = round2((costs.brokeragePerOrder ?? 20) + dpCharge + turnover * rates.charge); // brokerage + DP + simulated STT/exchange/GST
+    const intraday = costs.product === 'MIS';
+    // Intraday shares never reach the demat account.
+    const dpCharge = side === SetupDirection.SELL && isShare && !intraday ? (costs.dpCharge ?? 0) : 0;
+    const brokerage = (intraday ? costs.intradayBrokerage : undefined) ?? costs.brokeragePerOrder ?? 20;
+    const charges = round2(brokerage + dpCharge + turnover * rates.charge); // brokerage + DP + simulated STT/exchange/GST
     // A future blocks margin instead of its full value; a SELL is settled against the average cost in placeOrder.
     const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * FUTURE_MARGIN_RATE) : turnover;
     const cashDelta = side === SetupDirection.BUY ? round2(-(value + charges)) : round2(value - charges);
@@ -426,6 +444,7 @@ export class PaperTradingService {
       /** Price the trailing steps are measured against; defaults to targetPrice. */
       trailTarget?: number;
       trailingSl?: boolean;
+      product?: 'NRML' | 'MIS';
       exitReason?: string;
       labStrategy?: string;
       entryReason?: PaperEntryReason;
@@ -451,27 +470,14 @@ export class PaperTradingService {
 
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
     await this.assertContractAllowed(normalizedSymbol, payload);
-    const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
-      payload.side,
-      executionRefPrice,
-      payload.quantity,
-      normalizedSymbol,
-      await this.userCosts(userId),
-    );
-
-    const availableCash = round2(account.cashBalance - (account.reservedCash ?? 0));
-    if (payload.side === SetupDirection.BUY && availableCash + cashDelta < 0) {
-      throw new BadRequestException({
-        code: 'INSUFFICIENT_VIRTUAL_CASH',
-        message: 'Insufficient available virtual cash balance for simulated order',
-      });
-    }
-
     let entryPrice: number | undefined;
+    // An exit belongs to the position it closes, whatever the user's default is today.
+    let product = payload.product;
     if (payload.side === SetupDirection.SELL) {
       const positions = await this.listPositions(userId, account._id.toString());
       const position = positions.find((p) => p.symbol === normalizedSymbol);
       entryPrice = position?.averagePrice;
+      product ??= position?.product;
       const held = position?.quantity ?? 0;
       const available = availableQuantity(held, await this.pendingSellQuantity(account._id, normalizedSymbol));
       if (available < payload.quantity) {
@@ -482,7 +488,23 @@ export class PaperTradingService {
       }
     }
 
-    const order = await this.placeOrder(userId, account, payload, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
+    const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
+      payload.side,
+      executionRefPrice,
+      payload.quantity,
+      normalizedSymbol,
+      await this.userCosts(userId, product),
+    );
+
+    const availableCash = round2(account.cashBalance - (account.reservedCash ?? 0));
+    if (payload.side === SetupDirection.BUY && availableCash + cashDelta < 0) {
+      throw new BadRequestException({
+        code: 'INSUFFICIENT_VIRTUAL_CASH',
+        message: 'Insufficient available virtual cash balance for simulated order',
+      });
+    }
+
+    const order = await this.placeOrder(userId, account, { ...payload, product }, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
     if (entryPrice !== undefined && order.status === 'FILLED') await this.journalSale(userId, order, entryPrice);
     return order;
   }
@@ -615,6 +637,7 @@ export class PaperTradingService {
               targetPrice: payload.targetPrice,
               trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
+              product: payload.product,
               exitReason: payload.exitReason,
               labStrategy: payload.labStrategy,
               entryReason: payload.entryReason,
@@ -1439,11 +1462,13 @@ export class PaperTradingService {
       .find({ accountId, status: 'FILLED' }, null, { session })
       .sort({ createdAt: 1 });
 
-    const map = new Map<string, { qty: number; totalCost: number; realizedPnl: number }>();
+    const map = new Map<string, { qty: number; totalCost: number; realizedPnl: number; product?: 'NRML' | 'MIS' }>();
     for (const o of orders) {
       const pos = map.get(o.symbol) ?? { qty: 0, totalCost: 0, realizedPnl: 0 };
       const price = o.fillPrice ?? o.requestedPrice;
       if (o.side === SetupDirection.BUY) {
+        // Buys of one symbol merge into one position; the latest buy names its product.
+        pos.product = o.product ?? pos.product;
         pos.qty += o.quantity;
         pos.totalCost = round2(pos.totalCost + price * o.quantity);
       } else {
@@ -1462,6 +1487,7 @@ export class PaperTradingService {
         quantity: p.qty,
         averagePrice: p.qty !== 0 ? round2(p.totalCost / Math.abs(p.qty)) : 0,
         realizedPnl: p.realizedPnl,
+        product: p.product,
       }));
   }
 }

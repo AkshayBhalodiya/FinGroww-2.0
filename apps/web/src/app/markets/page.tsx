@@ -70,6 +70,7 @@ export default function MarketsPage() {
         stopLoss: Number(sl) > 0 ? Number(sl) : undefined,
         targetPrice: Number(target) > 0 ? Number(target) : undefined,
         trailingSl: Number(sl) > 0,
+        product,
         clientOrderId: `mkt-${activeRow.symbol}-${Date.now()}`,
       });
       setStatusMsg(`${product} ${side} ${activeRow.symbol} x${qty} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)}`);

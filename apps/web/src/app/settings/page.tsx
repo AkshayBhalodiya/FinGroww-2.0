@@ -19,6 +19,7 @@ export default function SettingsPage() {
   const [slippage, setSlippage] = useState('');
   const [dpCharge, setDpCharge] = useState('');
   const [startingCash, setStartingCash] = useState('');
+  const [intradayBrokerage, setIntradayBrokerage] = useState('');
   const [savedNote, setSavedNote] = useState<string | null>(null);
 
   const [prefsLoaded, setPrefsLoaded] = useState(false);
@@ -34,6 +35,7 @@ export default function SettingsPage() {
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
         setDpCharge(data.dpCharge?.toString() ?? '');
+        setIntradayBrokerage(data.intradayBrokerage?.toString() ?? '');
         setStartingCash(data.startingCash?.toString() ?? '');
         setPrefsLoaded(true);
       })
@@ -51,6 +53,7 @@ export default function SettingsPage() {
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
         dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
+        intradayBrokerage: intradayBrokerage.trim() === '' ? null : Number(intradayBrokerage),
         startingCash: startingCash.trim() === '' ? null : Number(startingCash),
       });
       setSavedNote('Preferences saved to your account.');
@@ -156,6 +159,7 @@ export default function SettingsPage() {
             </label>
             {([
               ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],
+              ['Intraday (MIS) brokerage (₹)', intradayBrokerage, setIntradayBrokerage, 'same as above', 500, 1],
               ['Slippage (% of price)', slippage, setSlippage, 'by instrument', 5, 0.01],
               ['Depository charge per share sale (₹)', dpCharge, setDpCharge, '0', 100, 0.01],
               ['Cash for a new paper portfolio (₹)', startingCash, setStartingCash, '100000', 1000000000, 1000],

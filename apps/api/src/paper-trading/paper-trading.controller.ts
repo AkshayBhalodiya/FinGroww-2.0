@@ -22,6 +22,7 @@ class SubmitPaperOrderDto {
   @IsOptional() @IsNumber() @Min(0.05) stopLoss?: number;
   @IsOptional() @IsNumber() @Min(0.05) targetPrice?: number;
   @IsOptional() @IsBoolean() trailingSl?: boolean;
+  @IsOptional() @IsEnum(['NRML', 'MIS']) product?: 'NRML' | 'MIS';
 }
 
 class ClosePaperPositionDto {

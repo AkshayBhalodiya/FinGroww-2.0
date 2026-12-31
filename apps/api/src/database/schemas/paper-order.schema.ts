@@ -51,6 +51,10 @@ export class PaperOrder {
   @Prop({ default: false })
   trailingSl?: boolean;
 
+  /** Intraday or carry forward; decides which brokerage was charged. */
+  @Prop({ type: String, enum: ['NRML', 'MIS'] })
+  product?: 'NRML' | 'MIS';
+
   @Prop()
   exitReason?: string;
 

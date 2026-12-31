@@ -37,6 +37,7 @@ export interface PaperOrderDto {
   requestedPrice: number;
   fillPrice?: number;
   slippage: number;
+  product?: 'NRML' | 'MIS';
   charges: number;
   stopLoss?: number;
   targetPrice?: number;
@@ -50,6 +51,7 @@ export interface PaperOrderDto {
 }
 
 export interface PaperPositionDto {
+  product?: 'NRML' | 'MIS';
   symbol: string;
   quantity: number;
   averagePrice: number;

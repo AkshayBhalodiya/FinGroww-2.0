@@ -39,6 +39,10 @@ export class UserPreference {
   @Prop({ min: 0, max: 5 })
   slippagePct?: number;
 
+  /** Brokerage for intraday orders; unset uses brokeragePerOrder. */
+  @Prop({ min: 0, max: 500 })
+  intradayBrokerage?: number;
+
   /** Depository charge on each paper share sale; unset charges nothing. */
   @Prop({ min: 0, max: 100 })
   dpCharge?: number;

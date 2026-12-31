@@ -15,6 +15,13 @@ describe('computeOrderFill with user cost settings', () => {
     expect(fill({ brokeragePerOrder: 0 }).charges).toBeCloseTo(fill().charges - 20, 2);
   });
 
+  it('uses the intraday brokerage for intraday orders, and charges them no depository fee', () => {
+    const sell = (product?: 'NRML' | 'MIS') =>
+      service.computeOrderFill(SetupDirection.SELL, 1000, 10, 'RELIANCE', { brokeragePerOrder: 20, intradayBrokerage: 5, dpCharge: 16, product }).charges;
+    expect(sell('MIS')).toBeCloseTo(sell('NRML') - 15 - 16, 2);
+    expect(sell(undefined)).toBe(sell('NRML'));
+  });
+
   it('adds the depository charge to share sales only', () => {
     const sell = (symbol: string, dpCharge?: number) =>
       service.computeOrderFill(SetupDirection.SELL, 1000, 10, symbol, { dpCharge }).charges;

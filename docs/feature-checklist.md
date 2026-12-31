@@ -23,10 +23,10 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [~] | Alerts | Telegram, email, push, sound, per-event switches |
 | [~] | Live trading | readiness checks, order preview, live orders, limits |
 | [ ] | Settings: connections | broker live/sandbox, daily login approval, second broker, Telegram app keys |
-| [~] | Settings: trading | brokerage, slippage, depository charge and starting cash are saved settings (unit tested; DP and starting cash not tried in a browser); still open: delivery/intraday split, partial fills, market hours |
+| [~] | Settings: trading | brokerage, slippage, depository charge and starting cash are saved settings (unit tested; DP and starting cash not tried in a browser); intraday (MIS) brokerage is separate (chosen per order on Markets, elsewhere the default product); still open: partial fills, market hours |
 | [~] | Settings: preferences | default product (Markets), confirm before order (7 order screens; option chain and trade desk have their own), sound (new notification chime); checked in the browser on a temporary database |
 | [ ] | Global | sandbox/live switch, portfolio selector, activity log, notifications, install app |
 
 ## Next
-1. Delivery/intraday split, partial fills, market hours.
+1. Partial fills, market hours.
 2. Compare each remaining page in detail.
