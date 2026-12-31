@@ -11,20 +11,27 @@ function fmt2(n: number): string {
 
 export default function OrdersPage() {
   const [account, setAccount] = useState<PaperAccountDto | null>(null);
+  const [scope, setScope] = useState<'ACTIVE' | 'ALL'>('ACTIVE');
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
   const [tab, setTab] = useState<'ALL' | 'OPEN' | 'WAITING' | 'FILLED' | 'CANCELLED'>('ALL');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | 'AI_RADAR' | 'AI_ZTH' | 'MANUAL'>('ALL');
   const [loading, setLoading] = useState(true);
 
-  async function load() {
+  async function load(targetScope: 'ACTIVE' | 'ALL' = scope) {
+    setLoading(true);
     try {
       const accRes = await apiClient.listPaperAccounts();
       const savedId = typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') : null;
       const acc = accRes.data.find((a) => a.id === savedId) ?? accRes.data[0];
       if (!acc) return;
       setAccount(acc);
-      const res = await apiClient.listPaperOrders(acc.id);
-      setOrders(res.data);
+      if (targetScope === 'ALL') {
+        const allOrd = await Promise.all(accRes.data.map((a) => apiClient.listPaperOrders(a.id).then((r) => r.data).catch(() => [])));
+        setOrders(allOrd.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      } else {
+        const res = await apiClient.listPaperOrders(acc.id);
+        setOrders(res.data);
+      }
     } catch {
       // Signed out
     } finally {
@@ -33,8 +40,8 @@ export default function OrdersPage() {
   }
 
   useEffect(() => {
-    void load();
-  }, []);
+    void load(scope);
+  }, [scope]);
 
   const filtered = useMemo(() => {
     return orders.filter((o) => {
@@ -58,11 +65,32 @@ export default function OrdersPage() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
-      <div>
-        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Orders</div>
-        <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Orders</h1>
-        <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-          Live paper order book with linked Stop-Loss, Target &amp; Trailing SL protection
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Orders</div>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Orders</h1>
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+            Live paper order book with linked Stop-Loss, Target &amp; Trailing SL protection
+          </div>
+        </div>
+        <div style={{ display: 'inline-flex', borderRadius: 8, border: '1px solid var(--border-subtle)', overflow: 'hidden' }}>
+          {(['ACTIVE', 'ALL'] as const).map((sc) => (
+            <button
+              key={sc}
+              type="button"
+              onClick={() => setScope(sc)}
+              style={{
+                height: 32,
+                padding: '0 12px',
+                border: 'none',
+                backgroundColor: scope === sc ? 'var(--bg-elevated)' : 'transparent',
+                color: scope === sc ? 'var(--text-primary)' : 'var(--text-secondary)',
+                fontSize: '0.8125rem',
+              }}
+            >
+              {sc === 'ACTIVE' ? (account?.name ?? 'Active portfolio') : 'All portfolios'}
+            </button>
+          ))}
         </div>
       </div>
 

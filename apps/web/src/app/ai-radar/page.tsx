@@ -148,6 +148,38 @@ export default function AiRadarPage() {
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(240px, 1fr)', gap: 16, alignItems: 'start' }}>
+              <div style={{ display: 'grid', gap: 16 }}>
+              {(() => {
+                const todayKey = new Date().toISOString().slice(0, 10);
+                const todayExits = orders.filter((o) => o.status === 'FILLED' && o.side === 'SELL' && o.createdAt.startsWith(todayKey));
+                if (todayExits.length === 0) return null;
+                return (
+                  <Card title={`Closed today (${todayExits.length})`} subtitle="Executed exits from today">
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
+                        <thead>
+                          <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                            <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>TRADE</th>
+                            <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>QTY</th>
+                            <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>EXIT PRICE</th>
+                            <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>REASON</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {todayExits.slice(0, 6).map((o) => (
+                            <tr key={o.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                              <td style={{ padding: 8, fontWeight: 500 }}>{o.symbol}</td>
+                              <td style={{ padding: 8, textAlign: 'right' }}>{o.quantity}</td>
+                              <td style={{ padding: 8, textAlign: 'right' }}>₹{(o.fillPrice ?? o.requestedPrice).toFixed(2)}</td>
+                              <td style={{ padding: 8, textAlign: 'right', color: 'var(--text-secondary)' }}>{o.exitReason ?? 'EXIT'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                );
+              })()}
               <Card title={`What the Radar Sees (${preset} · Score >= ${cfg.minScore})`} subtitle={`${qualified.length} setups passed all rejection gates · Click any row for Analysis`}>
                 <div style={{ display: 'grid', gap: 10 }} className="tabular-nums">
                   {qualified.slice(0, 12).map((s) => (
@@ -181,9 +213,14 @@ export default function AiRadarPage() {
                   ))}
                 </div>
               </Card>
+              </div>
 
               <Card title="Risk limits today" subtitle={`AI Radar · ${accountName}`}>
                 <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem' }} className="tabular-nums">
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Trades today</span>
+                    <span style={{ fontWeight: 500 }}>{orders.filter((o) => o.createdAt.startsWith(new Date().toISOString().slice(0, 10))).length} / 5</span>
+                  </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Preset</span>
                     <span style={{ fontWeight: 500 }}>{preset}</span>

@@ -299,6 +299,57 @@ export default function PerformancePage() {
             </div>
           </div>
 
+          {filteredTrades.length > 0 && (() => {
+            let cum = 0;
+            const points = filteredTrades.map((t, i) => {
+              cum += t.pnl;
+              return { idx: i, cum };
+            });
+            const minC = Math.min(0, ...points.map((p) => p.cum));
+            const maxC = Math.max(1, ...points.map((p) => p.cum));
+            const span = Math.max(1, maxC - minC);
+            const poly = points
+              .map((p, i) => {
+                const x = points.length === 1 ? 150 : (i / (points.length - 1)) * 300;
+                const y = 70 - ((p.cum - minC) / span) * 60;
+                return `${x.toFixed(1)},${y.toFixed(1)}`;
+              })
+              .join(' ');
+            const byHour = new Map<number, { pnl: number; count: number }>();
+            for (const t of filteredTrades) {
+              const istHour = new Date(new Date(t.soldAt).getTime() + 5.5 * 3600 * 1000).getUTCHours();
+              const prev = byHour.get(istHour) ?? { pnl: 0, count: 0 };
+              byHour.set(istHour, { pnl: prev.pnl + t.pnl, count: prev.count + 1 });
+            }
+            const hours = Array.from(byHour.entries()).sort((a, b) => a[0] - b[0]);
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+                <Card title="Cumulative P&L Curve" subtitle={`Net trajectory across ${points.length} closed trades`}>
+                  <svg viewBox="0 0 300 80" style={{ width: '100%', height: 110 }}>
+                    <polyline
+                      fill="none"
+                      stroke={metrics.netPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)'}
+                      strokeWidth="2"
+                      points={poly}
+                    />
+                  </svg>
+                </Card>
+                <Card title="Entry Hour Edge (IST)" subtitle="Realized net P&L grouped by exit hour">
+                  <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
+                    {hours.map(([hr, val]) => (
+                      <div key={hr} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                        <span>{String(hr).padStart(2, '0')}:00 IST ({val.count} trades)</span>
+                        <span style={{ color: val.pnl >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
+                          {val.pnl >= 0 ? '+' : ''}₹{fmt2(val.pnl)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              </div>
+            );
+          })()}
+
           {perf && perf.byStrategy.length > 0 && (
             <Card title="Service & Strategy Comparison Matrix" subtitle="Win %, Profit Factor, Expectancy & Net P&L by strategy">
               <div style={{ overflowX: 'auto' }}>
