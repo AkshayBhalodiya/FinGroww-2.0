@@ -101,6 +101,7 @@ export interface UserPreferencesDto {
   brokeragePerOrder?: number | null;
   slippagePct?: number | null;
   dpCharge?: number | null;
+  volumeSharePct?: number | null;
   intradayBrokerage?: number | null;
   startingCash?: number | null;
   quietHoursStart?: string;

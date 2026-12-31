@@ -71,6 +71,35 @@ describe('PaperTradingService ledger (replica set)', () => {
     });
   }
 
+  it('with a volume limit, a market buy fills only its share and an exit still fills in full', async () => {
+    const limited = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      {
+        getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }),
+        getCandles: async () => [{ time: new Date(), open: 1000, high: 1000, low: 1000, close: 1000, volume: 400 }],
+      } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { findOne: jest.fn().mockResolvedValue({ volumeSharePct: 1 }) } as never,
+    );
+    const account = await newAccount();
+    const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'MARKET' as const, requestedPrice: 1000 };
+    const request = { ...order, side: SetupDirection.BUY, quantity: 10, clientOrderId: 'vol-buy-000001' };
+
+    const bought = await limited.submitOrder(userId, request);
+    expect([bought.quantity, bought.requestedQuantity]).toEqual([4, 10]);
+    // Sending the same request again returns the same order instead of a conflict.
+    expect((await limited.submitOrder(userId, request)).id).toBe(bought.id);
+
+    await buy(account.id, 'vol-buy-000002', 10);
+    const exit = await limited.submitOrder(userId, {
+      ...order, side: SetupDirection.SELL, quantity: 14, clientOrderId: 'vol-exit-000001', exitReason: 'STOP_LOSS',
+    });
+    expect(exit.quantity).toBe(14);
+  });
+
   it('an exit that names no product takes the product of the position it closes', async () => {
     const account = await newAccount();
     const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'MARKET' as const, requestedPrice: 1000 };

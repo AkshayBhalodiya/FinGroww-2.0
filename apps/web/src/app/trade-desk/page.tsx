@@ -390,7 +390,7 @@ export default function TradeDeskPage() {
             trailingSl: true,
             clientOrderId: `apply-${selected.id}-${Date.now()}`,
           });
-          paperMsg = ` Paper order ${orderRes.data.status} in ${account.name} (${details.orderSymbol} x${totalQty} @ ₹${orderRes.data.fillPrice ?? details.price}).`;
+          paperMsg = ` Paper order ${orderRes.data.status} in ${account.name} (${details.orderSymbol} x${orderRes.data.quantity} @ ₹${orderRes.data.fillPrice ?? details.price}).`;
         } catch (paperErr) {
           paperMsg = ` (Paper order note: ${(paperErr as Error).message})`;
         }

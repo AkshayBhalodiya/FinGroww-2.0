@@ -112,7 +112,7 @@ export default function TipsPage() {
         trailingSl: trailingMode !== 'OFF',
         clientOrderId: `tip-${orderSymbol}-${Date.now()}`,
       });
-      setStatusMsg(`Tip order ${res.data.status}: ${parsed.side} ${orderSymbol} x${qty} @ ₹${res.data.fillPrice ?? price}`);
+      setStatusMsg(`Tip order ${res.data.status}: ${parsed.side} ${orderSymbol} x${res.data.quantity} @ ₹${res.data.fillPrice ?? price}`);
       const newEntry: TipFeedItem = {
         id: `tip-${Date.now()}`,
         channel: 'PASTED',

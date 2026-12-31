@@ -1238,7 +1238,7 @@ export default function PaperTradingPage() {
                         <td style={{ padding: '8px 12px', color: order.side === SetupDirection.BUY ? 'var(--bullish)' : 'var(--bearish)' }}>
                           {order.side} ({order.orderType})
                         </td>
-                        <td style={{ padding: '8px 12px' }}>{order.quantity}</td>
+                        <td style={{ padding: '8px 12px' }}>{order.requestedQuantity ? `${order.quantity} of ${order.requestedQuantity}` : order.quantity}</td>
                         <td style={{ padding: '8px 12px' }}>
                           ₹{(order.fillPrice ?? order.requestedPrice).toLocaleString('en-IN')}
                         </td>

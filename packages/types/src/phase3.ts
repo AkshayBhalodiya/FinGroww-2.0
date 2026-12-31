@@ -37,6 +37,8 @@ export interface PaperOrderDto {
   requestedPrice: number;
   fillPrice?: number;
   slippage: number;
+  /** Set only on a partial fill; quantity is what traded. */
+  requestedQuantity?: number;
   product?: 'NRML' | 'MIS';
   charges: number;
   stopLoss?: number;

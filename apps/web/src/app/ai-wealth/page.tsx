@@ -94,7 +94,7 @@ export default function AiWealthPage() {
         trailingSl: true,
         clientOrderId: `wealth-${symbol}-${Date.now()}`,
       });
-      setStatusMsg(`CNC Paper order ${res.data.status}: ${symbol} x${qty} @ ₹${fmt2(res.data.fillPrice ?? price)}`);
+      setStatusMsg(`CNC Paper order ${res.data.status}: ${symbol} x${res.data.quantity} @ ₹${fmt2(res.data.fillPrice ?? price)}`);
     } catch (err) {
       setStatusMsg(`Error: ${(err as Error).message}`);
     }

@@ -252,6 +252,7 @@ export class PaperTradingService {
       fillPrice: doc.fillPrice,
       slippage: doc.slippage,
       product: doc.product,
+      requestedQuantity: doc.requestedQuantity,
       charges: doc.charges,
       stopLoss: doc.stopLoss,
       targetPrice: doc.targetPrice,
@@ -295,7 +296,7 @@ export class PaperTradingService {
       existing.symbol === payload.symbol.toUpperCase().trim() &&
       existing.side === payload.side &&
       existing.orderType === payload.orderType &&
-      existing.quantity === payload.quantity &&
+      (existing.requestedQuantity ?? existing.quantity) === payload.quantity &&
       existing.requestedPrice === payload.requestedPrice;
     if (!matches) {
       throw new ConflictException({
@@ -392,6 +393,30 @@ export class PaperTradingService {
     );
   }
 
+  /**
+   * How much of a market share order the user's volume limit lets through. Exits and contracts always fill in
+   * full, and so does a symbol with no volume for today: there is nothing to measure against.
+   */
+  private async fillableQuantity(
+    userId: string,
+    symbol: string,
+    order: { orderType: 'MARKET' | 'LIMIT'; quantity: number; exitReason?: string },
+  ): Promise<number> {
+    if (order.orderType !== 'MARKET' || order.exitReason || parseContract(symbol) || /-(CE|PE)$/.test(symbol)) return order.quantity;
+    const share = (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.volumeSharePct;
+    if (!share) return order.quantity;
+    const now = new Date();
+    const bars = await this.marketData.getCandles(symbol, '1d', new Date(now.getTime() - 4 * 86_400_000), now).catch(() => null);
+    const bar = bars?.[bars.length - 1];
+    const day = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    if (!bar || !bar.volume || day(bar.time) !== day(now)) return order.quantity;
+    const limit = Math.floor((bar.volume * share) / 100);
+    if (limit < 1) {
+      throw new BadRequestException({ code: 'VOLUME_TOO_LOW', message: `Not enough traded volume in ${symbol} to fill any of this order` });
+    }
+    return Math.min(order.quantity, limit);
+  }
+
   private async userCosts(userId: string, product?: 'NRML' | 'MIS'): Promise<OrderCosts> {
     const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
     return {
@@ -470,6 +495,10 @@ export class PaperTradingService {
 
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
     await this.assertContractAllowed(normalizedSymbol, payload);
+    // Only the filled part is traded; the rest of the request is dropped.
+    const quantity = await this.fillableQuantity(userId, normalizedSymbol, payload);
+    const requestedQuantity = quantity < payload.quantity ? payload.quantity : undefined;
+
     let entryPrice: number | undefined;
     // An exit belongs to the position it closes, whatever the user's default is today.
     let product = payload.product;
@@ -480,7 +509,7 @@ export class PaperTradingService {
       product ??= position?.product;
       const held = position?.quantity ?? 0;
       const available = availableQuantity(held, await this.pendingSellQuantity(account._id, normalizedSymbol));
-      if (available < payload.quantity) {
+      if (available < quantity) {
         throw new BadRequestException({
           code: 'INSUFFICIENT_HOLDINGS',
           message: `Cannot sell ${payload.quantity} ${normalizedSymbol}; only ${available} available`,
@@ -491,7 +520,7 @@ export class PaperTradingService {
     const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
       payload.side,
       executionRefPrice,
-      payload.quantity,
+      quantity,
       normalizedSymbol,
       await this.userCosts(userId, product),
     );
@@ -504,7 +533,7 @@ export class PaperTradingService {
       });
     }
 
-    const order = await this.placeOrder(userId, account, { ...payload, product }, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
+    const order = await this.placeOrder(userId, account, { ...payload, product, quantity, requestedQuantity }, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
     if (entryPrice !== undefined && order.status === 'FILLED') await this.journalSale(userId, order, entryPrice);
     return order;
   }
@@ -571,7 +600,7 @@ export class PaperTradingService {
   private async placeOrder(
     userId: string,
     account: PaperAccountDocument,
-    payload: Parameters<PaperTradingService['submitOrder']>[1],
+    payload: Parameters<PaperTradingService['submitOrder']>[1] & { requestedQuantity?: number },
     normalizedSymbol: string,
     fill: { fillPrice: number; slippage: number; charges: number; cashDelta: number },
   ): Promise<PaperOrderDto> {
@@ -638,6 +667,7 @@ export class PaperTradingService {
               trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
               product: payload.product,
+              requestedQuantity: payload.requestedQuantity,
               exitReason: payload.exitReason,
               labStrategy: payload.labStrategy,
               entryReason: payload.entryReason,

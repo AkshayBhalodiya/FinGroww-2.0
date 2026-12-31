@@ -188,7 +188,7 @@ export default function OrdersPage() {
                       </td>
                       <td style={{ padding: 8, fontWeight: 500 }}>{o.symbol}</td>
                       <td style={{ padding: 8, color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side}</td>
-                      <td style={{ padding: 8, textAlign: 'right' }}>{o.quantity}</td>
+                      <td style={{ padding: 8, textAlign: 'right' }}>{o.requestedQuantity ? `${o.quantity} of ${o.requestedQuantity}` : o.quantity}</td>
                       <td style={{ padding: 8, textAlign: 'right' }}>₹{fmt2(o.fillPrice ?? o.requestedPrice)}</td>
                       <td style={{ padding: 8, textAlign: 'right', color: 'var(--text-secondary)' }}>
                         {o.stopLoss || o.targetPrice

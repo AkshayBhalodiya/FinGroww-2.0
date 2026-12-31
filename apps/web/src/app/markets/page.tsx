@@ -73,7 +73,7 @@ export default function MarketsPage() {
         product,
         clientOrderId: `mkt-${activeRow.symbol}-${Date.now()}`,
       });
-      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${qty} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)}`);
+      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${res.data.quantity} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)}`);
     } catch (err) {
       setStatusMsg(`Error: ${(err as Error).message}`);
     } finally {

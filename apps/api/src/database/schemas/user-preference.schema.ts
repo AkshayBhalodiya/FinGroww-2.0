@@ -43,6 +43,10 @@ export class UserPreference {
   @Prop({ min: 0, max: 500 })
   intradayBrokerage?: number;
 
+  /** Largest part of the day's traded volume one market order may take; unset fills in full. */
+  @Prop({ min: 0.01, max: 100 })
+  volumeSharePct?: number;
+
   /** Depository charge on each paper share sale; unset charges nothing. */
   @Prop({ min: 0, max: 100 })
   dpCharge?: number;
