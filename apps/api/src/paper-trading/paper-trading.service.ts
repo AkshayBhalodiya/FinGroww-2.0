@@ -117,8 +117,15 @@ interface OrderCosts {
 
 const TIP_SOURCE = 'Pasted tip';
 
+/** Orders placed by hand from a page of their own carry its name in the clientOrderId. */
+function deskOf(clientOrderId?: string): string | undefined {
+  if (clientOrderId?.startsWith('tip-')) return TIP_SOURCE;
+  return clientOrderId?.startsWith('zth-') ? 'AI - ZTH' : undefined;
+}
+
 function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
-  if (doc.clientOrderId?.startsWith('tip-')) return TIP_SOURCE;
+  const desk = deskOf(doc.clientOrderId);
+  if (desk) return desk;
   return LAB_STRATEGIES.find((s) => s.id === doc.labStrategy)?.name ?? strategy ?? (doc.clientOrderId?.startsWith('auto-') ? 'Auto-trade' : 'Manual');
 }
 
@@ -1585,9 +1592,10 @@ export class PaperTradingService {
         stopLoss: o.stopLoss,
         targetPrice: o.targetPrice,
         origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
-        strategy: o.clientOrderId?.startsWith('tip-')
-          ? TIP_SOURCE
-          : (LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ?? strategies.get(setupIdOf(o.clientOrderId) ?? '')),
+        strategy:
+          deskOf(o.clientOrderId) ??
+          LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ??
+          strategies.get(setupIdOf(o.clientOrderId) ?? ''),
       })),
       account.initialBalance,
     );

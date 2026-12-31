@@ -14,7 +14,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [~] | Tips | paste text, read side, symbol, strike, expiry, stop and targets; live price check, sizing by amount, market or limit order, inbox of placed and saved tips, results of pasted tips; an option tip was placed and sold in the browser on a temporary database; no Telegram channel connection, automatic following, or reading text from a screenshot |
 | [~] | Orders | waiting limit orders, open stop/target levels, closed trades with period totals, all orders incl. cancelled, source filter, CSV/Excel export, one or all portfolios; a stop or target cannot be edited from this page |
 | [~] | Radar | desk with open and today's closed auto trades, pipeline monitor, AI vs tips vs manual results, saved limits and instrument choice; no manual approval of setups, AI capital cap, global stop or waiting-for-price mode, and auto buying runs only while Paper Trading is open |
-| [~] | Index option engine | live desk, scans and skips, trade history, settings, auto/manual |
+| [~] | Index option engine | NIFTY and BANKNIFTY desk with lots, stop and target, latest scan, this desk's open and closed trades and win rate, fixed rules; no automatic entry, waiting area, settings or SENSEX |
 | [~] | Multi-strategy options | capital pool, per-strategy on/off, manual/auto |
 | [~] | Charts | ranges, intervals, indicators, suggested plan, order ticket, strike jump |
 | [~] | Long-term picks | ranked list and filters, stock dossier, return simulator, news and settings |

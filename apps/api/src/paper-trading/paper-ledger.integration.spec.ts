@@ -360,4 +360,13 @@ describe('PaperTradingService ledger (replica set)', () => {
 
     expect(orders.map((o) => [o.side, o.source]).sort()).toEqual([['BUY', 'Pasted tip'], ['SELL', 'Manual']]);
   });
+
+  it('names a buy from the index option desk as AI - ZTH', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'zth-RELIANCE-1');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-zth-1');
+
+    expect((await service.getPerformance(userId, account.id)).byStrategy.map((g) => g.key)).toEqual(['AI - ZTH']);
+    expect((await service.listOrders(userId, account.id)).find((o) => o.side === 'BUY')?.source).toBe('AI - ZTH');
+  });
 });

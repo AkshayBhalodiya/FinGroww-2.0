@@ -23,7 +23,7 @@ const money = (n: number) => `${n < 0 ? '-' : ''}₹${fmt2(Math.abs(n))}`;
 const signed = (n: number) => `${n > 0 ? '+' : ''}${money(n)}`;
 const price = (n: number | undefined) => (n === undefined ? '—' : money(n));
 const tone = (n: number) => (n > 0 ? 'var(--bullish)' : n < 0 ? 'var(--bearish)' : 'var(--text-primary)');
-const byTheScanner = (source?: string) => source !== undefined && source !== 'Manual' && source !== 'Pasted tip';
+const byTheScanner = (source?: string) => source !== undefined && !['Manual', 'Pasted tip', 'AI - ZTH'].includes(source);
 
 const button = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
 const chip = (on: boolean) => ({ ...button, borderColor: on ? 'var(--border-strong)' : 'var(--border-subtle)', backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)' }) as const;
@@ -168,7 +168,8 @@ export default function AiRadarPage() {
   const groups = [
     { label: 'AI (auto-trade)', list: aiClosed },
     { label: 'Pasted tips', list: closed.filter((t) => t.strategy === 'Pasted tip') },
-    { label: 'Manual', list: closed.filter((t) => t.origin !== 'Auto-trade' && t.strategy !== 'Pasted tip') },
+    { label: 'Manual', list: closed.filter((t) => t.origin !== 'Auto-trade' && t.strategy !== 'Pasted tip' && t.strategy !== 'AI - ZTH') },
+    { label: 'AI - ZTH (your clicks)', list: closed.filter((t) => t.strategy === 'AI - ZTH') },
   ].map((g) => ({ label: g.label, ...stats(g.list) }));
 
   return (
