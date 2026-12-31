@@ -1,3 +1,5 @@
+import type { OptionChainSnapshotDto } from '@atp/types';
+
 export interface ContractSet {
   underlying: string;
   atmStrike: number;
@@ -36,6 +38,24 @@ export function contractRows(set: ContractSet, optionExpiry: string, type: Contr
   }
   const wanted = strikeSearch.trim();
   return rows.filter((r) => (type === 'ALL' || r.type === type) && (!wanted || String(r.strike ?? '').includes(wanted)));
+}
+
+export interface ContractPrice {
+  price: number;
+  changePercent?: number;
+}
+
+/** Prices of the listed options, from an exchange chain of that expiry only; modelled chains are left out. */
+export function chainPrices(chain: OptionChainSnapshotDto | null, set: ContractSet, expiry: string): Record<string, ContractPrice> {
+  if (!chain || chain.source !== 'NSE_LIVE_OPTION_CHAIN' || chain.underlying !== set.underlying || chain.expiry.slice(0, 10) !== expiry) return {};
+  const byStrike = new Map(chain.strikes.map((row) => [row.strike, row]));
+  const out: Record<string, ContractPrice> = {};
+  for (const row of contractRows(set, expiry, 'ALL', '')) {
+    if (row.type === 'FUT') continue;
+    const quote = byStrike.get(row.strike!)?.[row.type === 'CE' ? 'ce' : 'pe'];
+    if (quote && quote.ltp > 0) out[row.symbol] = { price: quote.ltp, changePercent: quote.changePercent };
+  }
+  return out;
 }
 
 /** Splits an option chain filter such as "25100 CE" into the strike digits and the side. */

@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { LineChart } from 'lucide-react';
 import { SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from './ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../lib/api';
-import { ContractRow, ContractSet, ContractType, contractRows } from '../lib/contracts';
+import { ContractPrice, ContractRow, ContractSet, ContractType, chainPrices, contractRows } from '../lib/contracts';
 
 const UNDERLYINGS = ['NIFTY', 'BANKNIFTY'] as const;
 const TYPES: Array<[ContractType, string]> = [['ALL', 'Everything'], ['FUT', 'Futures'], ['CE', 'Calls'], ['PE', 'Puts']];
@@ -31,6 +33,7 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
   const [target, setTarget] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
+  const [prices, setPrices] = useState<Record<string, ContractPrice>>({});
 
   useEffect(() => {
     let alive = true;
@@ -58,6 +61,25 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
     const timer = setInterval(() => void load(), 5000);
     return () => { alive = false; clearInterval(timer); };
   }, [picked]);
+
+  // Option prices and day change come from the exchange chain; a future has only the engine's model price.
+  useEffect(() => {
+    let alive = true;
+    setPrices({});
+    if (!set || set.underlying !== underlying || !expiry) return;
+    const load = async () => {
+      const [chain, ...futures] = await Promise.all([
+        apiClient.getOptionChain(underlying, expiry, 10).then((r) => r.data).catch(() => null),
+        ...contractRows(set, expiry, 'FUT', '').map((row) =>
+          apiClient.getPaperQuote(row.symbol).then((r) => [row.symbol, { price: r.data.price }] as const).catch(() => null),
+        ),
+      ]);
+      if (alive) setPrices({ ...chainPrices(chain, set, expiry), ...Object.fromEntries(futures.filter((f) => f !== null)) });
+    };
+    void load();
+    const timer = setInterval(() => void load(), 10_000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [set, underlying, expiry]);
 
   async function place(side: SetupDirection) {
     if (!picked || price === null) return;
@@ -120,6 +142,8 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
                   <th style={{ padding: 8, fontWeight: 500 }}>Contract</th>
                   <th style={{ padding: 8, fontWeight: 500 }}>Expiry</th>
                   <th style={{ padding: 8, fontWeight: 500, textAlign: 'right' }}>Lot size</th>
+                  <th style={{ padding: 8, fontWeight: 500, textAlign: 'right' }}>Last price</th>
+                  <th style={{ padding: 8, fontWeight: 500, textAlign: 'right' }}>Change</th>
                 </tr>
               </thead>
               <tbody>
@@ -133,6 +157,18 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
                     </td>
                     <td style={{ padding: 8, color: 'var(--text-secondary)' }}>{shortDate(r.expiry)}</td>
                     <td style={{ padding: 8, textAlign: 'right' }}>{r.lotSize}</td>
+                    <td style={{ padding: 8, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {prices[r.symbol] ? `₹${fmt2(prices[r.symbol].price)}` : '—'}
+                      {r.type === 'FUT' && prices[r.symbol] && <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>model</span>}
+                      {r.type !== 'FUT' && prices[r.symbol] && (
+                        <Link href={`/chart/option?contract=${r.symbol}`} aria-label={`Chart of ${name(r)}`} title="Premium chart" style={{ marginLeft: 6, color: 'var(--text-secondary)', verticalAlign: 'middle' }}>
+                          <LineChart size={13} />
+                        </Link>
+                      )}
+                    </td>
+                    <td style={{ padding: 8, textAlign: 'right', color: (prices[r.symbol]?.changePercent ?? 0) < 0 ? 'var(--bearish)' : prices[r.symbol]?.changePercent ? 'var(--bullish)' : 'var(--text-secondary)' }}>
+                      {prices[r.symbol]?.changePercent === undefined ? '—' : `${prices[r.symbol].changePercent! > 0 ? '+' : ''}${prices[r.symbol].changePercent!.toFixed(2)}%`}
+                    </td>
                   </tr>
                 ))}
               </tbody>
