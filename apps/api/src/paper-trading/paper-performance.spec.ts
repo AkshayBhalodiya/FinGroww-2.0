@@ -89,3 +89,37 @@ describe('closed trade rows', () => {
     expect(r.trades[0]).toMatchObject({ stopLoss: 95, targetPrice: undefined });
   });
 });
+
+describe('R multiple', () => {
+  const trades = (fills: PerformanceFill[]) => summarisePerformance(fills, 100000).trades;
+
+  it('is the net result over what the stop at entry put at risk', () => {
+    const [win] = trades([fill('BUY', 100, 10, { initialStop: 95 }), fill('SELL', 110, 10)]);
+
+    expect(win.rMultiple).toBe(2);
+  });
+
+  it('adds up the risk of each buy and shares it over partial exits', () => {
+    const rows = trades([
+      fill('BUY', 100, 10, { initialStop: 90 }),
+      fill('BUY', 120, 10, { initialStop: 100 }),
+      fill('SELL', 125, 10),
+      fill('SELL', 95, 10),
+    ]);
+
+    // Average entry 110; 300 at risk on 20 shares, so 150 on each half.
+    expect(rows.map((t) => t.rMultiple)).toEqual([1, -1]);
+  });
+
+  it('is left out when a buy had no stop, or one that risked nothing', () => {
+    const rows = trades([
+      fill('BUY', 100, 10, { initialStop: 90 }),
+      fill('BUY', 100, 10),
+      fill('SELL', 110, 20),
+      fill('BUY', 100, 10, { initialStop: 100 }),
+      fill('SELL', 110, 10),
+    ]);
+
+    expect(rows.map((t) => t.rMultiple)).toEqual([undefined, undefined]);
+  });
+});

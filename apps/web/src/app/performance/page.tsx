@@ -73,10 +73,20 @@ function Results({ items }: { items: Array<{ key: string; label: string; netPnl:
   );
 }
 
+async function openResult(accountIds: string[]) {
+  const held = (await Promise.all(accountIds.map((id) => apiClient.listPaperPositions(id)))).flatMap((r) => r.data).filter((p) => p.quantity > 0);
+  const amounts = await Promise.all(
+    held.map(async (p) => ((p.lastPrice ?? (await apiClient.getPaperQuote(p.symbol)).data.price) - p.averagePrice) * p.quantity),
+  );
+  return { amount: amounts.reduce((total, a) => total + a, 0), positions: held.length };
+}
+
 export default function PerformancePage() {
   const [accounts, setAccounts] = useState<PaperAccountDto[]>([]);
   const [selected, setSelected] = useState('');
   const [all, setAll] = useState<PaperClosedTradeDto[]>([]);
+  /** Result of what is still held, at current prices; null until every price is in. */
+  const [openPnl, setOpenPnl] = useState<{ amount: number; positions: number } | null>(null);
   const [period, setPeriod] = useState<Period>('ALL');
   const [strategy, setStrategy] = useState(ALL);
   const [loading, setLoading] = useState(true);
@@ -95,6 +105,8 @@ export default function PerformancePage() {
       const ids = id === ALL ? list.map((a) => a.id) : [id];
       const results = await Promise.all(ids.map((accountId) => apiClient.getPaperPerformance(accountId)));
       setAll(byClose(results.flatMap((r) => r.data.trades)));
+      setOpenPnl(null);
+      void openResult(ids).then(setOpenPnl).catch(() => {});
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -119,12 +131,14 @@ export default function PerformancePage() {
   const week = stats(inPeriod(mine, '7D'));
   // The strategy table always shows every strategy, so one can be picked from it.
   const matrix = groupTrades(inPeriod(all, period), 'strategy');
+  const withR = trades.filter((t) => t.rMultiple !== undefined);
+  const averageR = withR.length ? withR.reduce((total, t) => total + t.rMultiple!, 0) / withR.length : null;
   const ranked = [...trades].sort((a, b) => b.netPnl - a.netPnl);
   const recent = [...trades].reverse().slice(0, 25);
 
   function download(kind: 'csv' | 'xls') {
-    const header = ['Symbol', 'Strategy', 'Qty', 'Entry', 'Exit', 'Invested', 'Charges', 'Gross P&L', 'Net P&L', 'Opened', 'Closed', 'Exit reason'];
-    downloadTable(`performance-${period.toLowerCase()}`, kind, [header, ...trades.map((t) => [t.symbol, t.strategy, t.quantity, t.entryPrice, t.exitPrice, t.invested, t.charges, t.grossPnl, t.netPnl, t.openedAt, t.closedAt, t.exit])]);
+    const header = ['Symbol', 'Strategy', 'Qty', 'Entry', 'Exit', 'Invested', 'Charges', 'Gross P&L', 'Net P&L', 'R', 'Opened', 'Closed', 'Exit reason'];
+    downloadTable(`performance-${period.toLowerCase()}`, kind, [header, ...trades.map((t) => [t.symbol, t.strategy, t.quantity, t.entryPrice, t.exitPrice, t.invested, t.charges, t.grossPnl, t.netPnl, t.rMultiple ?? '', t.openedAt, t.closedAt, t.exit])]);
   }
 
   const none = <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>No closed trades in this period.</div>;
@@ -181,6 +195,8 @@ export default function PerformancePage() {
             <Tile label="Expectancy per trade" value={signed(s.expectancy)} color={tone(s.expectancy)} note={`Avg win ${money(s.avgWin)} · loss ${money(s.avgLoss)}`} />
             <Tile label="Max drawdown" value={money(s.maxDrawdown)} note={ofBase(s.maxDrawdown)} />
             <Tile label="Best trade" value={signed(s.best)} color={tone(s.best)} note={`Worst ${signed(s.worst)}`} />
+            <Tile label="Open P&L" value={openPnl ? signed(openPnl.amount) : '—'} color={openPnl ? tone(openPnl.amount) : undefined} note={openPnl ? `${openPnl.positions} held now, before exit charges` : 'Reading prices'} />
+            <Tile label="Average R" value={averageR === null ? '—' : `${averageR.toFixed(2)}R`} color={averageR === null ? undefined : tone(averageR)} note={`${withR.length} of ${tradeCount(trades.length)} had a stop at entry`} />
             <Tile label="Winners held" value={held(s.holdWinMinutes)} note={`Losers held ${held(s.holdLossMinutes)}`} />
           </div>
 
@@ -248,7 +264,7 @@ export default function PerformancePage() {
                     <thead>
                       <tr style={headRow}>
                         <th style={th(false)}>Symbol</th><th style={th(false)}>Closed</th><th style={th()}>Qty</th><th style={th()}>Entry → exit</th>
-                        <th style={th()}>Invested</th><th style={th()}>Charges</th><th style={th()}>Net P&L</th><th style={th()}>Return</th><th style={th()}>Held</th><th style={th(false)}>Exit reason</th>
+                        <th style={th()}>Invested</th><th style={th()}>Charges</th><th style={th()}>Net P&L</th><th style={th()}>Return</th><th style={th()}>R</th><th style={th()}>Held</th><th style={th(false)}>Exit reason</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -262,6 +278,7 @@ export default function PerformancePage() {
                           <td style={td()}>{money(t.charges)}</td>
                           <td style={{ ...td(), color: tone(t.netPnl), fontWeight: 500 }}>{signed(t.netPnl)}</td>
                           <td style={td()}>{roi(t).toFixed(2)}%</td>
+                          <td style={td()}>{t.rMultiple === undefined ? '—' : t.rMultiple.toFixed(2)}</td>
                           <td style={td()}>{held(Math.round((Date.parse(t.closedAt) - Date.parse(t.openedAt)) / 60_000))}</td>
                           <td style={{ ...td(false), color: 'var(--text-secondary)' }}>{t.exit}</td>
                         </tr>

@@ -816,6 +816,7 @@ export class PaperTradingService {
               slippage: fill.slippage,
               charges: fill.charges,
               stopLoss: payload.stopLoss,
+              initialStop: payload.stopLoss,
               targetPrice: payload.targetPrice,
               trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
@@ -1815,6 +1816,7 @@ export class PaperTradingService {
         filledAt: tradedAt(o).toISOString(),
         exitReason: o.exitReason,
         stopLoss: o.stopLoss,
+        initialStop: o.initialStop,
         targetPrice: o.targetPrice,
         origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
         strategy:

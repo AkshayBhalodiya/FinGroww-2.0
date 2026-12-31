@@ -14,6 +14,8 @@ export interface PerformanceFill {
   strategy?: string;
   stopLoss?: number;
   targetPrice?: number;
+  /** Stop given with the order, before any trailing or edit. */
+  initialStop?: number;
 }
 
 /** A sell matched against the average cost of the position it reduced. */
@@ -28,6 +30,8 @@ interface OpenPosition {
   openedAt: string;
   stopLoss?: number;
   targetPrice?: number;
+  /** Money the entry stops put at risk; unknown once any buy came without one. */
+  risk?: number;
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -54,10 +58,14 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
     if (fill.side === 'BUY') {
       const origin = fill.origin === 'AUTO' ? 'Auto-trade' : 'Manual';
       // Adding to a position keeps the label of the order that opened it.
-      const position = held ?? { quantity: 0, cost: 0, buyCharges: 0, origin, strategy: fill.strategy ?? origin, openedAt: fill.filledAt };
+      const position = held ?? { quantity: 0, cost: 0, buyCharges: 0, risk: 0, origin, strategy: fill.strategy ?? origin, openedAt: fill.filledAt };
       position.quantity += fill.quantity;
       position.cost += fill.price * fill.quantity;
       position.buyCharges += fill.charges;
+      position.risk =
+        position.risk !== undefined && fill.initialStop && fill.initialStop < fill.price
+          ? position.risk + (fill.price - fill.initialStop) * fill.quantity
+          : undefined;
       position.stopLoss = fill.stopLoss;
       position.targetPrice = fill.targetPrice;
       open.set(fill.symbol, position);
@@ -70,6 +78,7 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
     const buyCharges = held.buyCharges * share;
     const charges = buyCharges + fill.charges;
     const entryPrice = cost / quantity;
+    const risk = held.risk === undefined ? undefined : held.risk * share;
     closed.push({
       symbol: fill.symbol,
       quantity,
@@ -86,11 +95,13 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
       strategy: held.strategy,
       stopLoss: held.stopLoss,
       targetPrice: held.targetPrice,
+      rMultiple: risk ? round2((fill.price * quantity - cost - charges) / risk) : undefined,
       exit: EXIT_LABELS[fill.exitReason ?? ''] ?? 'Sold by you',
     });
     held.quantity -= quantity;
     held.cost -= cost;
     held.buyCharges -= buyCharges;
+    if (held.risk !== undefined && risk !== undefined) held.risk -= risk;
     if (held.quantity <= 0) open.delete(fill.symbol);
   }
   return closed;

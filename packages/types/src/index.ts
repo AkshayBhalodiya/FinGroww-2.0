@@ -169,6 +169,8 @@ export interface PaperClosedTradeDto {
   /** Protection set on the last buy of the position this sell reduced. */
   stopLoss?: number;
   targetPrice?: number;
+  /** Net result over the money the stops given at entry put at risk; absent without such a stop. */
+  rMultiple?: number;
 }
 
 export interface PaperPerformanceDto {

@@ -42,6 +42,10 @@ export class PaperOrder {
   @Prop()
   stopLoss?: number;
 
+  /** Stop given with the order; trailing and edits change stopLoss only. */
+  @Prop()
+  initialStop?: number;
+
   @Prop()
   targetPrice?: number;
 
