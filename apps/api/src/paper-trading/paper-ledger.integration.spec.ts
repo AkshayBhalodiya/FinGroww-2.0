@@ -426,6 +426,39 @@ describe('PaperTradingService ledger (replica set)', () => {
     await expect(bot.decideProposal(userId, waiting[0].id, true)).rejects.toThrow('not found');
   });
 
+  it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {
+    const limits = { dailyLossLimit: 3000, maxOpenPositions: 5, autoPaused: true, autoCapital: 0 };
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn(async () => limits) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Capped', 100000);
+    const autoBuy = (symbol: string) =>
+      (bot as any).autoBuy(userId, {
+        accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET',
+        quantity: 3, requestedPrice: 1000, clientOrderId: `auto-cap-${symbol}`,
+      });
+
+    await expect(autoBuy('RELIANCE')).rejects.toThrow('stopped');
+
+    Object.assign(limits, { autoPaused: false, autoCapital: 5000 });
+    // A manual holding does not use up the auto cap.
+    await bot.submitOrder(userId, { accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 4, requestedPrice: 1000, clientOrderId: 'manual-cap-1' });
+    await autoBuy('RELIANCE');
+    await expect(autoBuy('TCS')).rejects.toThrow('capital cap');
+    expect(await orderModel.countDocuments({ symbol: 'TCS' })).toBe(0);
+
+    // A buy approved later is held to the same cap.
+    const doc = { userId, status: 'PENDING', createdAt: new Date(), save: jest.fn(), request: { accountId: account.id, symbol: 'WIPRO', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 3, requestedPrice: 1000, clientOrderId: 'auto-cap-WIPRO' } };
+    Object.assign(bot, { proposals: { findById: async () => doc } });
+    await expect(bot.decideProposal(userId, new Types.ObjectId().toString(), true)).rejects.toThrow('capital cap');
+    expect(doc.status).toBe('PENDING');
+  });
+
   it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {
     const account = await newAccount(100000);
     await buy(account.id, 'funds-1');

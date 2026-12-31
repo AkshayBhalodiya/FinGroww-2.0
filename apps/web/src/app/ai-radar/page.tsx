@@ -110,6 +110,7 @@ export default function AiRadarPage() {
   const [minScore, setMinScore] = useState(72);
   const [maxOpen, setMaxOpen] = useState('');
   const [lossLimit, setLossLimit] = useState('');
+  const [autoCapital, setAutoCapital] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,6 +146,7 @@ export default function AiRadarPage() {
       setRisk(r.data);
       setMaxOpen(String(r.data.maxOpenPositions));
       setLossLimit(String(r.data.dailyLossLimit));
+      setAutoCapital(r.data.autoCapital ? String(r.data.autoCapital) : '');
     }).catch(() => undefined);
   }, []);
 
@@ -167,7 +169,7 @@ export default function AiRadarPage() {
   });
 
   const saveLimits = () => void run(async () => {
-    const res = await apiClient.updateRiskSettings({ maxOpenPositions: Number(maxOpen), dailyLossLimit: Number(lossLimit) });
+    const res = await apiClient.updateRiskSettings({ maxOpenPositions: Number(maxOpen), dailyLossLimit: Number(lossLimit), autoCapital: Number(autoCapital) || 0 });
     setRisk(res.data);
     return 'Limits saved.';
   });
@@ -223,6 +225,26 @@ export default function AiRadarPage() {
         </div>
         <button type="button" style={button} disabled={busy} onClick={scan}>{busy ? 'Working...' : 'Run Radar Scan'}</button>
       </div>
+
+      {risk && (
+        <div style={{ ...row, justifyContent: 'space-between', fontSize: '0.8125rem' }}>
+          <span style={{ color: risk.autoPaused ? 'var(--bearish)' : 'var(--text-secondary)' }}>
+            {risk.autoPaused ? 'Auto-trade is stopped for all portfolios. Stop-losses and targets still work.' : 'Auto-trade may open new trades where you have switched it on.'}
+          </span>
+          <button
+            type="button"
+            style={{ ...button, color: risk.autoPaused ? 'var(--text-primary)' : 'var(--bearish)' }}
+            disabled={busy}
+            onClick={() => void run(async () => {
+              const res = await apiClient.updateRiskSettings({ autoPaused: !risk.autoPaused });
+              setRisk(res.data);
+              return res.data.autoPaused ? 'Stopped all new auto-trade buys.' : 'Auto-trade may buy again.';
+            })}
+          >
+            {risk.autoPaused ? 'Resume auto-trade' : 'Stop all auto buying'}
+          </button>
+        </div>
+      )}
 
       {message && <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: '0.8125rem' }}>{message}</div>}
       {error && <ErrorState message={error} />}
@@ -357,6 +379,9 @@ export default function AiRadarPage() {
               </label>
               <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem' }}>Daily loss limit (₹)
                 <input type="number" min={100} required value={lossLimit} onChange={(e) => setLossLimit(e.target.value)} style={{ ...button, width: 160 }} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem' }}>Auto-trade capital cap (₹)
+                <input type="number" min={0} placeholder="No cap" value={autoCapital} onChange={(e) => setAutoCapital(e.target.value)} style={{ ...button, width: 180 }} />
               </label>
               <button type="submit" style={button} disabled={busy || !risk}>Save limits</button>
             </form>

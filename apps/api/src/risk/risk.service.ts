@@ -37,6 +37,8 @@ export class RiskService {
       dailyLossLimit: doc.dailyLossLimit,
       weeklyLossLimit: doc.weeklyLossLimit,
       maxOpenPositions: doc.maxOpenPositions,
+      autoPaused: Boolean(doc.autoPaused),
+      autoCapital: doc.autoCapital ?? 0,
     };
   }
 
@@ -53,6 +55,8 @@ export class RiskService {
       dailyLossLimit: doc.dailyLossLimit,
       weeklyLossLimit: doc.weeklyLossLimit,
       maxOpenPositions: doc.maxOpenPositions,
+      autoPaused: Boolean(doc.autoPaused),
+      autoCapital: doc.autoCapital ?? 0,
     };
   }
 

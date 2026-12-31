@@ -22,6 +22,14 @@ export class RiskProfile {
 
   @Prop({ required: true, default: 20 })
   maxOpenPositions!: number;
+
+  /** Stops every new auto-trade buy; exits still run. */
+  @Prop({ default: false })
+  autoPaused?: boolean;
+
+  /** Most money auto-trade may have invested per paper portfolio. 0 means no cap. */
+  @Prop({ default: 0 })
+  autoCapital?: number;
 }
 
 export const RiskProfileSchema = SchemaFactory.createForClass(RiskProfile);

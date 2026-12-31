@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsEnum, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
 import { InstrumentType, SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { RiskService } from './risk.service';
@@ -11,6 +11,8 @@ class UpdateRiskSettingsDto {
   @IsOptional() @IsNumber() @Min(100) dailyLossLimit?: number;
   @IsOptional() @IsNumber() @Min(100) weeklyLossLimit?: number;
   @IsOptional() @IsInt() @Min(1) @Max(50) maxOpenPositions?: number;
+  @IsOptional() @IsBoolean() autoPaused?: boolean;
+  @IsOptional() @IsNumber() @Min(0) autoCapital?: number;
 }
 
 class PositionSizeDto {

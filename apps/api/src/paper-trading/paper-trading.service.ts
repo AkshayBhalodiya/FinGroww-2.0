@@ -424,6 +424,9 @@ export class PaperTradingService {
   /** Sends an auto-trade buy, or parks it for approval when the portfolio asks for that. */
   private async autoBuy(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1]): Promise<PaperOrderDto> {
     const account = await this.getOwnedAccount(userId, request.accountId);
+    const { autoPaused, autoCapital } = await this.risk.getSettings(userId);
+    if (autoPaused) throw new Error('Auto-trade is stopped in your limits');
+    await this.assertWithinAutoCapital(userId, request, autoCapital);
     if (!account.approvalRequired || !this.proposals) return this.submitOrder(userId, request);
 
     const added = await this.proposals
@@ -437,6 +440,22 @@ export class PaperTradingService {
       this.alert(userId, 'Auto-trade needs your approval', `${paperSymbolLabel(request.symbol)} qty ${request.quantity} at about ₹${request.requestedPrice}. Approve it on AI Radar today.`, 'TRADES');
     }
     throw new Error('Sent for your approval');
+  }
+
+  /** Refuses a buy that would take auto-trade's holdings in this portfolio past the cap. */
+  private async assertWithinAutoCapital(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1], cap?: number): Promise<void> {
+    if (!cap) return;
+    const orders = await this.orderModel
+      .find({ accountId: new Types.ObjectId(request.accountId), status: 'FILLED', side: SetupDirection.BUY })
+      .sort({ createdAt: 1 });
+    // A holding belongs to auto-trade when its latest buy did.
+    const latest = new Map(orders.map((o) => [o.symbol, o.clientOrderId]));
+    const used = (await this.listPositions(userId, request.accountId))
+      .filter((p) => p.quantity > 0 && latest.get(p.symbol)?.startsWith('auto-'))
+      .reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+    if (used + investedValue(request.symbol, request.quantity, request.requestedPrice) > cap) {
+      throw new ConflictException({ code: 'PAPER_AUTO_CAPITAL_CAP', message: `Over the auto-trade capital cap of ₹${cap}` });
+    }
   }
 
   /** Today's buys still waiting, oldest first. A signal from an earlier day is too old to act on. */
@@ -472,6 +491,7 @@ export class PaperTradingService {
       if ((request.stopLoss && price <= request.stopLoss) || (request.targetPrice && price >= request.targetPrice)) {
         throw new ConflictException({ code: 'PAPER_PROPOSAL_MISSED', message: `The price is now ₹${round2(price)}, outside this trade's stop-loss and target. Reject it.` });
       }
+      await this.assertWithinAutoCapital(userId, { ...request, requestedPrice: price }, (await this.risk.getSettings(userId)).autoCapital);
       await this.submitOrder(userId, { ...request, requestedPrice: price });
     }
     doc.status = approve ? 'APPROVED' : 'REJECTED';

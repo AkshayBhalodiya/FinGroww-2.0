@@ -283,6 +283,10 @@ export interface RiskSettings {
   dailyLossLimit: number;
   weeklyLossLimit: number;
   maxOpenPositions: number;
+  /** No new auto-trade buys while true. */
+  autoPaused?: boolean;
+  /** Cap on money auto-trade has invested per paper portfolio; 0 means none. */
+  autoCapital?: number;
 }
 
 export interface PositionSizeRequest {
