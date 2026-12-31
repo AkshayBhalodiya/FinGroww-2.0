@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength, IsNumber, Min, Max } from 'class-validator';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { UsersService } from './users.service';
 
@@ -16,6 +16,12 @@ class UpdatePreferencesDto {
   @IsOptional() @IsArray() @IsString({ each: true }) preferredIndices?: string[];
   @IsOptional() @IsString() experienceLevel?: string;
   @IsOptional() @IsBoolean() notificationsEnabled?: boolean;
+  @IsOptional() @IsIn(['NRML', 'MIS']) defaultProduct?: 'NRML' | 'MIS';
+  @IsOptional() @IsBoolean() confirmBeforeOrder?: boolean;
+  @IsOptional() @IsBoolean() soundEnabled?: boolean;
+  @IsOptional() @IsNumber() @Min(0) @Max(500) brokeragePerOrder?: number | null;
+  @IsOptional() @IsNumber() @Min(0) @Max(5) slippagePct?: number | null;
+  @IsOptional() @IsArray() @IsIn(['TRADES', 'SIGNALS'], { each: true }) mutedAlerts?: string[];
   @IsOptional() @IsString() quietHoursStart?: string;
   @IsOptional() @IsString() quietHoursEnd?: string;
 }

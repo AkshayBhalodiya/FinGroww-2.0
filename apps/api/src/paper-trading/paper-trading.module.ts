@@ -4,6 +4,7 @@ import { PaperAccount, PaperAccountSchema } from '../database/schemas/paper-acco
 import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.schema';
 import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
 import { Setup, SetupSchema } from '../database/schemas/setup.schema';
+import { UserPreference, UserPreferenceSchema } from '../database/schemas/user-preference.schema';
 import { StrategyLabModule } from '../strategy/lab/lab.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { PaperExitMonitor } from './paper-exit-monitor';
@@ -31,6 +32,7 @@ import { OptionsModule } from '../options/options.module';
       { name: PaperOrder.name, schema: PaperOrderSchema },
       { name: PaperLedgerEntry.name, schema: PaperLedgerEntrySchema },
       { name: Setup.name, schema: SetupSchema },
+      { name: UserPreference.name, schema: UserPreferenceSchema },
     ]),
   ],
   controllers: [PaperTradingController],

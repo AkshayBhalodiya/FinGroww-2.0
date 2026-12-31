@@ -16,7 +16,7 @@ import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { BarList, SplitBar } from '../../components/ui/Charts';
 import { useLiveMarket } from '../../components/AppShell';
-import { apiClient } from '../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { PaperPerformance } from '../../components/PaperPerformance';
 import { ClosedTrades, HoldingCard, HoldingView } from '../../components/paper/TradeViews';
 import { TodayCard } from '../../components/paper/TodayCard';
@@ -300,7 +300,7 @@ export default function PaperTradingPage() {
       const requestId = pendingOrderRequest.current.clientOrderId;
       const parsedSl = stopLoss.trim() ? Number(stopLoss) : undefined;
       const parsedTarget = targetPrice.trim() ? Number(targetPrice) : undefined;
-      await apiClient.submitPaperOrder({
+      await submitOrderWithConfirm({
         accountId: account.id,
         symbol: symbol.trim().toUpperCase(),
         side,

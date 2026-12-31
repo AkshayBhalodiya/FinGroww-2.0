@@ -3,6 +3,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableEx
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { ChannelStatusDto } from '@atp/types';
+import type { AlertCategory } from '../database/schemas/notification.schema';
 import { UserChannel, UserChannelDocument } from '../database/schemas/user-channel.schema';
 import { UserPreference, UserPreferenceDocument } from '../database/schemas/user-preference.schema';
 import { sendExpoPush } from './expo-push';
@@ -91,12 +92,13 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Never throws: a delivery problem must not break the trade or alert that caused it. */
-  async notify(userId: string, title: string, body: string): Promise<void> {
+  async notify(userId: string, title: string, body: string, category?: AlertCategory): Promise<void> {
     try {
       const channel = await this.channels.findOne({ userId: new Types.ObjectId(userId) });
       if (!channel) return;
       const preference = await this.preferences.findOne({ userId: new Types.ObjectId(userId) });
       if (preference?.notificationsEnabled === false) return;
+      if (category && preference?.mutedAlerts?.includes(category)) return;
       if (inQuietHours(new Date(), preference?.quietHoursStart, preference?.quietHoursEnd)) return;
 
       const sends: Array<Promise<unknown>> = [];

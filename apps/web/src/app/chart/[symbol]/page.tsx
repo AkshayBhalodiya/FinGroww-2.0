@@ -10,7 +10,7 @@ import { Card } from '../../../components/ui/Primitives';
 import { CandlestickChart, ChartSetupOverlay } from '../../../components/ui/CandlestickChart';
 import { PriceAlertForm } from '../../../components/PriceAlertForm';
 import { useLiveMarket } from '../../../components/AppShell';
-import { apiClient } from '../../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../../lib/api';
 
 const INTERVAL_MS: Record<CandleInterval, number> = {
   [CandleInterval.M1]: 60_000,
@@ -448,7 +448,7 @@ export default function SymbolChartPage() {
                   let acc = accRes.data[0];
                   if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
                   const ref = livePrice ?? candles[candles.length - 1]?.close ?? 100;
-                  const res = await apiClient.submitPaperOrder({
+                  const res = await submitOrderWithConfirm({
                     accountId: acc.id,
                     symbol: rawSymbol,
                     side: ticketSide,

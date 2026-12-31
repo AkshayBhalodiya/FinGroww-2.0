@@ -93,6 +93,13 @@ export interface UserPreferencesDto {
   preferredIndices: string[];
   experienceLevel: string;
   notificationsEnabled: boolean;
+  defaultProduct: 'NRML' | 'MIS';
+  confirmBeforeOrder: boolean;
+  soundEnabled: boolean;
+  mutedAlerts: string[];
+  /** null or absent: the built-in rate applies. */
+  brokeragePerOrder?: number | null;
+  slippagePct?: number | null;
   quietHoursStart?: string;
   quietHoursEnd?: string;
 }

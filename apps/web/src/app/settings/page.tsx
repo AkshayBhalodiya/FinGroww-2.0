@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Card } from '../../components/ui/Primitives';
+import { apiClient } from '../../lib/api';
 
 type SettingsTab = 'CONNECTIONS' | 'TRADING' | 'TIPS' | 'ALERTS' | 'LIVE' | 'ACCOUNT';
 
@@ -13,13 +14,43 @@ export default function SettingsPage() {
   const [defaultProduct, setDefaultProduct] = useState<'NRML' | 'MIS'>('NRML');
   const [confirmBeforePlace, setConfirmBeforePlace] = useState(true);
   const [soundChime, setSoundChime] = useState(true);
+  // Empty string means "use the built-in rate".
+  const [brokerage, setBrokerage] = useState('');
+  const [slippage, setSlippage] = useState('');
   const [savedNote, setSavedNote] = useState<string | null>(null);
 
-  function onSavePrefs() {
-    window.localStorage.setItem('atp_pref_product', defaultProduct);
-    window.localStorage.setItem('atp_pref_confirm', confirmBeforePlace ? '1' : '0');
-    window.localStorage.setItem('atp_pref_sound', soundChime ? '1' : '0');
-    setSavedNote('Preferences saved locally.');
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiClient
+      .getPreferences()
+      .then(({ data }) => {
+        setDefaultProduct(data.defaultProduct);
+        setConfirmBeforePlace(data.confirmBeforeOrder);
+        setSoundChime(data.soundEnabled);
+        setBrokerage(data.brokeragePerOrder?.toString() ?? '');
+        setSlippage(data.slippagePct?.toString() ?? '');
+        setPrefsLoaded(true);
+      })
+      .catch(() => setPrefsError('Could not load your preferences. Sign in and reload the page.'));
+  }, []);
+
+  async function onSavePrefs() {
+    setSavedNote(null);
+    setPrefsError(null);
+    try {
+      await apiClient.updatePreferences({
+        defaultProduct,
+        confirmBeforeOrder: confirmBeforePlace,
+        soundEnabled: soundChime,
+        brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
+        slippagePct: slippage.trim() === '' ? null : Number(slippage),
+      });
+      setSavedNote('Preferences saved to your account.');
+    } catch {
+      setPrefsError('Could not save your preferences. Please try again.');
+    }
   }
 
   return (
@@ -55,6 +86,8 @@ export default function SettingsPage() {
 
       {savedNote && <div style={{ fontSize: '0.8125rem', color: 'var(--bullish)' }}>{savedNote}</div>}
 
+      {prefsError && <div role="alert" style={{ fontSize: '0.8125rem', color: 'var(--bearish)' }}>{prefsError}</div>}
+
       {tab === 'CONNECTIONS' && (
         <div style={{ display: 'grid', gap: 16 }}>
           <Card title="Broker Connections (Upstox & Angel One)" subtitle="Manage read-only market data and broker session credentials">
@@ -72,6 +105,7 @@ export default function SettingsPage() {
             <div style={{ display: 'grid', gap: 10, maxWidth: 420, fontSize: '0.8125rem' }}>
               <input
                 type="text"
+                autoComplete="off"
                 placeholder="Telegram API ID"
                 value={tgApiId}
                 onChange={(e) => setTgApiId(e.target.value)}
@@ -79,6 +113,7 @@ export default function SettingsPage() {
               />
               <input
                 type="password"
+                autoComplete="new-password"
                 placeholder="Telegram API Hash"
                 value={tgApiHash}
                 onChange={(e) => setTgApiHash(e.target.value)}
@@ -113,7 +148,16 @@ export default function SettingsPage() {
               <span>Confirm before placing paper order</span>
               <input type="checkbox" checked={confirmBeforePlace} onChange={(e) => setConfirmBeforePlace(e.target.checked)} />
             </label>
-            <button type="button" onClick={onSavePrefs} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
+            {([
+              ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],
+              ['Slippage (% of price)', slippage, setSlippage, 'by instrument', 5, 0.01],
+            ] as const).map(([label, value, set, placeholder, max, step]) => (
+              <label key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span>{label}</span>
+                <input type="number" min={0} max={max} step={step} value={value} placeholder={placeholder} onChange={(e) => set(e.target.value)} style={{ width: 130, height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+              </label>
+            ))}
+            <button type="button" onClick={onSavePrefs} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
               Save Preferences
             </button>
           </div>
@@ -135,6 +179,9 @@ export default function SettingsPage() {
               <span>Notification Sound Chime</span>
               <input type="checkbox" checked={soundChime} onChange={(e) => setSoundChime(e.target.checked)} />
             </label>
+            <button type="button" onClick={onSavePrefs} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
+              Save Preferences
+            </button>
             <Link href="/alerts" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
               Open Price Alerts &amp; Channels
             </Link>

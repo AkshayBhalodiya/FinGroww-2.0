@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { OptionChainSnapshotDto, OptionType, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
-import { apiClient } from '../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -59,7 +59,7 @@ export default function ComeBackPage() {
       if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
       const lotSize = chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30);
       const contractSym = `${underlying}-${chain.expiry.replace(/-/g, '')}-${row.strike}-${optionType}`;
-      const res = await apiClient.submitPaperOrder({
+      const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol: contractSym,
         side: SetupDirection.BUY,

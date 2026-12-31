@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { OptionChainSnapshotDto, OptionType, PaperOrderDto, PaperPositionDto, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
-import { apiClient } from '../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -109,7 +109,7 @@ export default function AiZthPage() {
       let acc = accRes.data[0];
       if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
       const contractSym = `${c.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
-      const res = await apiClient.submitPaperOrder({
+      const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol: contractSym,
         side: SetupDirection.BUY,

@@ -5,6 +5,7 @@ import { AdvancedAlertRuleItem, AlertConditionType, AlertRuleItem, NotificationI
 import { colors } from '@atp/ui-tokens';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
+import { playChime } from '../../lib/chime';
 
 export default function AlertsPage() {
   const [alerts, setAlerts] = useState<AlertRuleItem[]>([]);
@@ -21,7 +22,7 @@ export default function AlertsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [soundOn, setSoundOn] = useState(true);
-  const [alertTriggers, setAlertTriggers] = useState({ approval: true, tipOutcome: true, slTargetFill: true });
+  const [mutedAlerts, setMutedAlerts] = useState<string[] | null>(null);
   const [deviceNote, setDeviceNote] = useState<string | null>(null);
 
   function load() {
@@ -38,7 +39,32 @@ export default function AlertsPage() {
 
   useEffect(() => {
     load();
+    apiClient
+      .getPreferences()
+      .then((r) => {
+        setSoundOn(r.data.soundEnabled);
+        setMutedAlerts(r.data.mutedAlerts);
+      })
+      .catch(() => {});
   }, []);
+
+  function onCategoryChange(key: string, send: boolean) {
+    const before = mutedAlerts ?? [];
+    const next = send ? before.filter((k) => k !== key) : [...before, key];
+    setMutedAlerts(next);
+    apiClient.updatePreferences({ mutedAlerts: next }).catch(() => {
+      setMutedAlerts(before);
+      setDeviceNote('Could not save that switch.');
+    });
+  }
+
+  function onSoundChange(on: boolean) {
+    setSoundOn(on);
+    apiClient.updatePreferences({ soundEnabled: on }).catch(() => {
+      setSoundOn(!on);
+      setDeviceNote('Could not save the sound setting.');
+    });
+  }
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -80,19 +106,19 @@ export default function AlertsPage() {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-        <Card title="Alert me when…" subtitle="Trigger preferences">
+        <Card title="Send to my devices" subtitle="Telegram and push. The list below keeps everything.">
           <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
             {([
-              ['approval', 'A tip needs my approval, or waits for its entry'],
-              ['tipOutcome', 'A tip was traded, refused or skipped'],
-              ['slTargetFill', 'Stop-loss, target or limit order filled'],
+              ['TRADES', 'Activity on my paper positions'],
+              ['SIGNALS', 'New ideas from setups, screeners and strategies'],
             ] as const).map(([key, label]) => (
               <label key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span>{label}</span>
                 <input
                   type="checkbox"
-                  checked={alertTriggers[key]}
-                  onChange={(e) => setAlertTriggers((prev) => ({ ...prev, [key]: e.target.checked }))}
+                  disabled={mutedAlerts === null}
+                  checked={!mutedAlerts?.includes(key)}
+                  onChange={(e) => onCategoryChange(key, e.target.checked)}
                 />
               </label>
             ))}
@@ -103,7 +129,7 @@ export default function AlertsPage() {
           <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>Sound</span>
-              <input type="checkbox" checked={soundOn} onChange={(e) => setSoundOn(e.target.checked)} />
+              <input type="checkbox" checked={soundOn} onChange={(e) => onSoundChange(e.target.checked)} />
             </label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
@@ -121,7 +147,10 @@ export default function AlertsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setDeviceNote(soundOn ? 'Test chime triggered.' : 'Sound is muted.')}
+                onClick={() => {
+                  if (soundOn) playChime();
+                  setDeviceNote(soundOn ? 'Test chime played.' : 'Sound is muted.');
+                }}
                 style={{ padding: '6px 12px', borderRadius: 6, border: '1px solid var(--border-subtle)', backgroundColor: 'transparent', color: 'var(--text-primary)', fontSize: '0.8125rem' }}
               >
                 Test sound &amp; alert

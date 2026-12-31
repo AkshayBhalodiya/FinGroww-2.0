@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { OptionType, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
-import { apiClient } from '../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 
 interface TipFeedItem {
   id: string;
@@ -100,7 +100,7 @@ export default function TipsPage() {
 
       const lots = Math.max(1, Math.floor(amountPerTrade / Math.max(1, price * lotSize)));
       const qty = lots * lotSize;
-      const res = await apiClient.submitPaperOrder({
+      const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol: orderSymbol,
         side: parsed.side,

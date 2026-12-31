@@ -682,8 +682,8 @@ export class SetupsService implements OnModuleInit {
     try {
       const savers = await this.prefModel.find({ setupId: doc._id, state: 'SAVED' });
       for (const { userId } of savers) {
-        await this.notifications.create({ userId, title, message, read: false });
-        await this.messaging?.notify(String(userId), title, message);
+        await this.notifications.create({ userId, title, message, read: false, category: 'SIGNALS' });
+        await this.messaging?.notify(String(userId), title, message, 'SIGNALS');
       }
     } catch (err) {
       this.logger.warn(`Setup alert failed: ${(err as Error).message}`);

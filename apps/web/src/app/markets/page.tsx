@@ -1,12 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
-import { apiClient } from '../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -19,6 +19,10 @@ export default function MarketsPage() {
   const [selectedSym, setSelectedSym] = useState<string | null>(null);
   const [side, setSide] = useState<SetupDirection>(SetupDirection.BUY);
   const [product, setProduct] = useState<'NRML' | 'MIS'>('NRML');
+
+  useEffect(() => {
+    apiClient.getPreferences().then((r) => setProduct(r.data.defaultProduct)).catch(() => {});
+  }, []);
   const [qty, setQty] = useState(1);
   const [sl, setSl] = useState('');
   const [target, setTarget] = useState('');
@@ -56,7 +60,7 @@ export default function MarketsPage() {
       const accRes = await apiClient.listPaperAccounts();
       let acc = accRes.data[0];
       if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
-      const res = await apiClient.submitPaperOrder({
+      const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol: activeRow.symbol,
         side,
@@ -276,7 +280,7 @@ export default function MarketsPage() {
                   Full Chart ↗
                 </Link>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                 {[SetupDirection.BUY, SetupDirection.SELL].map((s) => (
                   <button
                     key={s}
@@ -295,7 +299,7 @@ export default function MarketsPage() {
                   </button>
                 ))}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                 {(['NRML', 'MIS'] as const).map((p) => (
                   <button
                     key={p}
@@ -318,14 +322,14 @@ export default function MarketsPage() {
                 <span>Qty</span>
                 <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value)))} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                 <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
                   <span>SL (opt)</span>
-                  <input type="number" value={sl} onChange={(e) => setSl(e.target.value)} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+                  <input type="number" value={sl} onChange={(e) => setSl(e.target.value)} style={{ width: '100%', minWidth: 0, height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
                 </label>
                 <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
                   <span>Target (opt)</span>
-                  <input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+                  <input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={{ width: '100%', minWidth: 0, height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
                 </label>
               </div>
               <div style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>

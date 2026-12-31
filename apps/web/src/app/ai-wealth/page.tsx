@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
-import { apiClient } from '../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -82,7 +82,7 @@ export default function AiWealthPage() {
       let acc = accRes.data[0];
       if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
       const qty = Math.max(1, Math.floor(25000 / Math.max(1, price)));
-      const res = await apiClient.submitPaperOrder({
+      const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol,
         side: SetupDirection.BUY,

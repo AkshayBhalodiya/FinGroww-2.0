@@ -193,8 +193,8 @@ export class StrategyLabService implements OnModuleInit, OnModuleDestroy {
       const listeners = await this.channels.find({}, { userId: 1 });
       for (const { userId } of listeners) {
         for (const item of news) {
-          await this.notifications?.create({ userId, ...item, read: false });
-          await this.messaging?.notify(String(userId), item.title, item.message);
+          await this.notifications?.create({ userId, ...item, read: false, category: 'SIGNALS' });
+          await this.messaging?.notify(String(userId), item.title, item.message, 'SIGNALS');
         }
       }
     } catch (err) {

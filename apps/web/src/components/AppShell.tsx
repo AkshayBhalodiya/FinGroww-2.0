@@ -42,6 +42,7 @@ import {
 import { InstrumentItem, MarketOverviewData, PaperAccountDto, PaperOrderDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { apiClient } from '../lib/api';
+import { playChime } from '../lib/chime';
 import { PwaInstall } from './PwaInstall';
 
 interface LiveMarketContextValue {
@@ -147,6 +148,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [recentActivity, setRecentActivity] = useState<PaperOrderDto[]>([]);
 
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // Chime when a notification arrives that was not there on the previous check.
+  useEffect(() => {
+    let seen: Set<string> | null = null;
+    const check = async () => {
+      if (!window.localStorage.getItem('atp_access_token')) return;
+      try {
+        const { data } = await apiClient.listNotifications();
+        const fresh = seen !== null && data.some((n) => !seen!.has(n.id));
+        seen = new Set(data.map((n) => n.id));
+        if (fresh && (await apiClient.getPreferences()).data.soundEnabled) playChime();
+      } catch {
+        // Offline or signed out: try again on the next tick.
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -444,6 +464,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 />
                 <input
                   className="search-input"
+                  type="search"
+                  name="symbol-search"
+                  autoComplete="off"
                   aria-label="Search symbol"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}

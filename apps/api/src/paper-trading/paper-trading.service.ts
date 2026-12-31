@@ -58,6 +58,7 @@ import { StrategyLabService } from '../strategy/lab/lab.service';
 import { LAB_STRATEGIES } from '../strategy/lab/strategies';
 import { summarisePerformance } from './paper-performance';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
+import { UserPreference, UserPreferenceDocument } from '../database/schemas/user-preference.schema';
 import { JournalService } from '../journal/journal.service';
 import { NseOptionChainProvider } from '../options/nse-option-chain.provider';
 
@@ -122,6 +123,7 @@ export class PaperTradingService {
     @Optional() private readonly lab?: StrategyLabService,
     @Optional() private readonly journal?: JournalService,
     @Optional() private readonly nseOptionChain?: NseOptionChainProvider,
+    @Optional() @InjectModel(UserPreference.name) private readonly prefModel?: Model<UserPreferenceDocument>,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -379,12 +381,24 @@ export class PaperTradingService {
     );
   }
 
-  computeOrderFill(side: SetupDirection, requestedPrice: number, quantity: number, symbol = '') {
+  private async userCosts(userId: string): Promise<{ brokeragePerOrder?: number; slippagePct?: number }> {
+    const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
+    return { brokeragePerOrder: pref?.brokeragePerOrder, slippagePct: pref?.slippagePct };
+  }
+
+  computeOrderFill(
+    side: SetupDirection,
+    requestedPrice: number,
+    quantity: number,
+    symbol = '',
+    costs: { brokeragePerOrder?: number; slippagePct?: number } = {},
+  ) {
     const rates = costRates(symbol);
-    const slippage = round2(requestedPrice * rates.slippage);
+    const slippageRate = costs.slippagePct == null ? rates.slippage : costs.slippagePct / 100;
+    const slippage = round2(requestedPrice * slippageRate);
     const fillPrice = side === SetupDirection.BUY ? round2(requestedPrice + slippage) : round2(requestedPrice - slippage);
     const turnover = round2(fillPrice * quantity);
-    const charges = round2(20 + turnover * rates.charge); // flat Rs 20 + simulated STT/exchange/GST
+    const charges = round2((costs.brokeragePerOrder ?? 20) + turnover * rates.charge); // brokerage + simulated STT/exchange/GST
     // A future blocks margin instead of its full value; a SELL is settled against the average cost in placeOrder.
     const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * FUTURE_MARGIN_RATE) : turnover;
     const cashDelta = side === SetupDirection.BUY ? round2(-(value + charges)) : round2(value - charges);
@@ -437,6 +451,7 @@ export class PaperTradingService {
       executionRefPrice,
       payload.quantity,
       normalizedSymbol,
+      await this.userCosts(userId),
     );
 
     const availableCash = round2(account.cashBalance - (account.reservedCash ?? 0));
@@ -850,7 +865,7 @@ export class PaperTradingService {
     const key = `${userId}|${symbol}|${istDayStart(new Date()).getTime()}`;
     if (this.warned.has(key)) return;
     this.warned.add(key);
-    void this.messaging?.notify(userId, `${symbol}: check this holding`, reason);
+    void this.messaging?.notify(userId, `${symbol}: check this holding`, reason, 'TRADES');
   }
 
   private singleFlight<T>(running: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
@@ -872,7 +887,7 @@ export class PaperTradingService {
     return this.singleFlight(this.runningExits, accountId, async () => {
       const result = await this.runExitEvaluation(userId, accountId);
       for (const exit of result.closed) {
-        void this.messaging?.notify(userId, 'Paper position closed', `${exit.symbol} at ₹${exit.exitPrice} (${exit.reason})`);
+        void this.messaging?.notify(userId, 'Paper position closed', `${exit.symbol} at ₹${exit.exitPrice} (${exit.reason})`, 'TRADES');
       }
       return result;
     });
@@ -1020,7 +1035,7 @@ export class PaperTradingService {
     return this.singleFlight(this.runningCycles, accountId, async () => {
       const result = await this.runCycle(userId, accountId, options);
       for (const entry of result.entered) {
-        void this.messaging?.notify(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, ${entry.targetPrice ? `target ₹${entry.targetPrice}` : 'exit by strategy rule'}`);
+        void this.messaging?.notify(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, ${entry.targetPrice ? `target ₹${entry.targetPrice}` : 'exit by strategy rule'}`, 'TRADES');
       }
       return result;
     });

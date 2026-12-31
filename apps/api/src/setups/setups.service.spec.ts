@@ -197,7 +197,7 @@ describe('SetupsService alerts and history', () => {
 
     expect(prefs.find).toHaveBeenCalledWith({ setupId: doc._id, state: 'SAVED' });
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId, title: 'TCS setup activated' }));
-    expect(messaging.notify).toHaveBeenCalledWith(userId.toString(), 'TCS setup activated', expect.stringContaining('entry zone'));
+    expect(messaging.notify).toHaveBeenCalledWith(userId.toString(), 'TCS setup activated', expect.stringContaining('entry zone'), 'SIGNALS');
   });
 
   it('lists running setups together with the ones closed in the last 30 days', async () => {

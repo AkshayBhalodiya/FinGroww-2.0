@@ -1,0 +1,32 @@
+# Feature checklist (reference review: 31 Dec 2026)
+
+Features are listed in our own words. Design, naming and wording stay ours.
+
+Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] done and verified.
+
+| Status | Area | Sub-sections / capabilities to compare |
+|---|---|---|
+| [~] | Dashboard | index strip, balance/invested/P&L cards, recent orders, portfolios, movers |
+| [~] | Markets | contract search, type filters, buy/sell/details, lot sizes, commodity (MCX) contracts |
+| [~] | Option chain | underlying, expiry, strike range, CE/PE filter, PCR/ATM, trade from price |
+| [~] | Performance | period and service filters, CSV/Excel export, P&L curve, hour edge, exit reasons, service matrix |
+| [~] | Holdings | overview, open, closed, waiting; add funds; sentiment panel |
+| [~] | Tips | inbox, waiting, performance, sources, follow settings, paste text or screenshot |
+| [~] | Orders | waiting, open, trades; service filter; one or all portfolios |
+| [~] | Radar | desk, pipeline monitor, source comparison, settings, daily risk limits |
+| [~] | Index option engine | live desk, scans and skips, trade history, settings, auto/manual |
+| [~] | Multi-strategy options | capital pool, per-strategy on/off, manual/auto |
+| [~] | Charts | ranges, intervals, indicators, suggested plan, order ticket, strike jump |
+| [~] | Long-term picks | ranked list and filters, stock dossier, return simulator, news and settings |
+| [~] | Reports | daily and weekly rejection backtracking, run now |
+| [~] | Portfolios | create with starting cash, rename, switch |
+| [~] | Alerts | Telegram, email, push, sound, per-event switches |
+| [~] | Live trading | readiness checks, order preview, live orders, limits |
+| [ ] | Settings: connections | broker live/sandbox, daily login approval, second broker, Telegram app keys |
+| [~] | Settings: trading | brokerage and slippage now apply to new paper orders (unit tested); still open: delivery/intraday split, DP charge, partial fills, market hours, starting cash |
+| [~] | Settings: preferences | default product (Markets), confirm before order (7 order screens; option chain and trade desk have their own), sound (new notification chime); checked in the browser on a temporary database |
+| [ ] | Global | sandbox/live switch, portfolio selector, activity log, notifications, install app |
+
+## Next
+1. Remaining charge and portfolio settings.
+2. Compare each remaining page in detail.

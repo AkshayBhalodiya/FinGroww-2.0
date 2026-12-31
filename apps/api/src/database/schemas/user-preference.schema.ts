@@ -23,6 +23,26 @@ export class UserPreference {
   @Prop({ default: true })
   notificationsEnabled!: boolean;
 
+  @Prop({ default: 'NRML', enum: ['NRML', 'MIS'] })
+  defaultProduct!: 'NRML' | 'MIS';
+
+  @Prop({ default: true })
+  confirmBeforeOrder!: boolean;
+
+  @Prop({ default: true })
+  soundEnabled!: boolean;
+
+  /** Paper-fill overrides; unset keeps the built-in rate for the instrument. */
+  @Prop({ min: 0, max: 500 })
+  brokeragePerOrder?: number;
+
+  @Prop({ min: 0, max: 5 })
+  slippagePct?: number;
+
+  /** Alert categories that are not pushed to Telegram, phone or browser. */
+  @Prop({ type: [String], default: [] })
+  mutedAlerts!: string[];
+
   @Prop()
   quietHoursStart?: string;
 
