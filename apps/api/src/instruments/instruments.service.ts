@@ -22,6 +22,7 @@ import {
   MAX_CANDLE_COUNT,
   SYNTHETIC_CANDLE_SOURCE,
 } from './synthetic-candles';
+import { barClosed, groupCandles } from './group-candles';
 
 function isCandleInterval(value: string): value is CandleInterval {
   return Object.values(CandleInterval).some((interval) => interval === value);
@@ -127,6 +128,7 @@ export class InstrumentsService implements OnModuleInit {
     intervalInput: string = CandleInterval.M15,
     fromInput?: string,
     toInput?: string,
+    forming = false,
   ): Promise<{
     instrument: InstrumentItem;
     interval: CandleInterval;
@@ -202,6 +204,8 @@ export class InstrumentsService implements OnModuleInit {
 
     const intervalMap: Partial<Record<CandleInterval, '1m' | '5m' | '15m' | '1h' | '1d'>> = {
       [CandleInterval.M1]: '1m',
+      // The source has no 3m bars, so they are built from 1m.
+      [CandleInterval.M3]: '1m',
       [CandleInterval.M5]: '5m',
       [CandleInterval.M15]: '15m',
       [CandleInterval.H1]: '1h',
@@ -209,8 +213,13 @@ export class InstrumentsService implements OnModuleInit {
     };
     const providerInterval = intervalMap[interval];
     if (providerInterval && providerBacked && this.marketData) {
-      const realBars = await this.marketData.getCandles(instrument.symbol, providerInterval, from, to);
-      if (realBars && realBars.length > 0) {
+      const until = forming ? new Date(now) : to;
+      const fetched = (await this.marketData.getCandles(instrument.symbol, providerInterval, from, until)) ?? [];
+      const realBars =
+        forming || interval === CandleInterval.M3
+          ? groupCandles(fetched.filter((bar) => (forming ? bar.time <= until : bar.time < until)), intervalMs)
+          : fetched;
+      if (realBars.length > 0) {
         const candles: MarketCandleDto[] = realBars.slice(-MAX_PROVIDER_BARS).map((bar) => ({
           instrumentId: instrument.id,
           symbol: instrument.symbol,
@@ -222,7 +231,7 @@ export class InstrumentsService implements OnModuleInit {
           close: bar.close,
           volume: bar.volume,
           source: this.marketData!.source,
-          isClosed: true,
+          isClosed: !forming || barClosed(bar.time, intervalMs, now),
         }));
         return {
           instrument,

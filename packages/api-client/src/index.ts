@@ -292,6 +292,7 @@ export class AtpApiClient {
     id: string,
     interval: CandleInterval = CandleInterval.M15,
     range?: { from: string; to: string },
+    forming = false,
   ): Promise<ApiSuccessResponse<{
     instrument: InstrumentItem;
     interval: CandleInterval;
@@ -307,6 +308,7 @@ export class AtpApiClient {
       qs.set('from', range.from);
       qs.set('to', range.to);
     }
+    if (forming) qs.set('forming', 'true');
     return this.request(`/api/v1/instruments/${encodeURIComponent(id)}/candles?${qs.toString()}`);
   }
   getMarketOverview(): Promise<ApiSuccessResponse<MarketOverviewData>> { return this.request('/api/v1/market/overview'); }

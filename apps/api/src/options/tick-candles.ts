@@ -2,6 +2,7 @@ import { CandleInterval, MarketCandleDto } from '@atp/types';
 
 const STEP_MS: Partial<Record<CandleInterval, number>> = {
   [CandleInterval.M1]: 60_000,
+  [CandleInterval.M3]: 3 * 60_000,
   [CandleInterval.M5]: 5 * 60_000,
   [CandleInterval.M15]: 15 * 60_000,
 };

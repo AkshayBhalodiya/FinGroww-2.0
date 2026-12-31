@@ -32,13 +32,15 @@ export class InstrumentsController {
   @ApiQuery({ name: 'interval', required: false, example: '15m' })
   @ApiQuery({ name: 'from', required: false, description: 'ISO timestamp; must be supplied with to' })
   @ApiQuery({ name: 'to', required: false, description: 'ISO timestamp; must be supplied with from' })
+  @ApiQuery({ name: 'forming', required: false, description: 'true adds the bar still in progress' })
   getCandles(
     @Param('id') id: string,
     @Query('interval') interval?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('forming') forming?: string,
   ) {
-    return this.instrumentsService.getCandles(id, interval, from, to);
+    return this.instrumentsService.getCandles(id, interval, from, to, forming === 'true');
   }
 
   @Get(':id')

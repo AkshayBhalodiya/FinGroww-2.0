@@ -39,7 +39,7 @@ export class OptionsController {
   @Get('chart')
   @ApiOperation({ summary: "Today's premium candles for one option contract" })
   chart(@Query('contract') contract = '', @Query('interval') interval?: string) {
-    const bars = [CandleInterval.M1, CandleInterval.M5, CandleInterval.M15].find((i) => i === interval) ?? CandleInterval.M5;
+    const bars = [CandleInterval.M1, CandleInterval.M3, CandleInterval.M5, CandleInterval.M15].find((i) => i === interval) ?? CandleInterval.M5;
     return this.optionsService.getContractChart(contract, bars);
   }
 

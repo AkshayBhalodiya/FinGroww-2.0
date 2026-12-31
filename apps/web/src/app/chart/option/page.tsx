@@ -10,7 +10,7 @@ import { CandlestickChart } from '../../../components/ui/CandlestickChart';
 import { apiClient } from '../../../lib/api';
 
 const NO_CANDLES: OptionChartDto['candles'] = [];
-const INTERVALS = [CandleInterval.M1, CandleInterval.M5, CandleInterval.M15];
+const INTERVALS = [CandleInterval.M1, CandleInterval.M3, CandleInterval.M5, CandleInterval.M15];
 
 function OptionChart() {
   const contract = (useSearchParams().get('contract') ?? '').toUpperCase();

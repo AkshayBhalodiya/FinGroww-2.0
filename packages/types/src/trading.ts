@@ -22,6 +22,7 @@ export enum DataFreshness {
 
 export enum CandleInterval {
   M1 = '1m',
+  M3 = '3m',
   M5 = '5m',
   M15 = '15m',
   H1 = '1h',

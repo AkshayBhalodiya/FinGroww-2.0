@@ -15,6 +15,7 @@ import { PaperTicket } from '../../../components/PaperTicket';
 
 const INTERVAL_MS: Record<CandleInterval, number> = {
   [CandleInterval.M1]: 60_000,
+  [CandleInterval.M3]: 3 * 60_000,
   [CandleInterval.M5]: 5 * 60_000,
   [CandleInterval.M15]: 15 * 60_000,
   [CandleInterval.H1]: 60 * 60_000,
@@ -26,7 +27,7 @@ type Mode = ChartStyle | 'HEIKIN_ASHI';
 
 /** Calendar days to ask for, trading days to keep, and the intervals the data source can fill. */
 const RANGES: Record<Range, { days: number; sessions?: number; intervals: CandleInterval[] }> = {
-  '1D': { days: 5, sessions: 1, intervals: [CandleInterval.M1, CandleInterval.M5, CandleInterval.M15] },
+  '1D': { days: 5, sessions: 1, intervals: [CandleInterval.M1, CandleInterval.M3, CandleInterval.M5, CandleInterval.M15] },
   '5D': { days: 10, sessions: 5, intervals: [CandleInterval.M5, CandleInterval.M15, CandleInterval.H1] },
   '1M': { days: 31, intervals: [CandleInterval.M15, CandleInterval.H1, CandleInterval.D1] },
   '3M': { days: 92, intervals: [CandleInterval.H1, CandleInterval.D1] },
@@ -90,7 +91,8 @@ export default function SymbolChartPage() {
   const [tick, setTick] = useState(0);
 
   const displayCandles = useMemo(() => (mode === 'HEIKIN_ASHI' ? toHeikinAshi(candles) : candles), [candles, mode]);
-  const readings = useMemo(() => chartReadings(candles), [candles]);
+  // Readings wait for a bar to close, so they do not flip while it is still moving.
+  const readings = useMemo(() => chartReadings(candles.filter((c) => c.isClosed)), [candles]);
 
   useEffect(() => {
     if (query.trim().length < 2) {
@@ -109,7 +111,7 @@ export default function SymbolChartPage() {
     };
   }, [query]);
 
-  // Intraday charts pick up each bar as it closes.
+  // Intraday charts follow the bar being formed.
   useEffect(() => {
     if (interval === CandleInterval.D1) return;
     const timer = setInterval(() => setTick((n) => n + 1), 30_000);
@@ -119,7 +121,7 @@ export default function SymbolChartPage() {
   function pickRange(next: Range) {
     setRange(next);
     const allowed = RANGES[next].intervals;
-    if (!allowed.includes(interval)) setChartInterval(next === '3M' || next === '1M' ? allowed[allowed.length - 1] : allowed[Math.min(1, allowed.length - 1)]);
+    if (!allowed.includes(interval)) setChartInterval(next === '3M' || next === '1M' ? allowed[allowed.length - 1] : allowed.includes(CandleInterval.M5) ? CandleInterval.M5 : allowed[Math.min(1, allowed.length - 1)]);
   }
 
   useEffect(() => {
@@ -185,12 +187,13 @@ export default function SymbolChartPage() {
         const res = await apiClient.getInstrumentCandles(instrument.id, interval, {
           from: new Date(toMs - RANGES[range].days * 86_400_000).toISOString(),
           to: new Date(toMs).toISOString(),
-        });
+        }, true);
         if (cancelled) return;
         const bars = lastSessions(res.data.candles, RANGES[range].sessions);
         setCandles(bars);
         setSimulated(res.data.label === 'SIMULATED');
-        setMeta(`${res.data.source} • ${res.data.label} • ${bars.length} closed bars`);
+        const open = bars.filter((c) => !c.isClosed).length;
+        setMeta(`${res.data.source} • ${res.data.label} • ${bars.length - open} closed bars${open ? ' + 1 forming' : ''}`);
       } catch (err) {
         if (!cancelled) {
           setCandles([]);
