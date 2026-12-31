@@ -5,6 +5,10 @@ import { IsArray, IsNumber, Min } from 'class-validator';
 import { OptionType, PayoffLegInput } from '@atp/types';
 import { OptionalJwtAuthGuard } from '../common/guards/auth.guards';
 import { OptionsService } from './options.service';
+import { FNO_UNIVERSE } from '../market-overview/fno-universe';
+
+/** Tickers NSE has renamed since the stock universe was written; the chain only answers to the new ones. */
+const RENAMED: Record<string, string> = { ZOMATO: 'ETERNAL', TATAMOTORS: 'TMPV' };
 
 class PayoffDto {
   @IsArray() legs!: PayoffLegInput[];
@@ -19,6 +23,12 @@ export class OptionsController {
   constructor(private readonly optionsService: OptionsService) {}
 
   @SkipThrottle()
+  @Get('underlyings')
+  @ApiOperation({ summary: 'Indices and F&O stocks that have an option chain' })
+  underlyings() {
+    return ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', ...FNO_UNIVERSE.map((s) => RENAMED[s.symbol] ?? s.symbol).sort()];
+  }
+
   @Get('chain')
   @ApiOperation({ summary: 'Read option chain snapshot with OI, IV, PCR and Greeks' })
   getChain(

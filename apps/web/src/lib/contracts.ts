@@ -37,3 +37,9 @@ export function contractRows(set: ContractSet, optionExpiry: string, type: Contr
   const wanted = strikeSearch.trim();
   return rows.filter((r) => (type === 'ALL' || r.type === type) && (!wanted || String(r.strike ?? '').includes(wanted)));
 }
+
+/** Splits an option chain filter such as "25100 CE" into the strike digits and the side. */
+export function parseChainFilter(query: string): { strike: string; side: 'CE' | 'PE' | null } {
+  const side = /(CE|PE)/i.exec(query)?.[1]?.toUpperCase() as 'CE' | 'PE' | undefined;
+  return { strike: query.replace(/\D/g, ''), side: side ?? null };
+}

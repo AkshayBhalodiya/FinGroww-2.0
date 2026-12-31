@@ -452,6 +452,7 @@ export class AtpApiClient {
   }>> {
     return this.request('/api/v1/setups/comeback/scan');
   }
+  getOptionUnderlyings(): Promise<ApiSuccessResponse<string[]>> { return this.request('/api/v1/options/underlyings'); }
   getOptionContracts(underlying: string, expiry?: string): Promise<ApiSuccessResponse<OptionContractsResponse>> {
     const q = new URLSearchParams({ underlying, ...(expiry ? { expiry } : {}) });
     return this.request(`/api/v1/options/contracts?${q.toString()}`);

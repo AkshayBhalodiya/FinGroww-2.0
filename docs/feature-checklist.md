@@ -8,7 +8,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 |---|---|---|
 | [~] | Dashboard | index strip, balance/invested/P&L cards, recent orders, portfolios, movers |
 | [~] | Markets | shares and NIFTY / BANKNIFTY contracts views; contract list has futures plus calls and puts 5 strikes each side of the money, type filters, strike search, lot sizes, ticket with stop-loss and target; checked in the browser on a temporary database with the market closed, so no contract fill was seen there; no last price or change columns; BSE and commodity (MCX) contracts not available |
-| [~] | Option chain | underlying, expiry, strike range, CE/PE filter, PCR/ATM, trade from price |
+| [~] | Option chain | indices and F&O stocks, expiry, 5 to 20 strikes, spot/ATM/PCR/max pain, strike or CE/PE filter, chart link, ticket with lots, MIS/NRML and editable stop-loss and target; checked in the browser with the market closed, so no option fill was seen there; NIFTYNXT50 and BSE indices not offered; symbols the data source does not know still get a model-derived chain |
 | [~] | Performance | period and service filters, CSV/Excel export, P&L curve, hour edge, exit reasons, service matrix |
 | [~] | Holdings | overview, open, closed, waiting; add funds; sentiment panel |
 | [~] | Tips | inbox, waiting, performance, sources, follow settings, paste text or screenshot |
