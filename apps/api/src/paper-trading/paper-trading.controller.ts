@@ -53,6 +53,8 @@ class PositionLevelsDto {
 class AutoTradeSettingDto {
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsBoolean() approval?: boolean;
+  @IsOptional() @IsIn(['OFF', 'RANGE', 'FIXED']) priceWait?: 'OFF' | 'RANGE' | 'FIXED';
+  @IsOptional() @IsNumber() @Min(0.1) @Max(5) priceWaitBand?: number;
 }
 
 class ProposalDecisionDto {
@@ -211,6 +213,18 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Approve (buy at the current price) or reject a waiting auto-trade buy' })
   decideProposal(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: ProposalDecisionDto) {
     return this.paperService.decideProposal(req.user.sub, id, dto.approve);
+  }
+
+  @Get('accounts/:id/waiting')
+  @ApiOperation({ summary: "Today's setups waiting for their price" })
+  listWaiting(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.listWaiting(req.user.sub, id);
+  }
+
+  @Delete('waiting/:id')
+  @ApiOperation({ summary: 'Stop waiting for a setup' })
+  cancelWaiting(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.cancelWaiting(req.user.sub, id);
   }
 
   @Post('accounts/:id/auto-trade')

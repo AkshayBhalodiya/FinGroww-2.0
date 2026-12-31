@@ -10,6 +10,10 @@ export interface PaperAccountDto {
   autoTrade?: boolean;
   /** Auto buys wait for approval. */
   approvalRequired?: boolean;
+  /** Watch a setup that fails only on price. */
+  priceWait?: PriceWaitMode;
+  /** Percent either side of the entry, for RANGE. */
+  priceWaitBand?: number;
   id: string;
   name: string;
   initialBalance: number;
@@ -172,6 +176,20 @@ export interface AutoTradeResult {
   exits: { checked: number; updatedStops: number; closed: number };
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
+}
+
+export type PriceWaitMode = 'OFF' | 'RANGE' | 'FIXED';
+
+/** A setup waiting for its price. low and high equal entry when the price is fixed. */
+export interface PaperWaitingDto {
+  id: string;
+  symbol: string;
+  entry: number;
+  low: number;
+  high: number;
+  stopLoss: number;
+  target: number;
+  createdAt: string;
 }
 
 export interface PaperProposalDto {

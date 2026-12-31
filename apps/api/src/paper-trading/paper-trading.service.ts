@@ -13,13 +13,14 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperWaitingDto, PriceWaitMode, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
 import { PaperProposal, PaperProposalDocument } from '../database/schemas/paper-proposal.schema';
+import { PaperWaiting, PaperWaitingDocument } from '../database/schemas/paper-waiting.schema';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
@@ -140,6 +141,8 @@ function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
   return LAB_STRATEGIES.find((s) => s.id === doc.labStrategy)?.name ?? strategy ?? (doc.clientOrderId?.startsWith('auto-') ? 'Auto-trade' : 'Manual');
 }
 
+const SENT_FOR_APPROVAL = 'Sent for your approval';
+
 @Injectable()
 export class PaperTradingService {
   private readonly logger = new Logger(PaperTradingService.name);
@@ -159,6 +162,7 @@ export class PaperTradingService {
     @Optional() @InjectModel(UserPreference.name) private readonly prefModel?: Model<UserPreferenceDocument>,
     @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
     @Optional() @InjectModel(PaperProposal.name) private readonly proposals?: Model<PaperProposalDocument>,
+    @Optional() @InjectModel(PaperWaiting.name) private readonly waits?: Model<PaperWaitingDocument>,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -265,6 +269,8 @@ export class PaperTradingService {
       autoSizing: doc.autoSizing ?? 'BALANCE',
       autoTrade: Boolean(doc.autoTrade),
       approvalRequired: Boolean(doc.approvalRequired),
+      priceWait: doc.priceWait ?? 'OFF',
+      priceWaitBand: doc.priceWaitBand ?? 0.5,
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
@@ -412,11 +418,17 @@ export class PaperTradingService {
   }
 
   /** `enabled`: the server runs auto-trade with no browser open. `approval`: auto buys wait for the owner. */
-  async setAutoTrade(userId: string, accountId: string, settings: { enabled?: boolean; approval?: boolean }): Promise<PaperAccountDto> {
+  async setAutoTrade(
+    userId: string,
+    accountId: string,
+    settings: { enabled?: boolean; approval?: boolean; priceWait?: PriceWaitMode; priceWaitBand?: number },
+  ): Promise<PaperAccountDto> {
     const account = await this.getOwnedAccount(userId, accountId);
     const $set = {
       ...(settings.enabled === undefined ? {} : { autoTrade: settings.enabled }),
       ...(settings.approval === undefined ? {} : { approvalRequired: settings.approval }),
+      ...(settings.priceWait === undefined ? {} : { priceWait: settings.priceWait }),
+      ...(settings.priceWaitBand === undefined ? {} : { priceWaitBand: settings.priceWaitBand }),
     };
     await this.accountModel.updateOne({ _id: account._id }, { $set });
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
@@ -440,7 +452,7 @@ export class PaperTradingService {
     if (added) {
       this.alert(userId, 'Auto-trade needs your approval', `${paperSymbolLabel(request.symbol)} qty ${request.quantity} at about ₹${request.requestedPrice}. Approve it on AI Radar today.`, 'TRADES');
     }
-    throw new Error('Sent for your approval');
+    throw new Error(SENT_FOR_APPROVAL);
   }
 
   /** Refuses a buy that would take auto-trade's holdings in this portfolio past the cap. */
@@ -497,6 +509,131 @@ export class PaperTradingService {
     }
     doc.status = approve ? 'APPROVED' : 'REJECTED';
     await doc.save();
+  }
+
+  /** Today's setups still waiting for their price, oldest first. */
+  async listWaiting(userId: string, accountId: string): Promise<PaperWaitingDto[]> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    if ((account.priceWait ?? 'OFF') === 'OFF') return [];
+    const docs =
+      (await this.waits
+        ?.find({ accountId: new Types.ObjectId(accountId), status: 'WAITING', createdAt: { $gte: istDayStart(new Date()) } })
+        .sort({ createdAt: 1 })) ?? [];
+    return docs.map((doc) => {
+      const setup = doc.setup as unknown as SetupItem;
+      const band = account.priceWait === 'RANGE' ? (account.priceWaitBand ?? 0.5) / 100 : 0;
+      return {
+        id: doc._id.toString(),
+        symbol: doc.symbol,
+        entry: doc.entry,
+        low: round2(doc.entry * (1 - band)),
+        high: round2(doc.entry * (1 + band)),
+        stopLoss: setup.stopLoss,
+        target: setup.targets[0],
+        createdAt: doc.createdAt?.toISOString() ?? '',
+      };
+    });
+  }
+
+  async cancelWaiting(userId: string, waitingId: string): Promise<void> {
+    const found = Types.ObjectId.isValid(waitingId)
+      ? await this.waits?.findOneAndUpdate(
+          { _id: new Types.ObjectId(waitingId), userId: new Types.ObjectId(userId), status: 'WAITING' },
+          { $set: { status: 'CANCELLED' } },
+        )
+      : null;
+    if (!found) throw new NotFoundException({ code: 'PAPER_WAITING_NOT_FOUND', message: 'This waiting setup was not found' });
+  }
+
+  /** Buys the waiting setups whose price has arrived. A wait is good for the IST day it began. */
+  async fillWaitingEntries(): Promise<void> {
+    if (!this.waits) return;
+    try {
+      this.assertMarketOpen();
+    } catch {
+      return;
+    }
+    const waiting = await this.waits.find({ status: 'WAITING', createdAt: { $gte: istDayStart(new Date()) } }).sort({ createdAt: 1 });
+    for (const entry of waiting) {
+      try {
+        await this.tryWaitingEntry(entry);
+      } catch (err) {
+        this.logger.warn(`waiting entry ${entry.symbol} not bought: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  private async tryWaitingEntry(wait: PaperWaitingDocument): Promise<void> {
+    const userId = wait.userId.toString();
+    const accountId = wait.accountId.toString();
+    const account = await this.getOwnedAccount(userId, accountId);
+    const mode = account.priceWait ?? 'OFF';
+    if (mode === 'OFF') return;
+    const quote = await this.marketData.getQuote(wait.symbol).catch(() => null);
+    if (!quote || quote.price <= 0 || this.isStale(quote)) return;
+    const ltp = round2(quote.price);
+    const setup = wait.setup as unknown as SetupItem;
+    const close = async (status: 'DONE' | 'MISSED') =>
+      this.waits!.findOneAndUpdate({ _id: wait._id, status: 'WAITING' }, { $set: { status } });
+    if (ltp <= setup.stopLoss) {
+      await close('MISSED');
+      return;
+    }
+    const reached =
+      mode === 'RANGE'
+        ? Math.abs(ltp - wait.entry) <= (wait.entry * (account.priceWaitBand ?? 0.5)) / 100
+        : wait.fromAbove
+          ? ltp <= wait.entry
+          : ltp >= wait.entry;
+    if (!reached) return;
+
+    const { verdict, short } = await this.checkMarketTrend();
+    if (!verdict.allowed || !short.allowed) return;
+    const positions = await this.listPositions(userId, accountId);
+    const open = positions.filter((p) => p.quantity > 0);
+    if (open.some((p) => p.symbol.toUpperCase() === wait.symbol)) return;
+    const soldToday = await this.orderModel.find({ accountId: wait.accountId, status: 'FILLED' }).sort({ createdAt: 1 });
+    const dayStart = istDayStart(new Date()).getTime();
+    if (soldToday.some((o) => o.symbol === wait.symbol && o.side === SetupDirection.SELL && o.createdAt.getTime() >= dayStart)) return;
+    const settings = await this.risk.getSettings(userId);
+    const plan = planEntry({
+      ltp,
+      setup: { ...setup, entryZone: { min: ltp, max: ltp } },
+      equity: account.cashBalance + open.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0),
+      availableCash: account.cashBalance - (account.reservedCash ?? 0),
+      riskPercent: settings.riskPerTradePercent || 1,
+      sizing: account.autoSizing ?? 'BALANCE',
+    });
+    if (!plan.ok) return;
+
+    // Taken before buying so that a second sweep cannot buy it again.
+    if (!(await close('DONE'))) return;
+    try {
+      const order = await this.autoBuy(userId, {
+        accountId,
+        symbol: wait.symbol,
+        side: SetupDirection.BUY,
+        orderType: 'MARKET',
+        quantity: plan.quantity,
+        requestedPrice: ltp,
+        clientOrderId: wait.clientOrderId,
+        stopLoss: plan.stopLoss,
+        targetPrice: plan.target,
+        trailTarget: plan.trailTarget,
+        trailingSl: true,
+        entryReason: setupReason(setup, [
+          `Waited for the price: ₹${ltp} reached the entry ₹${wait.entry}`,
+          `The trend was clear (ADX ${wait.adx}, at least ${MIN_TREND_ADX}) and NIFTY was above its ${SHORT_TREND_SMA_DAYS}-day average`,
+        ]),
+      });
+      this.alert(userId, 'Paper auto-trade entry', `${wait.symbol} qty ${plan.quantity} at ₹${order.fillPrice ?? ltp} after waiting for its price`, 'TRADES');
+    } catch (err) {
+      // Parked for approval is the end of the wait; any other refusal keeps watching.
+      if (!account.approvalRequired || (err as Error).message !== SENT_FOR_APPROVAL) {
+        await this.waits!.updateOne({ _id: wait._id }, { $set: { status: 'WAITING' } });
+      }
+      throw err;
+    }
   }
 
   /** Expiries, lot size and at-the-money strike for the order ticket. */
@@ -1533,6 +1670,15 @@ export class PaperTradingService {
         continue;
       }
 
+      const priceWait = (await this.getOwnedAccount(userId, accountId)).priceWait ?? 'OFF';
+      if (priceWait !== 'OFF') {
+        const known = await this.waits?.findOne({ accountId: new Types.ObjectId(accountId), clientOrderId: `auto-${setup.id}` });
+        if (known) {
+          skip(known.status === 'WAITING' ? `Waiting for ₹${known.entry}` : 'Its wait has ended');
+          continue;
+        }
+      }
+
       const now = new Date();
       const daily = await this.marketData.getCandles(sym, '1d', new Date(now.getTime() - 400 * 86_400_000), now).catch(() => null);
       const adx = trendStrength(daily, now);
@@ -1562,6 +1708,34 @@ export class PaperTradingService {
         sizing: account.autoSizing ?? 'BALANCE',
       });
       if (!plan.ok) {
+        const entry = round2((setup.entryZone.min + setup.entryZone.max) / 2);
+        const outside = ltp < setup.entryZone.min || ltp > setup.entryZone.max;
+        const readyAtEntry =
+          priceWait !== 'OFF' &&
+          outside &&
+          ltp > setup.stopLoss &&
+          planEntry({
+            ltp: entry,
+            setup,
+            equity: account.cashBalance + invested,
+            availableCash: account.cashBalance - (account.reservedCash ?? 0),
+            riskPercent: riskSettings.riskPerTradePercent || 1,
+            sizing: account.autoSizing ?? 'BALANCE',
+          }).ok;
+        if (readyAtEntry && this.waits) {
+          await this.waits.create({
+            userId: account.userId,
+            accountId: account._id,
+            clientOrderId: `auto-${setup.id}`,
+            symbol: sym,
+            setup,
+            entry,
+            fromAbove: ltp > entry,
+            adx,
+          });
+          skip(`Waiting for ₹${entry}`);
+          continue;
+        }
         skip(plan.reason);
         continue;
       }

@@ -41,6 +41,14 @@ export class PaperAccount {
   @Prop({ default: false })
   autoTrade?: boolean;
 
+  /** Watch a setup that fails only on price: a band around its entry, or the entry itself. */
+  @Prop({ type: String, enum: ['OFF', 'RANGE', 'FIXED'], default: 'OFF' })
+  priceWait?: 'OFF' | 'RANGE' | 'FIXED';
+
+  /** Width of the RANGE band, in percent either side of the entry. */
+  @Prop({ default: 0.5 })
+  priceWaitBand?: number;
+
   /** Auto buys wait for the owner's approval. */
   @Prop({ default: false })
   approvalRequired?: boolean;

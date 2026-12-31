@@ -48,6 +48,7 @@ export class PaperExitMonitor implements OnModuleInit, OnModuleDestroy {
     this.sweeping = true;
     try {
       await this.paper.fillPendingLimitOrders();
+      await this.paper.fillWaitingEntries();
       await this.paper.sweepProtectiveExits();
     } catch (err) {
       this.logger.warn(`paper exit sweep failed: ${(err as Error).message}`);

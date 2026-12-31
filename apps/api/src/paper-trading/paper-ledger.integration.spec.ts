@@ -1,4 +1,5 @@
 import { PaperProposal, PaperProposalSchema } from '../database/schemas/paper-proposal.schema';
+import { PaperWaiting, PaperWaitingSchema } from '../database/schemas/paper-waiting.schema';
 import mongoose, { Connection, Model } from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { SetupDirection } from '@atp/types';
@@ -452,6 +453,96 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(orders.map((o) => [o.symbol, o.quantity, o.stopLoss])).toEqual([['RELIANCE', 2, 900]]);
     expect(await bot.listProposals(userId, account.id)).toEqual([]);
     await expect(bot.decideProposal(userId, waiting[0].id, true)).rejects.toThrow('not found');
+  });
+
+  it('waits for the price of a setup that is otherwise ready, then buys it once', async () => {
+    const waits = conn.model(PaperWaiting.name, PaperWaitingSchema as any);
+    await waits.init();
+    await waits.deleteMany({});
+    let price = 1040;
+    const rising = Array.from({ length: 260 }, (_, i) => ({ time: new Date(Date.now() - (261 - i) * 86_400_000), close: 100 + i, high: 101 + i, low: 99 + i }));
+    const setup = (id: string, symbol: string) => ({
+      id, symbol, score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1100], source: 'LIVE_STRATEGY_SCANNER',
+    });
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }), getCandles: async () => rising } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5, riskPerTradePercent: 1 }) } as never,
+      undefined,
+      { list: async () => [setup('s1', 'RELIANCE'), setup('s2', 'TCS')] } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      waits as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Patient', 100000);
+
+    // Off by default: the setup is only skipped.
+    await bot.runAiAutoTradeCycle(userId, account.id);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+
+    await bot.setAutoTrade(userId, account.id, { priceWait: 'RANGE', priceWaitBand: 0.5 });
+    expect((await bot.runAiAutoTradeCycle(userId, account.id)).entered).toEqual([]);
+    const waiting = await bot.listWaiting(userId, account.id);
+    expect(waiting.map((w) => [w.symbol, w.entry, w.low, w.high])).toEqual([['RELIANCE', 1000, 995, 1005], ['TCS', 1000, 995, 1005]]);
+    await expect(bot.cancelWaiting('6b35c6f4d43eff7b83a699c7', waiting[1].id)).rejects.toThrow('not found');
+    await bot.cancelWaiting(userId, waiting[1].id);
+
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments()).toBe(0);
+
+    price = 1004;
+    await bot.fillWaitingEntries();
+    await bot.fillWaitingEntries();
+    const orders = await orderModel.find().lean();
+    expect(orders.map((o) => [o.symbol, o.clientOrderId, o.stopLoss])).toEqual([['RELIANCE', 'auto-s1', 970]]);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+
+    // A removed entry does not come back on the next cycle.
+    price = 1040;
+    await bot.runAiAutoTradeCycle(userId, account.id);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+  });
+
+  it('with a fixed price, buys only when the price comes to it, and gives up once the stop is broken', async () => {
+    const waits = conn.model(PaperWaiting.name, PaperWaitingSchema as any);
+    await waits.deleteMany({});
+    let price = 1040;
+    const rising = Array.from({ length: 260 }, (_, i) => ({ time: new Date(Date.now() - (261 - i) * 86_400_000), close: 100 + i, high: 101 + i, low: 99 + i }));
+    let list = [{ id: 'f1', symbol: 'RELIANCE', score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1100], source: 'LIVE_STRATEGY_SCANNER' }];
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }), getCandles: async () => rising } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5, riskPerTradePercent: 1 }) } as never,
+      undefined,
+      { list: async () => list } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      waits as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Exact', 100000);
+    await bot.setAutoTrade(userId, account.id, { priceWait: 'FIXED' });
+    await bot.runAiAutoTradeCycle(userId, account.id);
+
+    price = 1002;
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments()).toBe(0);
+    price = 999;
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments({ symbol: 'RELIANCE' })).toBe(1);
+
+    list = [{ ...list[0], id: 'f2', symbol: 'TCS' }];
+    price = 1040;
+    await bot.runAiAutoTradeCycle(userId, account.id);
+    price = 960;
+    await bot.fillWaitingEntries();
+    price = 1000;
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments({ symbol: 'TCS' })).toBe(0);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
   });
 
   it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {

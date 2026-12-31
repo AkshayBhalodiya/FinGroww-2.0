@@ -4,6 +4,8 @@ import type { ReportCardRow,
   BrokerOrderDto,
   ActivityItemDto,
   PaperProposalDto,
+  PaperWaitingDto,
+  PriceWaitMode,
   OptionMoversDto,
   OptionChartDto,
 } from '@atp/types';
@@ -660,7 +662,13 @@ export class AtpApiClient {
   getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean; changePercent?: number }>> {
     return this.request(`/api/v1/paper/quote?symbol=${encodeURIComponent(symbol)}`);
   }
-  setPaperAutoTrade(accountId: string, settings: { enabled?: boolean; approval?: boolean }): Promise<ApiSuccessResponse<PaperAccountDto>> {
+  listPaperWaiting(accountId: string): Promise<ApiSuccessResponse<PaperWaitingDto[]>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/waiting`);
+  }
+  cancelPaperWaiting(waitingId: string): Promise<ApiSuccessResponse<void>> {
+    return this.request(`/api/v1/paper/waiting/${encodeURIComponent(waitingId)}`, { method: 'DELETE' });
+  }
+  setPaperAutoTrade(accountId: string, settings: { enabled?: boolean; approval?: boolean; priceWait?: PriceWaitMode; priceWaitBand?: number }): Promise<ApiSuccessResponse<PaperAccountDto>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/auto-trade`, {
       method: 'PATCH',
       body: JSON.stringify(settings),

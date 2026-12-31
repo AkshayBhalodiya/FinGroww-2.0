@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { PaperInstrument, PaperProposalDto, SetupItem, paperSymbolLabel } from '@atp/types';
+import { PaperInstrument, PaperProposalDto, PaperWaitingDto, PriceWaitMode, SetupItem, paperSymbolLabel } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
@@ -97,6 +97,39 @@ function Table({ columns, empty, children }: { columns: Array<[string, boolean?]
         <tbody>{children}</tbody>
       </table>
     </div>
+  );
+}
+
+/** Setups that passed every check but the price. Hidden when waiting is off. */
+function Waiting({ accountId, busy, run }: { accountId: string; busy: boolean; run: (action: () => Promise<string>) => Promise<void> }) {
+  const [rows, setRows] = useState<PaperWaitingDto[]>([]);
+
+  useEffect(() => {
+    const load = () => void apiClient.listPaperWaiting(accountId).then((res) => setRows(res.data)).catch(() => {});
+    load();
+    const timer = setInterval(load, 15_000);
+    return () => clearInterval(timer);
+  }, [accountId, busy]);
+
+  return (
+    <Card title={`Waiting for price (${rows.length})`} subtitle="Bought by the server when the price arrives, even with this page closed. Good for today only.">
+      <Table columns={[['Symbol', true], ['Buys at'], ['Stop-loss'], ['Target'], ['']]} empty={rows.length ? null : 'Nothing is waiting for its price.'}>
+        {rows.map((w) => (
+          <tr key={w.id} style={line}>
+            <td style={{ ...cell(false), fontWeight: 500 }}>{paperSymbolLabel(w.symbol)}</td>
+            <td style={cell()}>{w.low === w.high ? money(w.entry) : `${money(w.low)} to ${money(w.high)}`}</td>
+            <td style={cell()}>{money(w.stopLoss)}</td>
+            <td style={cell()}>{money(w.target)}</td>
+            <td style={cell()}>
+              <button type="button" style={button} disabled={busy} onClick={() => void run(async () => {
+                await apiClient.cancelPaperWaiting(w.id);
+                return `Stopped waiting for ${paperSymbolLabel(w.symbol)}.`;
+              })}>Remove</button>
+            </td>
+          </tr>
+        ))}
+      </Table>
+    </Card>
   );
 }
 
@@ -267,6 +300,7 @@ export default function AiRadarPage() {
       {tab === 'DESK' && (
         <>
           {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
+          {book && (book.account.priceWait ?? 'OFF') !== 'OFF' && <Waiting accountId={book.account.id} busy={busy} run={run} />}
           <Card title={`Open AI trades (${open.length})`} subtitle={`Open P&L ${signed(openPnl)} at the latest prices`}>
             <Table columns={[['Symbol', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No AI trade is open.'}>
               {open.map((r) => (
@@ -424,6 +458,47 @@ export default function AiRadarPage() {
               />
               Ask me before every auto-trade buy
             </label>
+            <div style={{ ...row, fontSize: '0.8125rem', marginTop: 8 }}>
+              <label htmlFor="price-wait">When only the price is wrong</label>
+              <select
+                id="price-wait"
+                style={button}
+                disabled={busy || !book}
+                value={book?.account.priceWait ?? 'OFF'}
+                onChange={(e) => {
+                  const priceWait = e.target.value as PriceWaitMode;
+                  if (!book) return;
+                  void run(async () => {
+                    await apiClient.setPaperAutoTrade(book.account.id, { priceWait });
+                    return priceWait === 'OFF' ? 'Such setups are skipped.' : 'Such setups now wait for their price.';
+                  });
+                }}
+              >
+                <option value="OFF">Skip the setup</option>
+                <option value="RANGE">Wait for a price range</option>
+                <option value="FIXED">Wait for the exact entry price</option>
+              </select>
+              {book?.account.priceWait === 'RANGE' && (
+                <>
+                  <label htmlFor="price-band">Range ± %</label>
+                  <select
+                    id="price-band"
+                    style={button}
+                    disabled={busy}
+                    value={book.account.priceWaitBand ?? 0.5}
+                    onChange={(e) => {
+                      const priceWaitBand = Number(e.target.value);
+                      void run(async () => {
+                        await apiClient.setPaperAutoTrade(book.account.id, { priceWaitBand });
+                        return `Buys within ${priceWaitBand}% of the entry price.`;
+                      });
+                    }}
+                  >
+                    {[0.25, 0.5, 1, 2].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </>
+              )}
+            </div>
             <div style={{ ...muted, marginTop: 8 }}>
               Every 3 minutes in market hours the server rescans and may open up to 2 virtual trades, within the limits above. No real orders.
             </div>
