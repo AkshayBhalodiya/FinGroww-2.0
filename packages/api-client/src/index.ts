@@ -2,6 +2,7 @@ import type { ReportCardRow } from '@atp/types';
 import {
   ApiErrorResponse,
   ApiSuccessResponse,
+  ComeBackScanDto,
   ApplySetupRequest,
   ApplySetupResponse,
   AssistantConversationDto,
@@ -422,34 +423,7 @@ export class AtpApiClient {
   }>> {
     return this.request('/api/v1/setups/zth/scan');
   }
-  scanComeBack(): Promise<ApiSuccessResponse<{
-    evaluatedAt: string;
-    indices: Array<{
-      underlying: string;
-      spot: number;
-      fiveDayHigh: number;
-      fiveDayLow: number;
-      oneDayHigh: number;
-      oneDayLow: number;
-      orbHigh: number;
-      orbLow: number;
-      mtf: { m5: 'UP' | 'DOWN' | 'FLAT'; m15: 'UP' | 'DOWN' | 'FLAT'; h1: 'UP' | 'DOWN' | 'FLAT' };
-      efficiency: number;
-      barFlips: number;
-      efficiencyPass: boolean;
-      dayRangePts: number;
-      pcr: number | null;
-      recommendedType: OptionType;
-      legs: Array<{
-        label: string;
-        strike: number;
-        optionType: OptionType;
-        ltp: number;
-        expiry: string;
-        lotSize: number;
-      }>;
-    }>;
-  }>> {
+  scanComeBack(): Promise<ApiSuccessResponse<ComeBackScanDto>> {
     return this.request('/api/v1/setups/comeback/scan');
   }
   getOptionUnderlyings(): Promise<ApiSuccessResponse<string[]>> { return this.request('/api/v1/options/underlyings'); }

@@ -369,4 +369,17 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect((await service.getPerformance(userId, account.id)).byStrategy.map((g) => g.key)).toEqual(['AI - ZTH']);
     expect((await service.listOrders(userId, account.id)).find((o) => o.side === 'BUY')?.source).toBe('AI - ZTH');
   });
+
+  it('names buys from the breakout desk by the strategy used', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'cb-orb-RELIANCE-1');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-cb-1');
+    await buy(account.id, 'cb-range-RELIANCE-2');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-cb-2');
+    await buy(account.id, 'cb-manual-RELIANCE-3');
+
+    expect((await service.getPerformance(userId, account.id)).byStrategy.map((g) => g.key).sort()).toEqual(['ComeBack ORB', 'ComeBack Range']);
+    const sources = (await service.listOrders(userId, account.id)).filter((o) => o.side === 'BUY').map((o) => o.source);
+    expect(sources.sort()).toEqual(['ComeBack', 'ComeBack ORB', 'ComeBack Range']);
+  });
 });

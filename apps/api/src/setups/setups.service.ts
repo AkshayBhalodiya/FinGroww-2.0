@@ -1,4 +1,4 @@
-import { reportCard, ReportCardRow } from '@atp/types';
+import { ComeBackScanDto, reportCard, ReportCardRow } from '@atp/types';
 import {
   BadRequestException,
   ConflictException,
@@ -43,6 +43,7 @@ import {
   TradeStatus,
 } from '@atp/types';
 import { evaluateSetup, Lifecycle } from './setup-lifecycle';
+import { evaluateComeBack } from './comeback';
 import { Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import { MessagingService } from '../messaging/messaging.service';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
@@ -58,6 +59,10 @@ const SCANNER_SOURCE = 'LIVE_STRATEGY_SCANNER';
 const OPEN_STATUSES = [SetupStatus.ACTIVE, SetupStatus.TRIGGERED];
 const NOT_CONFIRMED = 'A newer scan no longer confirms this setup';
 const DAY_MS = 86_400_000;
+const COMEBACK_INDICES = [
+  { underlying: 'NIFTY', step: 50, minRange: 50, lotSize: 65 },
+  { underlying: 'BANKNIFTY', step: 100, minRange: 100, lotSize: 30 },
+];
 /** Rationale lines that quote a calculated option price. */
 const OPTION_PRICE_LINE = /^(Estimated Option Reference|Option Contract \(|Option Risk Plan)/;
 const REPORT_CARD_DAYS = 183;
@@ -1442,104 +1447,42 @@ export class SetupsService implements OnModuleInit {
     };
   }
 
-  /**
-   * ComeBack multi-strategy telemetry for NIFTY & BANKNIFTY:
-   * Computes 5D High/Low, 1D High/Low, 15m ORB, MTF alignment (5m/15m/1h),
-   * Directional Efficiency (>= 0.35), and Bar Flips (<= 3).
-   */
-  async scanComeBack() {
+  /** NIFTY and BANKNIFTY option buys: opening-range breakout and range-move signals from closed 5-minute bars. */
+  async scanComeBack(): Promise<ComeBackScanDto> {
     const now = new Date();
-    const from7d = new Date(now.getTime() - 7 * DAY_MS);
+    const from = new Date(now.getTime() - 10 * DAY_MS);
 
     const indices = await Promise.all(
-      ['NIFTY', 'BANKNIFTY'].map(async (underlying) => {
-        const [m5, m15, h1, chain] = await Promise.all([
-          this.marketData ? this.marketData.getCandles(underlying, '5m', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
-          this.marketData ? this.marketData.getCandles(underlying, '15m', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
-          this.marketData ? this.marketData.getCandles(underlying, '1h', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
+      COMEBACK_INDICES.map(async ({ underlying, step, minRange, lotSize }) => {
+        const [bars, chain] = await Promise.all([
+          this.marketData ? this.marketData.getCandles(underlying, '5m', from, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
           this.optionsService ? this.optionsService.getLiveOrSimulatedChain(underlying).catch(() => null) : Promise.resolve(null),
         ]);
-
-        const spot = round2(chain?.spotPrice ?? m5[m5.length - 1]?.close ?? 0);
-        const fiveDayHigh = m15.length > 0 ? round2(Math.max(...m15.map((c) => c.high))) : spot;
-        const fiveDayLow = m15.length > 0 ? round2(Math.min(...m15.map((c) => c.low))) : spot;
-
-        // Latest session day bars
-        const latestDay = m15[m15.length - 1]?.time ? m15[m15.length - 1].time.toISOString().slice(0, 10) : '';
-        const dayM15 = latestDay ? m15.filter((c) => c.time.toISOString().startsWith(latestDay)) : m15.slice(-25);
-        const oneDayHigh = dayM15.length > 0 ? round2(Math.max(...dayM15.map((c) => c.high))) : spot;
-        const oneDayLow = dayM15.length > 0 ? round2(Math.min(...dayM15.map((c) => c.low))) : spot;
-        const orbHigh = dayM15[0] ? round2(dayM15[0].high) : spot;
-        const orbLow = dayM15[0] ? round2(dayM15[0].low) : spot;
-
-        const dirOf = (arr: typeof m5) => {
-          if (arr.length < 2) return 'FLAT' as const;
-          const prev = arr[arr.length - 2].close;
-          const curr = arr[arr.length - 1].close;
-          return curr > prev ? ('UP' as const) : curr < prev ? ('DOWN' as const) : ('FLAT' as const);
+        const result = evaluateComeBack(bars, { now, minRange });
+        const spot = round2(chain?.spotPrice ?? bars[bars.length - 1]?.close ?? 0);
+        const atm = Math.round(spot / step) * step;
+        const tick = (price: number) => Math.round(price * 20) / 20;
+        const legsFor = (optionType: OptionType) => {
+          const inward = optionType === OptionType.CE ? -step : step;
+          return ([['ITM1', atm + inward], ['ATM', atm], ['OTM1', atm - inward]] as const).flatMap(([label, strike]) => {
+            const row = chain?.strikes.find((r) => r.strike === strike);
+            const ltp = (optionType === OptionType.CE ? row?.ce : row?.pe)?.ltp ?? 0;
+            return ltp > 0 ? [{ label, strike, optionType, ltp, stopLoss: tick(ltp * 0.85), target: tick(ltp * 1.3) }] : [];
+          });
         };
-        const mtf = { m5: dirOf(m5), m15: dirOf(m15), h1: dirOf(h1) };
-
-        // Efficiency & Bar Flips on last 12 5m bars
-        const recent = m5.slice(-12);
-        let pathSum = 0;
-        let flips = 0;
-        let lastSign = 0;
-        for (let i = 1; i < recent.length; i += 1) {
-          const d = recent[i].close - recent[i - 1].close;
-          pathSum += Math.abs(d);
-          const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
-          if (sign !== 0 && lastSign !== 0 && sign !== lastSign) flips += 1;
-          if (sign !== 0) lastSign = sign;
-        }
-        const netMove = recent.length >= 2 ? Math.abs(recent[recent.length - 1].close - recent[0].close) : 0;
-        const efficiency = pathSum > 0 ? round2(netMove / pathSum) : 0;
-
-        const orbBreakout = spot > orbHigh ? 'CE' : spot < orbLow ? 'PE' : mtf.m15 === 'UP' ? 'CE' : 'PE';
-        const optionType = orbBreakout === 'CE' ? OptionType.CE : OptionType.PE;
-        const step = underlying === 'BANKNIFTY' ? 100 : 50;
-        const atmStrike = Math.round(spot / step) * step;
-
-        const legs = ([-1, 0, 1] as const).map((off) => {
-          const strike = atmStrike + off * step;
-          const row = chain?.strikes.find((r) => r.strike === strike) ??
-            chain?.strikes.slice().sort((a, b) => Math.abs(a.strike - strike) - Math.abs(b.strike - strike))[0];
-          const leg = optionType === OptionType.CE ? row?.ce : row?.pe;
-          const label = off === 0 ? 'ATM' : off === -1 ? (optionType === OptionType.CE ? 'ITM1' : 'OTM1') : (optionType === OptionType.CE ? 'OTM1' : 'ITM1');
-          return {
-            label,
-            strike: row?.strike ?? strike,
-            optionType,
-            ltp: leg?.ltp ?? 0,
-            expiry: chain?.expiry ?? '',
-            lotSize: chain?.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
-          };
-        });
-
         return {
           underlying,
           spot,
-          fiveDayHigh,
-          fiveDayLow,
-          oneDayHigh,
-          oneDayLow,
-          orbHigh,
-          orbLow,
-          mtf,
-          efficiency,
-          barFlips: flips,
-          efficiencyPass: efficiency >= 0.35 && flips <= 3,
-          dayRangePts: round2(oneDayHigh - oneDayLow),
           pcr: chain?.pcr ?? null,
-          recommendedType: optionType,
-          legs,
+          expiry: chain?.expiry ?? '',
+          lotSize: chain?.lotSize ?? lotSize,
+          minRange,
+          ...result,
+          legs: { CE: legsFor(OptionType.CE), PE: legsFor(OptionType.PE) },
         };
       }),
     );
 
-    return {
-      evaluatedAt: now.toISOString(),
-      indices,
-    };
+    return { evaluatedAt: now.toISOString(), indices };
   }
 }

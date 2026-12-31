@@ -15,6 +15,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [~] | Orders | waiting limit orders, open stop/target levels, closed trades with period totals, all orders incl. cancelled, source filter, CSV/Excel export, one or all portfolios; a stop or target cannot be edited from this page |
 | [~] | Radar | desk with open and today's closed auto trades, pipeline monitor, AI vs tips vs manual results, saved limits and instrument choice; no manual approval of setups, AI capital cap, global stop or waiting-for-price mode, and auto buying runs only while Paper Trading is open |
 | [~] | Index option engine | NIFTY and BANKNIFTY desk with lots, stop and target, latest scan, this desk's open and closed trades and win rate, fixed rules; no automatic entry, waiting area, settings or SENSEX |
+| [~] | Breakout and range-move desk | NIFTY and BANKNIFTY signals from closed 5-minute bars, three legs sized from a budget, scan log, history by strategy; no automatic entry, approval queue, end-of-day exit, move-to-cost, daily loss limit, backtest or SENSEX |
 | [~] | Multi-strategy options | capital pool, per-strategy on/off, manual/auto |
 | [~] | Charts | ranges, intervals, indicators, suggested plan, order ticket, strike jump |
 | [~] | Long-term picks | ranked list and filters, stock dossier, return simulator, news and settings |

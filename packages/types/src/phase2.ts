@@ -421,3 +421,66 @@ export interface HomeSummaryDto {
   source: string;
   timestamp: string;
 }
+
+export type ComeBackSide = 'CE' | 'PE';
+/** A: cleared the five-day level; B: the previous day's; C: only the opening range. */
+export type ComeBackTier = 'A' | 'B' | 'C';
+
+export interface ComeBackLevels {
+  orbHigh: number;
+  orbLow: number;
+  dayHigh: number;
+  dayLow: number;
+  prevDayHigh: number | null;
+  prevDayLow: number | null;
+  fiveDayHigh: number | null;
+  fiveDayLow: number | null;
+}
+
+export interface ComeBackSignals {
+  orb: { side: ComeBackSide; tier: ComeBackTier } | null;
+  range: { side: ComeBackSide } | null;
+}
+
+export interface ComeBackLogEntry {
+  time: string;
+  close: number;
+  orb: ComeBackSide | null;
+  tier: ComeBackTier | null;
+  range: ComeBackSide | null;
+  sideways: boolean;
+  efficiency: number;
+  barFlips: number;
+}
+
+export interface ComeBackLeg {
+  label: 'ITM1' | 'ATM' | 'OTM1';
+  strike: number;
+  optionType: OptionType;
+  ltp: number;
+  stopLoss: number;
+  target: number;
+}
+
+export interface ComeBackIndexDto {
+  underlying: string;
+  spot: number;
+  pcr: number | null;
+  expiry: string;
+  lotSize: number;
+  minRange: number;
+  sessionDate: string | null;
+  barTime: string | null;
+  levels: ComeBackLevels | null;
+  signals: ComeBackSignals;
+  efficiency: number;
+  barFlips: number;
+  sideways: boolean;
+  log: ComeBackLogEntry[];
+  legs: Record<ComeBackSide, ComeBackLeg[]>;
+}
+
+export interface ComeBackScanDto {
+  evaluatedAt: string;
+  indices: ComeBackIndexDto[];
+}

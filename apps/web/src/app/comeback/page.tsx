@@ -1,259 +1,370 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { OptionChainSnapshotDto, OptionType, SetupDirection } from '@atp/types';
-import { Card } from '../../components/ui/Primitives';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { ComeBackIndexDto, ComeBackLeg, ComeBackScanDto, ComeBackSide, SetupDirection } from '@atp/types';
+import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
+import { Book, loadBook } from '../../lib/book';
+import { dayPnl } from '../../lib/day-pnl';
+import { inPeriod, stats } from '../../lib/performance';
 
-function fmt2(n: number): string {
-  return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const SOURCE = 'ComeBack';
+const BUDGET_KEY = 'atp_comeback_budget';
+type Tab = 'DESK' | 'LOG' | 'HISTORY' | 'RULES';
+type Strategy = 'orb' | 'range' | 'manual';
+
+const TABS: Array<[Tab, string]> = [['DESK', 'Live desk'], ['LOG', 'Scan log'], ['HISTORY', 'Trade history'], ['RULES', 'Rules']];
+const TIER = { A: 'also past the 5-day level', B: "also past the previous day's level", C: 'opening range only' } as const;
+const SIDE = { CE: 'Call (CE)', PE: 'Put (PE)' } as const;
+
+const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (n: number) => `${n < 0 ? '-' : ''}₹${fmt2(Math.abs(n))}`;
+const signed = (n: number) => `${n > 0 ? '+' : ''}${money(n)}`;
+const price = (n: number | null | undefined) => (n === undefined || n === null ? '—' : money(n));
+const tone = (n: number) => (n > 0 ? 'var(--bullish)' : n < 0 ? 'var(--bearish)' : 'var(--text-primary)');
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const label = (strategy?: string) => (strategy === 'ComeBack ORB' ? 'Breakout' : strategy === 'ComeBack Range' ? 'Range move' : 'No signal');
+
+const button = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
+const chip = (on: boolean) => ({ ...button, borderColor: on ? 'var(--border-strong)' : 'var(--border-subtle)', backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)' }) as const;
+const table = { width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' } as const;
+const line = { borderBottom: '1px solid var(--border-subtle)' } as const;
+const cell = (right = true) => ({ padding: 8, textAlign: right ? 'right' : 'left' }) as const;
+const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
+const row = { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } as const;
+const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 } as const;
+
+function Tile({ label, value, note, color }: { label: string; value: string; note?: string; color?: string }) {
+  return (
+    <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{label}</div>
+      <div style={{ fontSize: '1.375rem', fontWeight: 500, color }}>{value}</div>
+      {note && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{note}</div>}
+    </div>
+  );
+}
+
+function Table({ columns, empty, children }: { columns: Array<[string, boolean?]>; empty: string | null; children: React.ReactNode }) {
+  if (empty) return <div style={muted}>{empty}</div>;
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={table} className="tabular-nums">
+        <thead>
+          <tr style={{ ...line, color: 'var(--text-secondary)' }}>
+            {columns.map(([label, left]) => <th key={label} style={cell(!left)}>{label}</th>)}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+const level = (n: number | null | undefined) => (n === null || n === undefined ? '—' : fmt2(n));
+
+/** The strategy a buy on this side belongs to right now. */
+const strategyFor = (index: ComeBackIndexDto, side: ComeBackSide): Strategy =>
+  index.signals.orb?.side === side ? 'orb' : index.signals.range?.side === side ? 'range' : 'manual';
+
+const lotsFor = (leg: ComeBackLeg, lotSize: number, budget: number) => Math.floor(budget / 3 / (leg.ltp * lotSize));
+
+function IndexCard({ index, budget, busy, onBuy }: { index: ComeBackIndexDto; budget: number; busy: boolean; onBuy: (side: ComeBackSide, legs: ComeBackLeg[]) => void }) {
+  const signalled = index.signals.orb?.side ?? index.signals.range?.side;
+  const [picked, setPicked] = useState<ComeBackSide | null>(null);
+  const side: ComeBackSide = picked ?? signalled ?? (index.levels && index.spot < index.levels.orbLow ? 'PE' : 'CE');
+  const l = index.levels;
+  const legs = index.legs[side];
+  const affordable = legs.filter((leg) => lotsFor(leg, index.lotSize, budget) > 0);
+  const needed = Math.ceil((3 * Math.max(0, ...legs.map((leg) => leg.ltp)) * index.lotSize) / 1000) * 1000;
+  const levels: Array<[string, number | null | undefined]> = [
+    ['Opening range high', l?.orbHigh], ['Opening range low', l?.orbLow],
+    ['Day high', l?.dayHigh], ['Day low', l?.dayLow],
+    ['Previous day high', l?.prevDayHigh], ['Previous day low', l?.prevDayLow],
+    ['5-day high', l?.fiveDayHigh], ['5-day low', l?.fiveDayLow],
+  ];
+  return (
+    <Card title={index.underlying} subtitle={`Spot ${money(index.spot)} · PCR ${index.pcr ?? '—'} · expiry ${index.expiry || '—'}`}>
+      <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }} className="tabular-nums">
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 16px', padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)' }}>
+          {levels.map(([label, value]) => (
+            <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+              <span>{level(value)}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{ color: index.signals.orb ? 'var(--bullish)' : 'var(--text-secondary)' }}>
+          Breakout: {index.signals.orb ? `${SIDE[index.signals.orb.side]}, ${TIER[index.signals.orb.tier]}` : 'no live signal'}
+        </div>
+        <div style={{ color: index.signals.range ? 'var(--bullish)' : 'var(--text-secondary)' }}>
+          Range move: {index.signals.range ? SIDE[index.signals.range.side] : 'no live signal'}
+          <span style={muted}> · {index.sideways ? 'sideways' : 'not sideways'} · efficiency {index.efficiency} · {index.barFlips} turns</span>
+        </div>
+        <div style={muted}>{index.barTime ? `Last closed bar ${when(index.barTime)}` : 'No price bars are available right now.'}</div>
+
+        <div style={row}>
+          {(['CE', 'PE'] as const).map((s) => (
+            <button key={s} type="button" aria-pressed={side === s} style={chip(side === s)} onClick={() => setPicked(s)}>{SIDE[s]}</button>
+          ))}
+        </div>
+        <Table columns={[['Leg', true], ['Price'], ['Stop-loss'], ['Target'], ['Lots'], ['']]} empty={legs.length ? null : 'No contract price is available right now.'}>
+          {legs.map((leg) => {
+            const lots = lotsFor(leg, index.lotSize, budget);
+            return (
+              <tr key={leg.label} style={line}>
+                <td style={cell(false)}>{leg.label} {leg.strike}</td>
+                <td style={cell()}>{money(leg.ltp)}</td>
+                <td style={cell()}>{money(leg.stopLoss)}</td>
+                <td style={cell()}>{money(leg.target)}</td>
+                <td style={cell()}>{lots || '—'}</td>
+                <td style={cell()}><button type="button" style={button} aria-label={`Buy ${index.underlying} ${leg.label}`} disabled={busy || !lots} onClick={() => onBuy(side, [leg])}>Buy</button></td>
+              </tr>
+            );
+          })}
+        </Table>
+        <div style={{ ...row, justifyContent: 'space-between' }}>
+          <span style={muted}>
+            {affordable.length < legs.length ? `One lot of every leg needs a budget of about ${money(needed)}.` : strategyFor(index, side) === 'manual' ? 'No signal on this side; a buy is recorded without a strategy.' : ''}
+          </span>
+          <button type="button" style={button} disabled={busy || !affordable.length} onClick={() => onBuy(side, affordable)}>Paper buy {affordable.length || ''} legs</button>
+        </div>
+      </div>
+    </Card>
+  );
 }
 
 export default function ComeBackPage() {
   const { overview } = useLiveMarket();
-  const [moduleOn, setModuleOn] = useState(true);
-  const [capitalPool, setCapitalPool] = useState(100000);
-  const [orbEnabled, setOrbEnabled] = useState(true);
-  const [rangeEnabled, setRangeEnabled] = useState(true);
-  const [orbMode, setOrbMode] = useState<'TIERED' | 'HARD_1D' | 'HARD_5D'>('TIERED');
-  const [execMode, setExecMode] = useState<'MANUAL' | 'AUTO'>('MANUAL');
-  const [niftyChain, setNiftyChain] = useState<OptionChainSnapshotDto | null>(null);
-  const [bankChain, setBankChain] = useState<OptionChainSnapshotDto | null>(null);
-  const [cbScan, setCbScan] = useState<Awaited<ReturnType<typeof apiClient.scanComeBack>>['data'] | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('DESK');
+  const [scan, setScan] = useState<ComeBackScanDto | null>(null);
+  const [book, setBook] = useState<Book | null>(null);
+  const [budget, setBudget] = useState(50_000);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      const [n, b, cb] = await Promise.all([
-        apiClient.getOptionChain('NIFTY', undefined, 5).then((r) => r.data).catch(() => null),
-        apiClient.getOptionChain('BANKNIFTY', undefined, 5).then((r) => r.data).catch(() => null),
-        apiClient.scanComeBack().then((r) => r.data).catch(() => null),
-      ]);
-      if (!alive) return;
-      if (n) setNiftyChain(n);
-      if (b) setBankChain(b);
-      if (cb) setCbScan(cb);
-    };
-    void load();
-    const timer = setInterval(() => void load(), 10_000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
+  const load = useCallback(async () => {
+    try {
+      const [scanRes, accRes] = await Promise.all([apiClient.scanComeBack(), apiClient.listPaperAccounts()]);
+      setScan(scanRes.data);
+      const saved = window.localStorage.getItem('atp_active_paper_account');
+      const account = accRes.data.find((a) => a.id === saved) ?? accRes.data[0];
+      setBook(account ? await loadBook(account) : null);
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  async function onDeployLeg(underlying: string, chain: OptionChainSnapshotDto | null, offsetSteps: number, optionType: OptionType) {
-    if (!chain) return;
-    setStatusMsg(null);
-    try {
-      const step = underlying === 'BANKNIFTY' ? 100 : 50;
-      const targetStrike = Math.round(chain.spotPrice / step) * step + offsetSteps * step;
-      const row = [...chain.strikes].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
-      const leg = optionType === OptionType.CE ? row?.ce : row?.pe;
-      if (!row || !leg) return;
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem(BUDGET_KEY));
+    if (saved > 0) setBudget(saved);
+    void load();
+    const timer = setInterval(() => void load(), 10_000);
+    return () => clearInterval(timer);
+  }, [load]);
 
-      const accRes = await apiClient.listPaperAccounts();
-      let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk')).data;
-      const lotSize = chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30);
-      const contractSym = `${underlying}-${chain.expiry.replace(/-/g, '')}-${row.strike}-${optionType}`;
-      const res = await submitOrderWithConfirm({
-        accountId: acc.id,
-        symbol: contractSym,
-        side: SetupDirection.BUY,
-        orderType: 'MARKET',
-        quantity: lotSize,
-        requestedPrice: leg.ltp,
-        stopLoss: Math.max(0.5, Math.round(leg.ltp * 0.85 * 100) / 100),
-        targetPrice: Math.round(leg.ltp * 1.35 * 100) / 100,
-        trailingSl: true,
-        clientOrderId: `cb-${contractSym}-${Date.now()}`,
-      });
-      setStatusMsg(`ComeBack order ${res.data.status}: ${contractSym} x${lotSize} @ ₹${fmt2(res.data.fillPrice ?? leg.ltp)}`);
+  async function buy(index: ComeBackIndexDto, side: ComeBackSide, legs: ComeBackLeg[]) {
+    if (!book) return;
+    setBusy(true);
+    setMessage(null);
+    const done: string[] = [];
+    const strategy = strategyFor(index, side);
+    try {
+      for (const leg of legs) {
+        const symbol = `${index.underlying}-${index.expiry.replace(/-/g, '')}-${leg.strike}-${side}`;
+        const res = await submitOrderWithConfirm({
+          accountId: book.account.id,
+          symbol,
+          side: SetupDirection.BUY,
+          orderType: 'MARKET',
+          quantity: lotsFor(leg, index.lotSize, budget) * index.lotSize,
+          requestedPrice: leg.ltp,
+          stopLoss: leg.stopLoss,
+          targetPrice: leg.target,
+          trailingSl: true,
+          clientOrderId: `cb-${strategy}-${symbol}-${Date.now()}`,
+        });
+        done.push(`${res.data.status}: ${symbol} x${res.data.quantity} at ${money(res.data.fillPrice ?? leg.ltp)}`);
+      }
+      setMessage(done.join(' · '));
     } catch (err) {
-      setStatusMsg(`Error: ${(err as Error).message}`);
+      setMessage([...done, `Error: ${(err as Error).message}`].join(' · '));
+    } finally {
+      await load();
+      setBusy(false);
     }
   }
 
-  const indices = [
-    { symbol: 'NIFTY', chain: niftyChain, idx: overview?.indices.find((i) => i.symbol === 'NIFTY') },
-    { symbol: 'BANKNIFTY', chain: bankChain, idx: overview?.indices.find((i) => i.symbol === 'BANKNIFTY') },
-  ];
+  if (loading) return <LoadingState label="Loading ComeBack" />;
+
+  const orders = book?.orders ?? [];
+  const sourceOf = (symbol: string) => orders.find((o) => o.symbol === symbol && o.side === 'BUY' && o.status === 'FILLED')?.source;
+  const mine = (source?: string) => source?.startsWith(SOURCE) ?? false;
+  const open = (book?.rows ?? []).filter((r) => mine(sourceOf(r.symbol)));
+  const closed = (book?.closed ?? []).filter((t) => mine(t.strategy));
+  const closedToday = inPeriod(closed, 'TODAY');
+  const all = stats(closed);
+  const invested = open.reduce((total, r) => total + r.invested, 0);
+  const openPnl = open.reduce((total, r) => total + r.pnl, 0);
+  const symbols = new Set([...open.map((r) => r.symbol), ...closed.map((t) => t.symbol)]);
+  const today = dayPnl(
+    orders.filter((o) => symbols.has(o.symbol)),
+    (symbol) => open.find((r) => r.symbol === symbol)?.price,
+    (symbol) => {
+      const quote = overview?.stocks?.find((s) => s.symbol.toUpperCase() === symbol);
+      return quote ? quote.lastPrice / (1 + quote.changePercent / 100) : undefined;
+    },
+  );
+
+  const byStrategy = ['ComeBack ORB', 'ComeBack Range', 'ComeBack'].map((key) => ({ key, ...stats(closed.filter((t) => t.strategy === key)) }));
+  const log = (scan?.indices ?? [])
+    .flatMap((i) => i.log.map((entry) => ({ ...entry, underlying: i.underlying })))
+    .sort((a, b) => b.time.localeCompare(a.time) || a.underlying.localeCompare(b.underlying));
+
+  const trades = (list: typeof closed, empty: string) => (
+    <Table columns={[['Contract', true], ['Strategy', true], ['Qty'], ['Closed', true], ['Entry'], ['Exit'], ['Reason', true], ['Net P&L']]} empty={list.length ? null : empty}>
+      {[...list].reverse().map((t, i) => (
+        <tr key={`${t.symbol}-${t.closedAt}-${i}`} style={line}>
+          <td style={{ ...cell(false), fontWeight: 500 }}>{t.symbol}</td>
+          <td style={cell(false)}>{label(t.strategy)}</td>
+          <td style={cell()}>{t.quantity}</td>
+          <td style={cell(false)}>{when(t.closedAt)}</td>
+          <td style={cell()}>{money(t.entryPrice)}</td>
+          <td style={cell()}>{money(t.exitPrice)}</td>
+          <td style={cell(false)}>{t.exit}</td>
+          <td style={{ ...cell(), color: tone(t.netPnl), fontWeight: 500 }}>{signed(t.netPnl)}</td>
+        </tr>
+      ))}
+    </Table>
+  );
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16 }}>
+      <div style={{ ...row, justifyContent: 'space-between' }}>
         <div>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
-            <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, backgroundColor: moduleOn ? 'rgba(76,195,138,0.14)' : 'var(--bg-elevated)', color: moduleOn ? 'var(--bullish)' : 'var(--text-secondary)', fontWeight: 500 }}>
-              {moduleOn ? 'Active' : 'Paused'}
-            </span>
-            <span style={{ fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999, border: '1px solid var(--border-subtle)', color: 'var(--warning)' }}>
-              SANDBOX · COMEBACK TAG
-            </span>
-          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; ComeBack</div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>ComeBack</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            Multi-strategy NIFTY &amp; BANKNIFTY options hub (5D High/Low + 15m ORB &amp; Range Detection)
+            NIFTY and BANKNIFTY option buys on breakouts and range moves · No new signal after 14:30 IST · You place each buy yourself
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }} className="tabular-nums">
-          <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Pool ₹{fmt2(capitalPool)}</span>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem' }}>
-            <input type="checkbox" checked={moduleOn} onChange={(e) => setModuleOn(e.target.checked)} />
-            <span>{moduleOn ? 'Module ON' : 'Module OFF'}</span>
-          </label>
-        </div>
+        <label style={{ ...row, fontSize: '0.8125rem' }}>Budget per signal (₹)
+          <input
+            type="number"
+            min={1000}
+            step={5000}
+            value={budget || ''}
+            onChange={(e) => {
+              const value = Math.max(0, Math.floor(Number(e.target.value)) || 0);
+              setBudget(value);
+              window.localStorage.setItem(BUDGET_KEY, String(value));
+            }}
+            style={{ ...button, width: 120 }}
+          />
+        </label>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
-        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Capital Pool</div>
-          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>₹{fmt2(capitalPool)}</div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Free ₹{fmt2(capitalPool)}</div>
-        </div>
-        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Active Strategies</div>
-          <div style={{ fontSize: '1.25rem', fontWeight: 500, marginTop: 4 }}>{(orbEnabled ? 1 : 0) + (rangeEnabled ? 1 : 0)} / 2</div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>5D Mode: {orbMode}</div>
-        </div>
-        <div style={{ padding: 14, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Default Execution</div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-            {(['MANUAL', 'AUTO'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setExecMode(m)}
-                style={{
-                  flex: 1,
-                  height: 28,
-                  borderRadius: 6,
-                  border: `1px solid ${execMode === m ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-                  backgroundColor: execMode === m ? 'var(--bg-elevated)' : 'transparent',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.75rem',
-                }}
-              >
-                {m === 'MANUAL' ? 'Manual' : 'Auto'}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+      {message && <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: '0.8125rem' }}>{message}</div>}
+      {error && <ErrorState message={error} />}
 
-      {statusMsg && (
-        <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', fontSize: '0.8125rem' }}>
-          {statusMsg}
+      {book && (
+        <div style={grid} className="tabular-nums">
+          <Tile label="Available balance" value={money(book.account.cashBalance)} note={`${book.account.name} · invested here ${money(invested)}`} />
+          <Tile label="Total P&L" value={signed(all.netPnl + openPnl)} color={tone(all.netPnl + openPnl)} note={`Closed ${signed(all.netPnl)} · open ${signed(openPnl)}`} />
+          <Tile label="Today's P&L" value={signed(today.amount)} color={tone(today.amount)} note={`${closedToday.length} closed today`} />
+          <Tile label="Win rate" value={all.trades ? `${all.winRate.toFixed(1)}%` : '—'} note={`${all.wins}W / ${all.losses}L · profit factor ${all.profitFactor === null ? '—' : all.profitFactor.toFixed(2)}`} />
         </div>
       )}
+      {!book && <div style={muted}>Create a portfolio in <Link href="/portfolios" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Portfolios</Link> to trade here.</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }} className="tabular-nums">
-        {indices.map(({ symbol, chain, idx }) => {
-          const scan = cbScan?.indices.find((i) => i.underlying === symbol);
-          const spot = idx?.lastPrice ?? scan?.spot ?? chain?.spotPrice ?? 0;
-          const chg = idx?.changePercent ?? 0;
-          const bull = scan ? scan.recommendedType === OptionType.CE : chg >= 0;
-          const optType = bull ? OptionType.CE : OptionType.PE;
-          return (
-            <Card key={symbol} title={`${symbol} Telemetry`} subtitle={`Spot ₹${fmt2(spot)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)`}>
-              <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }}>
-                {scan && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                    <span>5D: {fmt2(scan.fiveDayLow)}–{fmt2(scan.fiveDayHigh)}</span>
-                    <span>15m ORB: {fmt2(scan.orbLow)}–{fmt2(scan.orbHigh)}</span>
-                    <span>Efficiency: <strong style={{ color: scan.efficiencyPass ? 'var(--bullish)' : 'var(--warning)' }}>{scan.efficiency}</strong> (min 0.35)</span>
-                    <span>Bar Flips: <strong>{scan.barFlips}</strong> (max 3)</span>
-                  </div>
-                )}
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                  <span>MTF 5m/15m/1h: {scan ? `${scan.mtf.m5} · ${scan.mtf.m15} · ${scan.mtf.h1}` : bull ? '↑ ↑ ↑' : '↓ ↓ ↓'}</span>
-                  <span>PCR {scan?.pcr ?? chain?.pcr ?? '—'}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    disabled={!moduleOn || !chain}
-                    onClick={async () => {
-                      for (const off of [-1, 0, 1]) {
-                        await onDeployLeg(symbol, chain, off, optType);
-                      }
-                    }}
-                    style={{
-                      height: 32,
-                      padding: '0 12px',
-                      borderRadius: 8,
-                      border: 'none',
-                      backgroundColor: '#ededed',
-                      color: '#141415',
-                      fontWeight: 500,
-                      fontSize: '0.8125rem',
-                    }}
-                  >
-                    Deploy All 3 Legs ({optType})
-                  </button>
-                  {[-1, 0, 1].map((off) => {
-                    const label = off === 0 ? 'ATM' : off === -1 ? (bull ? 'ITM1' : 'OTM1') : (bull ? 'OTM1' : 'ITM1');
-                    return (
-                      <button
-                        key={off}
-                        type="button"
-                        disabled={!moduleOn || !chain}
-                        onClick={() => void onDeployLeg(symbol, chain, off, optType)}
-                        style={{
-                          height: 32,
-                          padding: '0 12px',
-                          borderRadius: 8,
-                          border: '1px solid var(--border-subtle)',
-                          backgroundColor: 'var(--bg-elevated)',
-                          color: 'var(--text-primary)',
-                          fontSize: '0.8125rem',
-                        }}
-                      >
-                        Buy {label} {optType}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </Card>
-          );
-        })}
+      <div style={row}>
+        {TABS.map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={tab === key} style={chip(tab === key)} onClick={() => setTab(key)}>{label}</button>
+        ))}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-        <Card title="5-Day High/Low + 15m ORB" subtitle="3-leg ITM1 / ATM / OTM1 · 15% SL · 2.0 R:R">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: '0.8125rem' }}>
-            <span style={{ color: 'var(--text-secondary)' }}>Tiered 5D breakout with 15m opening range</span>
-            <div style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>
-              <select
-                value={orbMode}
-                onChange={(e) => setOrbMode(e.target.value as 'TIERED' | 'HARD_1D' | 'HARD_5D')}
-                style={{ height: 30, padding: '0 8px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontSize: '0.75rem' }}
-              >
-                <option value="TIERED">TIERED</option>
-                <option value="HARD_1D">HARD_1D</option>
-                <option value="HARD_5D">HARD_5D</option>
-              </select>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <input type="checkbox" checked={orbEnabled} onChange={(e) => setOrbEnabled(e.target.checked)} />
-                <span>{orbEnabled ? 'Active' : 'Paused'}</span>
-              </label>
-            </div>
+      {tab === 'DESK' && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 16 }}>
+            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} budget={budget} busy={busy || !book} onBuy={(side, legs) => void buy(index, side, legs)} />)}
           </div>
+          <Card title={`Open positions (${open.length})`} subtitle="Stop-loss and target are watched by the server">
+            <Table columns={[['Contract', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No position from this desk is open.'}>
+              {open.map((r) => (
+                <tr key={r.symbol} style={line}>
+                  <td style={{ ...cell(false), fontWeight: 500 }}>{r.symbol}</td>
+                  <td style={cell()}>{r.quantity}</td>
+                  <td style={cell()}>{money(r.average)}</td>
+                  <td style={cell()}>{price(r.price)}</td>
+                  <td style={cell()}>{price(r.stop)}</td>
+                  <td style={cell()}>{price(r.target)}</td>
+                  <td style={{ ...cell(), color: tone(r.pnl), fontWeight: 500 }}>{r.price === undefined ? '—' : signed(r.pnl)}</td>
+                </tr>
+              ))}
+            </Table>
+            <div style={{ marginTop: 12, fontSize: '0.8125rem' }}><Link href="/holdings" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Sell a position in Holdings</Link></div>
+          </Card>
+          <Card title={`Closed today (${closedToday.length})`}>{trades(closedToday, 'Nothing closed today.')}</Card>
+        </>
+      )}
+
+      {tab === 'LOG' && (
+        <Card title={`Latest session, bar by bar (${log.length})`} subtitle="Every closed 5-minute bar after the opening range">
+          <Table columns={[['Bar', true], ['Index', true], ['Close'], ['Breakout', true], ['Range move', true], ['Efficiency'], ['Turns']]} empty={log.length ? null : 'No bar has closed after the opening range yet.'}>
+            {log.map((e) => (
+              <tr key={`${e.underlying}-${e.time}`} style={line}>
+                <td style={cell(false)}>{time(e.time)}</td>
+                <td style={{ ...cell(false), fontWeight: 500 }}>{e.underlying}</td>
+                <td style={cell()}>{fmt2(e.close)}</td>
+                <td style={cell(false)}>{e.orb ? `${e.orb} · grade ${e.tier}` : '—'}</td>
+                <td style={cell(false)}>{e.range ?? (e.sideways ? 'Sideways' : '—')}</td>
+                <td style={cell()}>{e.efficiency}</td>
+                <td style={cell()}>{e.barFlips}</td>
+              </tr>
+            ))}
+          </Table>
         </Card>
-        <Card title="Intraday Movement & Range Detection" subtitle="MTF confirmation + sideways chop filter">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8125rem' }}>
-            <span style={{ color: 'var(--text-secondary)' }}>Tracks Day High/Low expansion with 15% hard SL</span>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <input type="checkbox" checked={rangeEnabled} onChange={(e) => setRangeEnabled(e.target.checked)} />
-              <span>{rangeEnabled ? 'Active' : 'Paused'}</span>
-            </label>
-          </div>
+      )}
+
+      {tab === 'HISTORY' && (
+        <>
+          <Card title="By strategy">
+            <Table columns={[['Strategy', true], ['Trades'], ['Win rate'], ['Charges'], ['Net P&L']]} empty={closed.length ? null : 'No closed trades from this desk yet.'}>
+              {byStrategy.map((s) => (
+                <tr key={s.key} style={line}>
+                  <td style={{ ...cell(false), fontWeight: 500 }}>{label(s.key)}</td>
+                  <td style={cell()}>{s.trades}</td>
+                  <td style={cell()}>{s.trades ? `${s.winRate.toFixed(1)}%` : '—'}</td>
+                  <td style={cell()}>{money(s.charges)}</td>
+                  <td style={{ ...cell(), color: tone(s.netPnl), fontWeight: 500 }}>{signed(s.netPnl)}</td>
+                </tr>
+              ))}
+            </Table>
+          </Card>
+          <Card title={`Closed trades (${closed.length})`} subtitle={`${signed(all.netPnl)} after ${money(all.charges)} charges`}>{trades(closed, 'No closed trades from this desk yet.')}</Card>
+        </>
+      )}
+
+      {tab === 'RULES' && (
+        <Card title="How a signal is picked" subtitle="Fixed rules; only the budget can be changed">
+          <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6, fontSize: '0.8125rem' }}>
+            <li>Signals come from closed 5-minute bars. The opening range is 09:15–09:30 IST.</li>
+            <li>Breakout: a close above the opening range is a call signal, below it a put signal. Grade A also clears the 5-day level, grade B the previous day's, grade C neither.</li>
+            <li>Range move: the day has moved at least 50 points (NIFTY) or 100 (BANKNIFTY), the 5, 10 and 15 minute directions agree, and the last six bars are not sideways (efficiency 0.35 or more, three turns or fewer).</li>
+            <li>Three legs: one strike in the money, at the money and one strike out. Each gets a third of the budget, in whole lots.</li>
+            <li>Stop-loss is 15% below the option price; the target is 30% above it. The stop-loss trails.</li>
+            <li>No new signal after 14:30 IST. Positions are not closed automatically at the end of the day.</li>
+            <li>Nothing is bought without your click.</li>
+          </ul>
         </Card>
-      </div>
+      )}
     </div>
   );
 }

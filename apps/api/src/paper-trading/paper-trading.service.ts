@@ -120,7 +120,10 @@ const TIP_SOURCE = 'Pasted tip';
 /** Orders placed by hand from a page of their own carry its name in the clientOrderId. */
 function deskOf(clientOrderId?: string): string | undefined {
   if (clientOrderId?.startsWith('tip-')) return TIP_SOURCE;
-  return clientOrderId?.startsWith('zth-') ? 'AI - ZTH' : undefined;
+  if (clientOrderId?.startsWith('zth-')) return 'AI - ZTH';
+  if (clientOrderId?.startsWith('cb-orb-')) return 'ComeBack ORB';
+  if (clientOrderId?.startsWith('cb-range-')) return 'ComeBack Range';
+  return clientOrderId?.startsWith('cb-') ? 'ComeBack' : undefined;
 }
 
 function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
