@@ -260,6 +260,7 @@ export class PaperTradingService {
       realizedPnl: doc.realizedPnl,
       autoInstruments: [...(doc.autoInstruments ?? ['STOCKS'])],
       autoSizing: doc.autoSizing ?? 'BALANCE',
+      autoTrade: Boolean(doc.autoTrade),
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
@@ -403,6 +404,13 @@ export class PaperTradingService {
       { _id: account._id },
       { $set: { autoInstruments: [...new Set(instruments)], ...(sizing ? { autoSizing: sizing } : {}) } },
     );
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** Whether the server runs auto-trade for this portfolio without a browser open. */
+  async setAutoTrade(userId: string, accountId: string, enabled: boolean): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { autoTrade: enabled } });
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
   }
 
@@ -1293,6 +1301,17 @@ export class PaperTradingService {
     // A failed download is retried next cycle instead of pausing buys all day.
     if (verdict.allowed || !verdict.dataMissing) this.trendGate = { day, verdict, short };
     return { verdict, short };
+  }
+
+  /** One cycle for every portfolio that asked for server auto-trade. The setups are rescanned once. */
+  async sweepAutoTrades(open = getNseMarketSession().open): Promise<void> {
+    if (!open) return;
+    const accounts = await this.accountModel.find({ autoTrade: true, deletedAt: null });
+    for (const [index, account] of accounts.entries()) {
+      await this.runAiAutoTradeCycle(account.userId.toString(), account._id.toString(), { refreshScan: index === 0, maxEntriesPerCycle: 2 }).catch(
+        (err) => this.logger.warn(`auto-trade failed for account ${account._id}: ${(err as Error).message}`),
+      );
+    }
   }
 
   /**

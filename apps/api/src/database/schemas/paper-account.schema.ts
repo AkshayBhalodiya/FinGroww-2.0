@@ -37,6 +37,10 @@ export class PaperAccount {
   @Prop({ type: String, enum: ['BALANCE', 'RISK'], default: 'BALANCE' })
   autoSizing?: 'BALANCE' | 'RISK';
 
+  /** Run auto-trade from the server, with no browser open. */
+  @Prop({ default: false })
+  autoTrade?: boolean;
+
   /** Set when the owner removes the portfolio; its orders and ledger are kept. */
   @Prop()
   deletedAt?: Date;

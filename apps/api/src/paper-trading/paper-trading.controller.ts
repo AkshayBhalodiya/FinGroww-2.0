@@ -48,6 +48,10 @@ class PositionLevelsDto {
   @IsOptional() @IsNumber() @Min(0.05) targetPrice?: number | null;
 }
 
+class AutoTradeSettingDto {
+  @IsBoolean() enabled!: boolean;
+}
+
 class SetInstrumentsDto {
   @IsArray() @IsIn(['STOCKS', 'INDEX_OPTIONS', 'INDEX_FUTURES'], { each: true })
   instruments!: Array<'STOCKS' | 'INDEX_OPTIONS' | 'INDEX_FUTURES'>;
@@ -182,6 +186,12 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Evaluate AI trailing stop-loss and targets against live market prices for open positions' })
   evaluateExits(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
     return this.paperService.evaluateTrailingExits(req.user.sub, id);
+  }
+
+  @Patch('accounts/:id/auto-trade')
+  @ApiOperation({ summary: 'Turn server-side auto-trade on or off for a simulated portfolio' })
+  setAutoTrade(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: AutoTradeSettingDto) {
+    return this.paperService.setAutoTrade(req.user.sub, id, dto.enabled);
   }
 
   @Post('accounts/:id/auto-trade')

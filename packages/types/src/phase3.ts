@@ -6,6 +6,8 @@ export interface PaperAccountDto {
   /** What the auto-trade loop may buy. */
   autoInstruments?: PaperInstrument[];
   autoSizing?: 'BALANCE' | 'RISK';
+  /** Auto-trade runs from the server. */
+  autoTrade?: boolean;
   id: string;
   name: string;
   initialBalance: number;

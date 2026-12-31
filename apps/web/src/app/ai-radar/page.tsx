@@ -325,6 +325,27 @@ export default function AiRadarPage() {
               </div>
             )}
           </Card>
+          <Card title="Server auto-trade" subtitle={book?.account.name ?? 'No portfolio'}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem' }}>
+              <input
+                type="checkbox"
+                disabled={busy || !book}
+                checked={Boolean(book?.account.autoTrade)}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  if (!book) return;
+                  void run(async () => {
+                    await apiClient.setPaperAutoTrade(book.account.id, enabled);
+                    return enabled ? 'Server auto-trade is on.' : 'Server auto-trade is off.';
+                  });
+                }}
+              />
+              Keep buying while this app is closed
+            </label>
+            <div style={{ ...muted, marginTop: 8 }}>
+              Every 3 minutes in market hours the server rescans and may open up to 2 virtual trades, within the limits above. No real orders.
+            </div>
+          </Card>
           <Card title="What auto-trade may buy" subtitle={book?.account.name ?? 'No portfolio'}>
             <div style={row}>
               {INSTRUMENTS.map(([value, label]) => (
@@ -334,7 +355,7 @@ export default function AiRadarPage() {
               ))}
             </div>
             <div style={{ ...muted, marginTop: 10 }}>
-              Auto-trade is switched on in <Link href="/paper-trading" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Paper Trading</Link> and places new buys only while that page is open.
+              Auto-trade is switched on in <Link href="/paper-trading" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Paper Trading</Link> and runs while that page is open, or from the server with the switch above.
             </div>
           </Card>
         </>

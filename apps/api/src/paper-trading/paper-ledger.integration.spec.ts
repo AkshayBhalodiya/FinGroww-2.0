@@ -370,6 +370,21 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(await orderModel.countDocuments({ accountId: new Types.ObjectId(extra.id) })).toBe(2);
   });
 
+  it('runs auto-trade on the server only for portfolios that asked for it, while the market is open', async () => {
+    const on = await newAccount();
+    await newAccount();
+    expect((await service.getAccount(userId, on.id)).autoTrade).toBe(false);
+    expect((await service.setAutoTrade(userId, on.id, true)).autoTrade).toBe(true);
+    await expect(service.setAutoTrade('6b35c6f4d43eff7b83a699c7', on.id, false)).rejects.toThrow('Access denied');
+    const run = jest.spyOn(service, 'runAiAutoTradeCycle').mockResolvedValue({} as never);
+
+    await service.sweepAutoTrades(false);
+    expect(run).not.toHaveBeenCalled();
+
+    await service.sweepAutoTrades(true);
+    expect(run.mock.calls).toEqual([[userId, on.id, { refreshScan: true, maxEntriesPerCycle: 2 }]]);
+  });
+
   it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {
     const account = await newAccount(100000);
     await buy(account.id, 'funds-1');

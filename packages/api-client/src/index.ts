@@ -650,6 +650,12 @@ export class AtpApiClient {
   getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean }>> {
     return this.request(`/api/v1/paper/quote?symbol=${encodeURIComponent(symbol)}`);
   }
+  setPaperAutoTrade(accountId: string, enabled: boolean): Promise<ApiSuccessResponse<PaperAccountDto>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/auto-trade`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    });
+  }
   setPaperInstruments(accountId: string, instruments: PaperInstrument[], sizing?: 'BALANCE' | 'RISK'): Promise<ApiSuccessResponse<PaperAccountDto>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/instruments`, {
       method: 'PATCH',
