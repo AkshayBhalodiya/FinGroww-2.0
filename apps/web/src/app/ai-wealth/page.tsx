@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { LongTermPickDto, LongTermPicksDto, LongTermZone, SetupDirection } from '@atp/types';
+import { CapBand, LongTermPickDto, LongTermPicksDto, LongTermZone, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { Book, loadBook } from '../../lib/book';
@@ -14,6 +14,7 @@ type Sort = 'score' | 'return1y' | 'offHigh' | 'volatility';
 
 const TABS: Array<[Tab, string]> = [['PICKS', 'Ranked stocks'], ['SHEET', 'Stock sheet'], ['SIP', 'SIP calculator'], ['MINE', 'My long-term buys']];
 const ZONES: Record<LongTermZone, string> = { NEAR_HIGH: 'Near 52-week high', PULLBACK: 'Pullback in an uptrend', BELOW_AVERAGE: 'Below 200-day average' };
+const SIZES: Record<CapBand, string> = { LARGE: 'Large cap', MID: 'Mid cap', SMALL: 'Small cap' };
 const SORTS: Array<[Sort, string]> = [['score', 'Highest score'], ['return1y', 'Highest 1-year return'], ['offHigh', 'Furthest below high'], ['volatility', 'Steadiest first']];
 
 const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -103,6 +104,7 @@ export default function AiWealthPage() {
   const [busy, setBusy] = useState(false);
   const [sector, setSector] = useState('ALL');
   const [zone, setZone] = useState<'ALL' | LongTermZone>('ALL');
+  const [size, setSize] = useState<'ALL' | CapBand>('ALL');
   const [sort, setSort] = useState<Sort>('score');
   const [niftyOnly, setNiftyOnly] = useState(false);
   const [top, setTop] = useState(20);
@@ -154,7 +156,7 @@ export default function AiWealthPage() {
   const all = data?.picks ?? [];
   const sectors = [...new Set(all.map((p) => p.sector))].sort();
   const matching = all
-    .filter((p) => (sector === 'ALL' || p.sector === sector) && (zone === 'ALL' || p.zone === zone) && (!niftyOnly || p.nifty50))
+    .filter((p) => (sector === 'ALL' || p.sector === sector) && (zone === 'ALL' || p.zone === zone) && (size === 'ALL' || p.capBand === size) && (!niftyOnly || p.nifty50))
     .sort((a, b) => (sort === 'offHigh' || sort === 'volatility' ? a[sort] - b[sort] : b[sort] - a[sort]));
   const shown = matching.slice(0, top);
   const sheet = all.find((p) => p.symbol === picked) ?? shown[0];
@@ -206,6 +208,7 @@ export default function AiWealthPage() {
           <div style={{ display: 'grid', gap: 12 }}>
             <div style={row}>
               {select('Sector', sector, setSector, [['ALL', 'All sectors'], ...sectors.map((s): [string, string] => [s, s])])}
+              {all.some((p) => p.capBand) && select('Company size', size, (v) => setSize(v as 'ALL' | CapBand), [['ALL', 'All sizes'], ...Object.entries(SIZES)])}
               {select('Zone', zone, (v) => setZone(v as 'ALL' | LongTermZone), [['ALL', 'All price zones'], ...Object.entries(ZONES)])}
               {select('Sort', sort, (v) => setSort(v as Sort), SORTS)}
               {select('How many', String(top), (v) => setTop(Number(v)), [['10', 'Top 10'], ['20', 'Top 20'], ['50', 'Top 50']])}
@@ -217,7 +220,7 @@ export default function AiWealthPage() {
                 <tr key={p.symbol} style={line}>
                   <td style={cell(false)}>
                     <button type="button" onClick={() => { setPicked(p.symbol); setTab('SHEET'); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-primary)', fontWeight: 500, textDecoration: 'underline' }}>{p.symbol}</button>
-                    <div style={{ ...muted, fontSize: '0.75rem' }}>{p.sector}</div>
+                    <div style={{ ...muted, fontSize: '0.75rem' }}>{p.sector}{p.capBand ? ` · ${SIZES[p.capBand]}` : ''}</div>
                   </td>
                   <td style={{ ...cell(), fontWeight: 500 }}>{p.score}</td>
                   <td style={cell()}>{money(p.lastPrice)}</td>
@@ -236,7 +239,7 @@ export default function AiWealthPage() {
       )}
 
       {tab === 'SHEET' && data && (!sheet ? <div style={muted}>No stock to show.</div> : (
-        <Card title={`${sheet.symbol} · ${sheet.name}`} subtitle={`${sheet.sector}${sheet.nifty50 ? ' · NIFTY 50' : ''} · ${ZONES[sheet.zone]}`}>
+        <Card title={`${sheet.symbol} · ${sheet.name}`} subtitle={`${sheet.sector}${sheet.capBand ? ` · ${SIZES[sheet.capBand]}` : ''}${sheet.nifty50 ? ' · NIFTY 50' : ''} · ${ZONES[sheet.zone]}`}>
           <div style={{ display: 'grid', gap: 12 }} className="tabular-nums">
             {select('Stock', sheet.symbol, setPicked, [...all].sort((a, b) => a.symbol.localeCompare(b.symbol)).map((p): [string, string] => [p.symbol, p.symbol]))}
             <div style={grid}>

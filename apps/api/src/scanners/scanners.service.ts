@@ -1,5 +1,6 @@
 import { LongTermPickDto, LongTermPicksDto } from '@atp/types';
 import { longTermMetrics } from './long-term';
+import { CapBandsService } from './cap-bands';
 import { FNO_UNIVERSE, sectorForSymbol } from '../market-overview/fno-universe';
 import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -31,6 +32,7 @@ export class ScannersService {
     @InjectModel(ScannerRun.name) private readonly runModel: Model<ScannerRunDocument>,
     private readonly daily: DailyCandlesService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly capBands?: CapBandsService,
   ) {}
 
   private toDefDto(doc: ScannerDefinitionDocument): ScannerDefinitionDto {
@@ -195,6 +197,7 @@ export class ScannersService {
 
   private async scanLongTerm(): Promise<LongTermPicksDto> {
     const picks: LongTermPickDto[] = [];
+    const bandOf = await this.capBands?.load();
     let source = 'NONE';
     let label: string | undefined;
     for (let i = 0; i < FNO_UNIVERSE.length; i += 25) {
@@ -206,7 +209,7 @@ export class ScannersService {
         if (!metrics) return;
         source = daily.source;
         label = daily.label;
-        picks.push({ symbol: stock.symbol, name: stock.name, sector: sectorForSymbol(stock.symbol), nifty50: stock.indices.includes('NIFTY50'), ...metrics });
+        picks.push({ symbol: stock.symbol, name: stock.name, sector: sectorForSymbol(stock.symbol), nifty50: stock.indices.includes('NIFTY50'), capBand: bandOf?.(stock.symbol) ?? null, ...metrics });
       });
     }
     picks.sort((a, b) => b.score - a.score || b.return1y - a.return1y);

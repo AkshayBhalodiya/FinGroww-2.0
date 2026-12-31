@@ -7,6 +7,7 @@ import { ScannersService } from './scanners.service';
 import { Notification, NotificationSchema } from '../database/schemas/notification.schema';
 import { MessagingModule } from '../messaging/messaging.module';
 import { ScannerAlertScheduler } from './scanner-alerts';
+import { CapBandsService } from './cap-bands';
 import { AuthModule } from '../auth/auth.module';
 import { MarketDataModule } from '../market-data/market-data.module';
 
@@ -22,6 +23,6 @@ import { MarketDataModule } from '../market-data/market-data.module';
     ]),
   ],
   controllers: [ScannersController],
-  providers: [ScannersService, ScannerAlertScheduler],
+  providers: [ScannersService, ScannerAlertScheduler, CapBandsService],
 })
 export class ScannersModule {}

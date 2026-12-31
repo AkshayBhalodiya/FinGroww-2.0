@@ -514,7 +514,11 @@ export interface LongTermPickDto extends LongTermMetrics {
   name: string;
   sector: string;
   nifty50: boolean;
+  /** Null when the index lists could not be read. */
+  capBand: CapBand | null;
 }
+
+export type CapBand = 'LARGE' | 'MID' | 'SMALL';
 
 export interface LongTermPicksDto {
   asOf: string;
