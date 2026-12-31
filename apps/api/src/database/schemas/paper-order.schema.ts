@@ -51,6 +51,10 @@ export class PaperOrder {
   @Prop({ default: false })
   trailingSl?: boolean;
 
+  /** When a waiting limit order traded; a market order trades at createdAt. */
+  @Prop()
+  filledAt?: Date;
+
   /** Set only on a partial fill: what was asked for. quantity is what traded. */
   @Prop({ min: 1 })
   requestedQuantity?: number;

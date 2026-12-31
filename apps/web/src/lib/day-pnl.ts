@@ -15,7 +15,8 @@ export function dayPnl(
 ): { amount: number; approximate: boolean } {
   const today = istDay(now);
   const book = new Map<string, { held: number; cost: number; atStart: number; startCost: number; cash: number }>();
-  const filled = orders.filter((o) => o.status === 'FILLED').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const tradedAt = (o: PaperOrderDto) => o.filledAt ?? o.createdAt;
+  const filled = orders.filter((o) => o.status === 'FILLED').sort((a, b) => tradedAt(a).localeCompare(tradedAt(b)));
 
   for (const o of filled) {
     const b = book.get(o.symbol) ?? { held: 0, cost: 0, atStart: 0, startCost: 0, cash: 0 };
@@ -24,7 +25,7 @@ export function dayPnl(
     const average = b.held > 0 ? b.cost / b.held : price;
     b.held += sign * o.quantity;
     b.cost = sign > 0 ? b.cost + price * o.quantity : Math.max(0, b.held * average);
-    if (istDay(new Date(o.createdAt)) < today) {
+    if (istDay(new Date(tradedAt(o))) < today) {
       b.atStart = b.held;
       b.startCost = b.cost;
     } else {

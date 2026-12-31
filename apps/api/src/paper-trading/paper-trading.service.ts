@@ -260,6 +260,7 @@ export class PaperTradingService {
       trailingSl: doc.trailingSl,
       exitReason: doc.exitReason,
       why: doc.entryReason,
+      filledAt: doc.filledAt?.toISOString(),
       status: doc.status,
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
@@ -759,6 +760,112 @@ export class PaperTradingService {
         message: `Maximum of ${settings.maxOpenPositions} open positions reached`,
       });
     }
+  }
+
+  /**
+   * Fills waiting LIMIT orders whose price has been reached. A limit order is good for the IST day it was
+   * placed; an older one is left alone, so nothing placed long ago can trade by surprise.
+   */
+  async fillPendingLimitOrders(): Promise<void> {
+    try {
+      this.assertMarketOpen();
+    } catch {
+      return;
+    }
+    const waiting = await this.orderModel
+      .find({ status: 'PENDING', orderType: 'LIMIT', createdAt: { $gte: istDayStart(new Date()) } })
+      .sort({ createdAt: 1 });
+    for (const order of waiting) {
+      try {
+        const { price } = await this.assertFreshQuote(order.symbol);
+        const reached = order.side === SetupDirection.BUY ? price <= order.requestedPrice : price >= order.requestedPrice;
+        if (reached) await this.fillLimitOrder(order, round2(price));
+      } catch (err) {
+        this.logger.warn(`limit order ${order._id.toString()} not filled: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  private async fillLimitOrder(order: PaperOrderDocument, price: number): Promise<void> {
+    const userId = order.userId.toString();
+    // A limit order never pays slippage: it trades at the market price, which is at or better than the limit.
+    const costs = { ...(await this.userCosts(userId, order.product)), slippagePct: 0 };
+    const fill = this.computeOrderFill(order.side, price, order.quantity, order.symbol, costs);
+    const session = await this.accountModel.db.startSession();
+    let filled: PaperOrderDocument | null = null;
+    let entryPrice: number | undefined;
+    try {
+      await session.withTransaction(async () => {
+        filled = null;
+        const account = await this.accountModel.findById(order.accountId, null, { session });
+        if (!account) return;
+        let cashDelta = fill.cashDelta;
+        if (order.side === SetupDirection.SELL) {
+          const position = (await this.computePositions(account._id, session)).find((p) => p.symbol === order.symbol);
+          if (!position || position.quantity < order.quantity) return;
+          entryPrice = position.averagePrice;
+          if (parseContract(order.symbol)?.kind === 'FUTURE') {
+            cashDelta = round2(
+              investedValue(order.symbol, order.quantity, position.averagePrice) +
+                (fill.fillPrice - position.averagePrice) * order.quantity -
+                fill.charges,
+            );
+          }
+        } else {
+          await this.assertDailyRiskAllowed(userId, account._id, order.side, order.symbol, session);
+          if (account.cashBalance + cashDelta < 0) return;
+        }
+
+        filled = (await this.orderModel.findOneAndUpdate(
+          { _id: order._id, status: 'PENDING' },
+          { $set: { status: 'FILLED', fillPrice: fill.fillPrice, slippage: 0, charges: fill.charges, reservedAmount: 0, filledAt: new Date() } },
+          { new: true, session },
+        )) as PaperOrderDocument | null;
+        if (!filled) return;
+        await this.ledgerModel.create(
+          [
+            {
+              accountId: account._id,
+              orderId: order._id,
+              fillKey: `${account._id.toString()}:${order._id.toString()}:1`,
+              cashDelta,
+              charges: fill.charges,
+              description: `SIMULATED ${order.side} ${order.quantity} ${order.symbol} @ ${fill.fillPrice}`,
+            },
+          ],
+          { session },
+        );
+        const reserved = order.side === SetupDirection.BUY ? (order.reservedAmount ?? 0) : 0;
+        const realizedPnl =
+          order.side === SetupDirection.SELL
+            ? round2((await this.computePositions(account._id, session)).reduce((t, p) => t + p.realizedPnl, 0))
+            : account.realizedPnl;
+        const result = await this.accountModel.updateOne(
+          { _id: account._id, version: account.version },
+          {
+            $set: {
+              cashBalance: round2(account.cashBalance + cashDelta),
+              reservedCash: round2(Math.max(0, (account.reservedCash ?? 0) - reserved)),
+              totalChargesPaid: round2(account.totalChargesPaid + fill.charges),
+              realizedPnl,
+            },
+            $inc: { version: 1 },
+          },
+          { session },
+        );
+        if (result.matchedCount === 0) {
+          throw new ConflictException({ code: 'PAPER_ACCOUNT_CONCURRENT_UPDATE', message: 'Account changed during the fill' });
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
+    const done = filled as PaperOrderDocument | null;
+    if (!done) return;
+    const dto = this.toOrderDto(done);
+    this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
+    void this.messaging?.notify(userId, 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'TRADES');
+    if (entryPrice !== undefined) await this.journalSale(userId, dto, entryPrice);
   }
 
   private async pendingSellQuantity(accountId: Types.ObjectId, symbol: string, session?: ClientSession): Promise<number> {
@@ -1491,6 +1598,9 @@ export class PaperTradingService {
     const orders = await this.orderModel
       .find({ accountId, status: 'FILLED' }, null, { session })
       .sort({ createdAt: 1 });
+    // A limit order trades when it fills, which can be after orders placed later than it.
+    const tradedAt = (o: PaperOrderDocument) => (o.filledAt ?? (o as unknown as { createdAt?: Date }).createdAt)?.getTime() ?? 0;
+    orders.sort((a, b) => tradedAt(a) - tradedAt(b));
 
     const map = new Map<string, { qty: number; totalCost: number; realizedPnl: number; product?: 'NRML' | 'MIS' }>();
     for (const o of orders) {

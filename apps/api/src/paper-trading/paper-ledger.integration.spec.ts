@@ -100,6 +100,46 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(exit.quantity).toBe(14);
   });
 
+  it('fills a waiting limit order once the price reaches it, only on the day it was placed', async () => {
+    let price = 1000;
+    const trader = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 }) } as never,
+    );
+    const account = await newAccount();
+    const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'LIMIT' as const, quantity: 10 };
+    const statusOf = async (id: string) => (await orderModel.findById(id))?.status;
+    const buyAt = await trader.submitOrder(userId, { ...order, side: SetupDirection.BUY, requestedPrice: 900, clientOrderId: 'lim-buy-000001' });
+    const stale = await trader.submitOrder(userId, { ...order, side: SetupDirection.BUY, requestedPrice: 900, clientOrderId: 'lim-buy-000002' });
+    await orderModel.collection.updateOne({ _id: new Types.ObjectId(stale.id) }, { $set: { createdAt: new Date(Date.now() - 2 * 86_400_000) } });
+
+    await trader.fillPendingLimitOrders();
+    expect(await statusOf(buyAt.id)).toBe('PENDING');
+
+    price = 890;
+    await trader.fillPendingLimitOrders();
+    await trader.fillPendingLimitOrders();
+    const filled = await orderModel.findById(buyAt.id);
+    expect([filled?.status, filled?.fillPrice]).toEqual(['FILLED', 890]);
+    expect(await statusOf(stale.id)).toBe('PENDING');
+    expect(await ledgerModel.countDocuments({ orderId: filled?._id })).toBe(1);
+    const afterBuy = await readAccount(account.id);
+    expect(afterBuy?.cashBalance).toBe(round2(100000 - 8900 - filled!.charges));
+    // Only the older order still holds money back.
+    expect(afterBuy?.reservedCash).toBe((await orderModel.findById(stale.id))?.reservedAmount);
+
+    const sellAt = await trader.submitOrder(userId, { ...order, side: SetupDirection.SELL, requestedPrice: 950, clientOrderId: 'lim-sell-000001' });
+    await trader.fillPendingLimitOrders();
+    expect(await statusOf(sellAt.id)).toBe('PENDING');
+    price = 960;
+    await trader.fillPendingLimitOrders();
+    expect(await statusOf(sellAt.id)).toBe('FILLED');
+    expect((await trader.reconcile(userId, account.id)).balanced).toBe(true);
+  });
+
   it('an exit that names no product takes the product of the position it closes', async () => {
     const account = await newAccount();
     const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'MARKET' as const, requestedPrice: 1000 };

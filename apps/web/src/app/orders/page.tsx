@@ -9,6 +9,8 @@ function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+const istDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
 export default function OrdersPage() {
   const [account, setAccount] = useState<PaperAccountDto | null>(null);
   const [scope, setScope] = useState<'ACTIVE' | 'ALL'>('ACTIVE');
@@ -197,6 +199,9 @@ export default function OrdersPage() {
                       </td>
                       <td style={{ padding: 8, textAlign: 'right' }}>
                         <span>{o.status}</span>
+                        {o.status === 'PENDING' && istDay(new Date(o.createdAt)) < istDay(new Date()) && (
+                          <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>past its day, will not fill</span>
+                        )}
                         {o.status === 'PENDING' && (
                           <button
                             type="button"

@@ -40,6 +40,8 @@ export interface PaperOrderDto {
   /** Set only on a partial fill; quantity is what traded. */
   requestedQuantity?: number;
   product?: 'NRML' | 'MIS';
+  /** When a waiting limit order traded. */
+  filledAt?: string;
   charges: number;
   stopLoss?: number;
   targetPrice?: number;

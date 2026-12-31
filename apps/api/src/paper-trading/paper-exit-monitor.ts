@@ -3,7 +3,7 @@ import { PaperTradingService } from './paper-trading.service';
 
 const SWEEP_MS = 15_000;
 
-/** Checks paper stop-losses and targets on the server every 15 s. SIMULATED orders only. */
+/** Fills waiting limit orders and checks stop-losses and targets on the server every 15 s. SIMULATED orders only. */
 @Injectable()
 export class PaperExitMonitor implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PaperExitMonitor.name);
@@ -26,6 +26,7 @@ export class PaperExitMonitor implements OnModuleInit, OnModuleDestroy {
     if (this.sweeping) return;
     this.sweeping = true;
     try {
+      await this.paper.fillPendingLimitOrders();
       await this.paper.sweepProtectiveExits();
     } catch (err) {
       this.logger.warn(`paper exit sweep failed: ${(err as Error).message}`);
