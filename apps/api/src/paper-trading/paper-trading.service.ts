@@ -326,6 +326,14 @@ export class PaperTradingService {
     return this.toAccountDto(doc);
   }
 
+  /** More virtual cash. It raises the starting balance too, so it never shows up as profit. */
+  async addFunds(userId: string, accountId: string, amount: number): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const value = round2(amount);
+    await this.accountModel.updateOne({ _id: account._id }, { $inc: { cashBalance: value, initialBalance: value } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
   async listAccounts(userId: string): Promise<PaperAccountDto[]> {
     const docs = await this.accountModel
       .find({ userId: new Types.ObjectId(userId) })

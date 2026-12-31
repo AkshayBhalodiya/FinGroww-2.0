@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { PaperTradingService } from './paper-trading.service';
@@ -9,6 +9,13 @@ import { PaperTradingService } from './paper-trading.service';
 class CreatePaperAccountDto {
   @IsString() name!: string;
   @IsOptional() @IsNumber() @Min(1000) initialBalance?: number;
+}
+
+class AddFundsDto {
+  @IsNumber()
+  @Min(1000)
+  @Max(100_000_000)
+  amount!: number;
 }
 
 class SubmitPaperOrderDto {
@@ -84,6 +91,12 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Read virtual balance and charges' })
   getAccount(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
     return this.paperService.getAccount(req.user.sub, id);
+  }
+
+  @Post('accounts/:id/funds')
+  @ApiOperation({ summary: 'Add virtual cash to a paper account' })
+  addFunds(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: AddFundsDto) {
+    return this.paperService.addFunds(req.user.sub, id, dto.amount);
   }
 
   @Get('accounts/:id/reconcile')

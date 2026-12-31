@@ -90,6 +90,7 @@ const navGroups = [
     label: 'Practice & Track',
     items: [
       { href: '/paper-trading', label: 'Paper Trading', icon: Wallet },
+      { href: '/holdings', label: 'Holdings', icon: Briefcase },
       { href: '/portfolios', label: 'Portfolios', icon: PieChart },
       { href: '/orders', label: 'Orders (OCO)', icon: Briefcase },
       { href: '/performance', label: 'Performance', icon: BarChart3 },

@@ -326,4 +326,18 @@ describe('PaperTradingService ledger (replica set)', () => {
     exit = false;
     expect((await bot.runAiAutoTradeCycle(userId, account.id)).entered).toEqual([]);
   });
+
+  it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'funds-1');
+    const before = await service.getAccount(userId, account.id);
+
+    const after = await service.addFunds(userId, account.id, 50000);
+
+    expect(after.cashBalance).toBeCloseTo(before.cashBalance + 50000, 2);
+    expect(after.initialBalance).toBe(150000);
+    expect(after.realizedPnl).toBe(before.realizedPnl);
+    expect((await service.reconcile(userId, account.id)).balanced).toBe(true);
+    await expect(service.addFunds('6b35c6f4d43eff7b83a699c7', account.id, 1000)).rejects.toThrow('Access denied');
+  });
 });
