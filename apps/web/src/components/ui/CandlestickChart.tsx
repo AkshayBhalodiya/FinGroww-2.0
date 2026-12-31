@@ -5,7 +5,7 @@ import {
   AreaSeries, CandlestickSeries, ColorType, HistogramSeries, IChartApi, ISeriesApi, LineSeries, LineStyle,
   LogicalRange, SeriesType, UTCTimestamp, createChart,
 } from 'lightweight-charts';
-import { MarketCandleDto, ema, macd, rsi, supertrend, vwap } from '@atp/types';
+import { ChartAnchor, MarketCandleDto, ema, fibRetracements, macd, rsi, supertrend, trendPoints, vwap } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 
 export interface ChartSetupOverlay {
@@ -33,15 +33,30 @@ const pill = (on: boolean) => ({
   color: on ? colors.textPrimary : colors.textSecondary,
 }) as const;
 
-/** Price levels the user drew, kept in this browser per symbol. */
-function readLevels(key: string): number[] {
+interface Drawing {
+  kind: 'TREND' | 'FIB';
+  a: ChartAnchor;
+  b: ChartAnchor;
+}
+
+type Tool = 'LEVEL' | Drawing['kind'];
+
+const isDrawing = (d: unknown): d is Drawing => {
+  const { kind, a, b } = (d ?? {}) as Partial<Drawing>;
+  return (kind === 'TREND' || kind === 'FIB') && [a?.time, a?.price, b?.time, b?.price].every((n) => typeof n === 'number');
+};
+
+/** What the user drew, kept in this browser per symbol. */
+function readSaved<T>(key: string, valid: (item: unknown) => item is T): T[] {
   try {
     const saved = JSON.parse(window.localStorage.getItem(key) ?? '[]');
-    return Array.isArray(saved) ? saved.filter((n) => typeof n === 'number') : [];
+    return Array.isArray(saved) ? saved.filter(valid) : [];
   } catch {
     return [];
   }
 }
+
+const isPrice = (n: unknown): n is number => typeof n === 'number';
 
 export function CandlestickChart({
   candles,
@@ -64,14 +79,33 @@ export function CandlestickChart({
   const chartRef = useRef<IChartApi | null>(null);
   const view = useRef<{ key: string; range: LogicalRange } | null>(null);
   const [active, setActive] = useState<Indicator[]>([]);
-  const [drawing, setDrawing] = useState(false);
+  const [tool, setTool] = useState<Tool | null>(null);
+  /** First end of a two-click drawing. */
+  const [pending, setPending] = useState<ChartAnchor | null>(null);
   const storageKey = `atp_chart_levels_${symbol}`;
   const [drawn, setDrawn] = useState<{ key: string; prices: number[] }>({ key: '', prices: [] });
   const levels = drawn.key === storageKey ? drawn.prices : [];
+  const drawingsKey = `atp_chart_drawings_${symbol}`;
+  const [shapes, setShapes] = useState<{ key: string; items: Drawing[] }>({ key: '', items: [] });
+  const drawings = shapes.key === drawingsKey ? shapes.items : [];
   // VWAP restarts every session, so it only means something on intraday bars.
   const intraday = candles.length > 1 && candles.some((c) => c.volume > 0) && Date.parse(candles[1].openTime) - Date.parse(candles[0].openTime) < 20 * 60 * 60_000;
 
-  useEffect(() => setDrawn({ key: storageKey, prices: readLevels(storageKey) }), [storageKey]);
+  useEffect(() => setDrawn({ key: storageKey, prices: readSaved(storageKey, isPrice) }), [storageKey]);
+  useEffect(() => {
+    setShapes({ key: drawingsKey, items: readSaved(drawingsKey, isDrawing) });
+    setPending(null);
+  }, [drawingsKey]);
+
+  const saveDrawings = (items: Drawing[]) => {
+    window.localStorage.setItem(drawingsKey, JSON.stringify(items));
+    setShapes({ key: drawingsKey, items });
+  };
+
+  const pickTool = (next: Tool) => {
+    setTool((current) => (current === next ? null : next));
+    setPending(null);
+  };
 
   const saveLevels = (prices: number[]) => {
     window.localStorage.setItem(storageKey, JSON.stringify(prices));
@@ -171,25 +205,55 @@ export function CandlestickChart({
     }
     for (const price of levels) level(price, '#eab308', 'Your level', LineStyle.Solid);
 
+    const barTimes = sorted.map(([time]) => time);
+    for (const d of drawings) {
+      if (d.kind === 'FIB') {
+        for (const f of fibRetracements(d.a.price, d.b.price)) level(f.price, '#2dd4bf', `Fib ${Math.round(f.ratio * 1000) / 10}%`, LineStyle.Dotted);
+        continue;
+      }
+      const ends = trendPoints(d.a, d.b, barTimes);
+      if (!ends) continue;
+      chart
+        .addSeries(LineSeries, { color: '#eab308', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false })
+        .setData(ends.map((e) => ({ time: (e.time + IST_SECONDS) as UTCTimestamp, value: e.price })));
+    }
+    if (pending) level(pending.price, '#94a3b8', 'First point', LineStyle.Dotted);
+
     chart.subscribeClick((event) => {
-      if (!drawing || !event.point) return;
-      const price = main.coordinateToPrice(event.point.y);
-      if (price === null) return;
-      saveLevels([...levels, Math.round(price * 100) / 100]);
-      setDrawing(false);
+      if (!tool || !event.point) return;
+      const value = main.coordinateToPrice(event.point.y);
+      if (value === null) return;
+      const price = Math.round(value * 100) / 100;
+      if (tool === 'LEVEL') {
+        saveLevels([...levels, price]);
+        setTool(null);
+        return;
+      }
+      // Past the last bar there is no time to anchor to.
+      if (typeof event.time !== 'number') return;
+      const point = { time: event.time - IST_SECONDS, price };
+      if (!pending) {
+        setPending(point);
+        return;
+      }
+      if (tool === 'TREND' && point.time === pending.time) return;
+      saveDrawings([...drawings, { kind: tool, a: pending, b: point }]);
+      setPending(null);
+      setTool(null);
     });
 
-    if (view.current?.key === viewKey) chart.timeScale().setVisibleLogicalRange(view.current.range);
+    // Right after a range or interval change the old bars are still here; their view must not pass to the new ones.
+    const dataKey = `${viewKey}|${bars[0].openTime}`;
+    if (view.current?.key === dataKey) chart.timeScale().setVisibleLogicalRange(view.current.range);
     else chart.timeScale().fitContent();
 
     return () => {
       const range = chart.timeScale().getVisibleLogicalRange();
-      // An empty chart has a range too, and keeping it would hide the bars that arrive next.
-      view.current = range && candles.length > 0 ? { key: viewKey, range } : null;
+      view.current = range ? { key: dataKey, range } : null;
       chartRef.current = null;
       chart.remove();
     };
-  }, [candles, setupOverlay, active, intraday, style, viewKey, drawing, drawn]);
+  }, [candles, setupOverlay, active, intraday, style, viewKey, tool, pending, drawn, shapes]);
 
   function savePng() {
     const canvas = chartRef.current?.takeScreenshot();
@@ -218,20 +282,30 @@ export function CandlestickChart({
         })}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} role="group" aria-label="Chart tools">
-        <button type="button" aria-pressed={drawing} style={pill(drawing)} onClick={() => setDrawing((v) => !v)}>Draw level</button>
+        {([['LEVEL', 'Draw level'], ['TREND', 'Trend line'], ['FIB', 'Fibonacci']] as const).map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={tool === key} style={pill(tool === key)} onClick={() => pickTool(key)}>{label}</button>
+        ))}
         {levels.length > 0 && <button type="button" style={pill(false)} onClick={() => saveLevels(levels.slice(0, -1))}>Undo level</button>}
         {levels.length > 0 && <button type="button" style={pill(false)} onClick={() => saveLevels([])}>Clear levels ({levels.length})</button>}
+        {drawings.length > 0 && <button type="button" style={pill(false)} onClick={() => saveDrawings(drawings.slice(0, -1))}>Undo drawing</button>}
+        {drawings.length > 0 && <button type="button" style={pill(false)} onClick={() => saveDrawings([])}>Clear drawings ({drawings.length})</button>}
         <button type="button" style={pill(false)} onClick={() => chartRef.current?.timeScale().fitContent()}>Fit</button>
         <button type="button" style={pill(false)} onClick={fullScreen}>Full screen</button>
         <button type="button" style={pill(false)} onClick={savePng}>Save PNG</button>
-        {drawing && <span style={{ fontSize: '0.75rem', color: colors.textSecondary }}>Click the chart at the price to mark.</span>}
+        {tool && (
+          <span style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
+            {tool === 'LEVEL'
+              ? 'Click the chart at the price to mark.'
+              : `Click the ${pending ? 'second' : 'first'} point${tool === 'FIB' ? ' (from the start of the move to its end)' : ''}.`}
+          </span>
+        )}
       </div>
       {candles.length === 0 ? (
         <div style={{ height, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.textMuted, fontSize: '0.84rem' }}>
           No candles to show.
         </div>
       ) : (
-        <div ref={containerRef} style={{ width: '100%', height, flexGrow: 1, cursor: drawing ? 'crosshair' : undefined }} />
+        <div ref={containerRef} style={{ width: '100%', height, flexGrow: 1, cursor: tool ? 'crosshair' : undefined }} />
       )}
     </div>
   );

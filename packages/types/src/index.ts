@@ -185,6 +185,7 @@ export interface PaperPerformanceDto {
   byExit: PaperPerformanceGroupDto[];
 }
 export * from './indicators';
+export * from './chart-drawings';
 
 export interface BriefingDto {
   date: string;
