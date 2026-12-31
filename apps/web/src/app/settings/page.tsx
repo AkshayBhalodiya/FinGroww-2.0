@@ -3,14 +3,13 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Card } from '../../components/ui/Primitives';
+import { AlertChannels } from '../../components/AlertChannels';
 import { apiClient } from '../../lib/api';
 
 type SettingsTab = 'CONNECTIONS' | 'TRADING' | 'TIPS' | 'ALERTS' | 'LIVE' | 'ACCOUNT';
 
 export default function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('CONNECTIONS');
-  const [tgApiId, setTgApiId] = useState('');
-  const [tgApiHash, setTgApiHash] = useState('');
   const [defaultProduct, setDefaultProduct] = useState<'NRML' | 'MIS'>('NRML');
   const [confirmBeforePlace, setConfirmBeforePlace] = useState(true);
   const [soundChime, setSoundChime] = useState(true);
@@ -25,6 +24,9 @@ export default function SettingsPage() {
 
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [prefsError, setPrefsError] = useState<string | null>(null);
+
+  // An earlier version kept a Telegram API ID here that nothing read.
+  useEffect(() => window.localStorage.removeItem('atp_tg_api_id'), []);
 
   useEffect(() => {
     apiClient
@@ -102,47 +104,20 @@ export default function SettingsPage() {
 
       {tab === 'CONNECTIONS' && (
         <div style={{ display: 'grid', gap: 16 }}>
-          <Card title="Broker Connections (Upstox & Angel One)" subtitle="Manage read-only market data and broker session credentials">
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.875rem' }}>
-              <Link href="/brokers" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
-                Open Broker Account &amp; Tax Settings →
-              </Link>
-              <Link href="/live" style={{ color: 'var(--text-secondary)', textDecoration: 'underline' }}>
-                Open Live Trading &amp; Pre-flight →
-              </Link>
+          <Card title="Market prices" subtitle="Where the numbers in this app come from">
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+              Public NSE and Yahoo Finance feeds, the same for everyone. They can be delayed, and there is nothing to log in to.
             </div>
           </Card>
 
-          <Card title="Your Telegram App" subtitle="Optional API ID & Hash for personal channel ingestion">
-            <div style={{ display: 'grid', gap: 10, maxWidth: 420, fontSize: '0.8125rem' }}>
-              <input
-                type="text"
-                autoComplete="off"
-                placeholder="Telegram API ID"
-                value={tgApiId}
-                onChange={(e) => setTgApiId(e.target.value)}
-                style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-              />
-              <input
-                type="password"
-                autoComplete="new-password"
-                placeholder="Telegram API Hash"
-                value={tgApiHash}
-                onChange={(e) => setTgApiHash(e.target.value)}
-                style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  window.localStorage.setItem('atp_tg_api_id', tgApiId);
-                  setSavedNote('Telegram API settings saved locally.');
-                }}
-                style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}
-              >
-                Save Telegram Settings
-              </button>
+          <Card title="Broker account" subtitle="Upstox, Angel One and others">
+            <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+              <div>Broker login is not built yet, so no account is linked and no key or password is asked for.</div>
+              <Link href="/brokers" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Open Brokers &amp; Tax</Link>
             </div>
           </Card>
+
+          <AlertChannels />
         </div>
       )}
 
@@ -189,7 +164,7 @@ export default function SettingsPage() {
       )}
 
       {tab === 'ALERTS' && (
-        <Card title="Alert Channels & Sound" subtitle="Telegram, Email, Web Push & Chime">
+        <Card title="Alert Channels & Sound" subtitle="Telegram, push and chime">
           <div style={{ display: 'grid', gap: 12, maxWidth: 420, fontSize: '0.8125rem' }}>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>Notification Sound Chime</span>

@@ -23,7 +23,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [x] | Portfolios | create with starting cash, rename, switch; each card shows value, total P&L, invested and today's P&L at current prices. No delete |
 | [x] | Alerts | Telegram, web and phone push, pop-up and chime, three switches, test alert; paper stop, target and limit fills now reach the alert list. No email channel |
 | [~] | Live trading | kill switch and limits saved on the server and enforced on order submit; readiness checks, order check, recorded orders. No order is sent to a broker; daily loss limit not checked; no live holdings |
-| [ ] | Settings: connections | broker live/sandbox, daily login approval, second broker, Telegram app keys |
+| [ ] | Settings: connections | Telegram alert link and price source shown. No broker login (Upstox or Angel One), daily approval or Telegram app keys; broker consent records are labelled as not linked |
 | [~] | Settings: trading | brokerage, slippage, depository charge and starting cash are saved settings (unit tested; DP and starting cash not tried in a browser); intraday (MIS) brokerage is separate (chosen per order on Markets, elsewhere the default product); partial fills by share of daily volume (market share orders; not tried in a browser); market hours stay fixed at exchange hours |
 | [~] | Settings: preferences | default product (Markets), confirm before order (7 order screens; option chain and trade desk have their own), sound (new notification chime); checked in the browser on a temporary database |
 | [ ] | Global | sandbox/live switch, portfolio selector, activity log, notifications, install app |

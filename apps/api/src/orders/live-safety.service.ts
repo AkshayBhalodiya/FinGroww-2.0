@@ -38,7 +38,12 @@ export class LiveSafetyService {
   async status(userId: string): Promise<LiveStatusDto> {
     const settings = await this.settings(userId);
     const enabled = this.config.get<string>('BROKER_EXECUTION_ENABLED', 'false') === 'true';
-    const connected = await this.connectionModel.countDocuments({ userId: new Types.ObjectId(userId), status: 'CONNECTED' });
+    // A record without a broker token is only the user's consent, not a login.
+    const connected = await this.connectionModel.countDocuments({
+      userId: new Types.ObjectId(userId),
+      status: 'CONNECTED',
+      encryptedTokenRef: { $exists: true, $not: /^vault:\/\/pending/ },
+    });
     const checks: LiveCheckDto[] = [
       { id: 'SERVER', label: 'Live orders allowed on this server', ok: enabled, detail: enabled ? undefined : 'BROKER_EXECUTION_ENABLED is off' },
       { id: 'BROKER', label: 'Broker account connected', ok: connected > 0, detail: connected > 0 ? undefined : 'Connect one under Brokers & Tax' },

@@ -81,8 +81,8 @@ export default function BrokersPage() {
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <Card
-        title="Broker Ecosystem (Gated Phase 4)"
-        subtitle="Live broker execution is disabled by default (BROKER_EXECUTION_ENABLED=false) until compliance & broker approvals."
+        title="Brokers"
+        subtitle="Broker login is not built yet: recording consent links no account and reads no holdings. No order is sent to any broker."
       >
         {error && <ErrorState message={error} />}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
@@ -90,13 +90,13 @@ export default function BrokersPage() {
             <div key={b.code} style={{ padding: 14, borderRadius: 10, backgroundColor: colors.bgElevated, border: `1px solid ${colors.borderSubtle}`, display: 'grid', gap: 8 }}>
               <strong>{b.name}</strong>
               <div style={{ fontSize: '0.78rem', color: colors.textSecondary }}>
-                Holdings Sync: {b.supportsHoldingsSync ? 'Supported' : 'No'} • Live Execution: {b.executionApproved ? 'Approved' : 'Gated'}
+                Not connected
               </div>
               <button
                 onClick={() => onConnect(b.code)}
                 style={{ padding: '7px 12px', borderRadius: 6, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 600 }}
               >
-                Connect with Consent
+                Record my consent
               </button>
             </div>
           ))}
@@ -104,11 +104,11 @@ export default function BrokersPage() {
       </Card>
 
       {connections.length > 0 && (
-        <Card title="Active Broker Connections">
+        <Card title="Consent records" subtitle="No broker account is linked to these">
           {connections.map((c) => (
             <div key={c.id} style={{ padding: 10, borderBottom: `1px solid ${colors.borderSubtle}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <span>
-                <strong>{c.broker}</strong> • {c.status} • Scopes: {c.scopes.join(', ')}
+                <strong>{c.broker}</strong> • consent recorded for {c.scopes.join(', ')}
               </span>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button onClick={() => onPreviewOrder(c.id)} style={{ padding: '6px 10px', borderRadius: 6, border: 'none', backgroundColor: colors.bullish, color: '#fff' }}>

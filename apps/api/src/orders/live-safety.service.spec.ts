@@ -10,7 +10,7 @@ function build(settings: Record<string, unknown> | null = null, ordersToday = 0,
   const config = { get: jest.fn((key: string, fallback: string) => env[key] ?? fallback) };
   const market = { getQuote: jest.fn().mockResolvedValue({ price: 1200 }) };
   const service = new LiveSafetyService(safety as never, orders as never, brokers as never, config as never, market as never);
-  return { service, orders, market };
+  return { service, orders, brokers, market };
 }
 
 const order = { symbol: 'reliance', quantity: 10, orderType: 'LIMIT' as const, price: 1300 };
@@ -31,6 +31,18 @@ describe('LiveSafetyService', () => {
 
     expect(status.ready).toBe(false);
     expect(status.checks.filter((c) => !c.ok).map((c) => c.id)).toEqual(['SENDING']);
+  });
+
+  it('does not count a consent record with no broker login as a connected account', async () => {
+    const { service, brokers } = build();
+
+    await service.status(userId);
+
+    expect(brokers.countDocuments).toHaveBeenCalledWith({
+      userId: new Types.ObjectId(userId),
+      status: 'CONNECTED',
+      encryptedTokenRef: { $exists: true, $not: /^vault:\/\/pending/ },
+    });
   });
 
   it('refuses everything while the kill switch is on', async () => {
