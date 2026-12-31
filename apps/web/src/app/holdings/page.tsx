@@ -8,7 +8,7 @@ import { useLiveMarket } from '../../components/AppShell';
 import { createClientOrderId } from '@atp/api-client';
 import { apiClient } from '../../lib/api';
 import { dayPnl } from '../../lib/day-pnl';
-import { holdingRows } from '../../lib/holdings';
+import { exposureBySource, holdingRows } from '../../lib/holdings';
 import { Period, inPeriod } from '../../lib/performance';
 
 type Tab = 'OVERVIEW' | 'OPEN' | 'CLOSED' | 'WAITING';
@@ -263,6 +263,30 @@ export default function HoldingsPage() {
             <Tile label="Reward to targets" value={money(reward)} note={`${rows.filter((r) => r.target !== undefined).length} of ${rows.length} have a target`} />
             <Tile label="Waiting orders" value={String(waiting.length)} note={`Booked today ${signed(closed.filter((t) => istDay(t.closedAt) === istDay(new Date())).reduce((a, t) => a + t.netPnl, 0))}`} />
           </div>
+          {rows.length > 0 && (
+            <Card title="Where the money is" subtitle="Open positions by what bought them">
+              <div style={{ overflowX: 'auto' }}>
+                <table style={table} className="tabular-nums">
+                  <thead>
+                    <tr style={head}>
+                      <th style={cell(false)}>Source</th><th style={cell()}>Positions</th><th style={cell()}>Invested</th><th style={cell()}>Share</th><th style={cell()}>Open P&L</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {exposureBySource(rows).map((g) => (
+                      <tr key={g.source} style={line}>
+                        <td style={{ ...cell(false), fontWeight: 500 }}>{g.source}</td>
+                        <td style={cell()}>{g.positions}</td>
+                        <td style={cell()}>{money(g.invested)}</td>
+                        <td style={cell()}>{g.share.toFixed(1)}%</td>
+                        <td style={{ ...cell(), color: tone(g.pnl) }}>{signed(g.pnl)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
           <Card title="Open positions">{openTable}</Card>
         </>
       )}
