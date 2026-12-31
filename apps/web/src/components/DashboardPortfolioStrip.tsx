@@ -3,27 +3,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Activity, Briefcase, TrendingUp, Wallet } from 'lucide-react';
-import { PaperAccountDto, PaperOrderDto, PaperPerformanceDto, PaperPositionDto } from '@atp/types';
+import { PaperAccountDto, PaperOrderDto, PaperPositionDto } from '@atp/types';
 import { Card } from './ui/Primitives';
 import { useLiveMarket } from './AppShell';
 import { apiClient } from '../lib/api';
+import { dayPnl } from '../lib/day-pnl';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-const istDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-
-/** Profit or loss from trades closed today. The curve holds running totals, so subtract yesterday's last one. */
-function bookedToday(curve: PaperPerformanceDto['equityCurve']): number {
-  const today = istDay(new Date());
-  const before = curve.filter((point) => istDay(new Date(point.at)) < today);
-  return (curve[curve.length - 1]?.netPnl ?? 0) - (before[before.length - 1]?.netPnl ?? 0);
-}
-
 interface AccountData {
   positions: PaperPositionDto[];
-  today: number;
+  orders: PaperOrderDto[];
 }
 
 function getSourceBadge(o: PaperOrderDto): { label: string; color: string; bg: string } {
@@ -50,21 +42,16 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
         (typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') ?? undefined : undefined);
       const primary = accRes.data.find((a) => a.id === storedId) ?? accRes.data[0];
       setActiveId(primary.id);
-      const [ordRes, entries] = await Promise.all([
-        apiClient.listPaperOrders(primary.id),
-        Promise.all(
-          accRes.data.map(async (a) => {
-            const [pos, perf] = await Promise.all([apiClient.listPaperPositions(a.id), apiClient.getPaperPerformance(a.id)]);
-            const data: AccountData = {
-              positions: pos.data.filter((p) => p.quantity > 0),
-              today: bookedToday(perf.data.equityCurve),
-            };
-            return [a.id, data] as const;
-          }),
-        ),
-      ]);
-      setOrders(ordRes.data.slice(0, 6));
-      setByAccount(Object.fromEntries(entries));
+      const entries = await Promise.all(
+        accRes.data.map(async (a) => {
+          const [pos, ord] = await Promise.all([apiClient.listPaperPositions(a.id), apiClient.listPaperOrders(a.id)]);
+          const data: AccountData = { positions: pos.data.filter((p) => p.quantity > 0), orders: ord.data };
+          return [a.id, data] as const;
+        }),
+      );
+      const all = Object.fromEntries(entries);
+      setOrders(all[primary.id].orders.slice(0, 6));
+      setByAccount(all);
     } catch {
       // Signed-out or unavailable: stay hidden cleanly
     }
@@ -97,13 +84,17 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
     const data = byAccount[accountId];
     if (!data) return null;
     const invested = data.positions.reduce((a, p) => a + p.averagePrice * p.quantity, 0);
-    const openMtm = data.positions.reduce((a, p) => {
-      const price = p.lastPrice ?? ltpMap.get(p.symbol.toUpperCase())?.lastPrice ?? p.averagePrice;
-      return a + (price - p.averagePrice) * p.quantity;
-    }, 0);
-    return { invested, openMtm, today: data.today + openMtm, open: data.positions.length };
+    const priceNow = (symbol: string) =>
+      data.positions.find((p) => p.symbol === symbol)?.lastPrice ?? ltpMap.get(symbol.toUpperCase())?.lastPrice;
+    const previousClose = (symbol: string) => {
+      const quote = ltpMap.get(symbol.toUpperCase());
+      return quote ? quote.lastPrice / (1 + quote.changePercent / 100) : undefined;
+    };
+    const openMtm = data.positions.reduce((a, p) => a + ((priceNow(p.symbol) ?? p.averagePrice) - p.averagePrice) * p.quantity, 0);
+    const day = dayPnl(data.orders, priceNow, previousClose);
+    return { invested, openMtm, today: day.amount, approximate: day.approximate, open: data.positions.length };
   };
-  const { invested, openMtm, today, open } = figures(primary.id) ?? { invested: 0, openMtm: 0, today: 0, open: 0 };
+  const { invested, openMtm, today, approximate, open } = figures(primary.id) ?? { invested: 0, openMtm: 0, today: 0, approximate: false, open: 0 };
   const totalEquity = primary.cashBalance + invested + openMtm;
   const totalPnl = primary.realizedPnl + openMtm;
   const totalPnlPct = primary.initialBalance > 0 ? (totalPnl / primary.initialBalance) * 100 : 0;
@@ -164,7 +155,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
             {today >= 0 ? '+' : ''}₹{fmt2(today)}
           </span>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            Open MTM ₹{fmt2(openMtm)} now
+            Open MTM ₹{fmt2(openMtm)} now{approximate ? ' · includes earlier days for some' : ''}
           </span>
         </div>
       </div>
