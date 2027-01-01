@@ -157,7 +157,7 @@ function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
 
 const INDEX_DESK_DEFAULTS: IndexDeskSettings = {
   mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, targetPct: 60, t1SellPct: 0, t2SellPct: 0, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
-  modules: ['SQUEEZE'], expiryDayMaxLots: 0, capitalFloor: 0,
+  modules: ['SQUEEZE'], expiryDayMaxLots: 0, expiryDayTrades: true, capitalFloor: 0,
 };
 const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ ...INDEX_DESK_DEFAULTS, ...((account.indexDesk ?? {}) as Partial<IndexDeskSettings>) });
 
@@ -664,8 +664,10 @@ export class PaperTradingService {
       const symbol = `${index.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
       const clientOrderId = `zth-auto-${symbol}-${istDateOf(new Date())}`;
       if (orders.some((o) => o.clientOrderId === clientOrderId)) continue;
+      const expiresToday = c.expiry === istDateOf(new Date());
+      if (expiresToday && !desk.expiryDayTrades) continue;
       let lots = Math.floor(desk.amountPerTrade / (c.ltp * c.lotSize));
-      if (desk.expiryDayMaxLots > 0 && c.expiry === istDateOf(new Date())) lots = Math.min(lots, desk.expiryDayMaxLots);
+      if (desk.expiryDayMaxLots > 0 && expiresToday) lots = Math.min(lots, desk.expiryDayMaxLots);
       const quantity = lots * c.lotSize;
       if (quantity < 1) continue;
       if (desk.capitalFloor > 0 && (await this.getOwnedAccount(userId, accountId)).cashBalance - investedValue(symbol, quantity, c.ltp) < desk.capitalFloor) continue;

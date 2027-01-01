@@ -75,7 +75,7 @@ const MODULES: Array<[string, string]> = [
   ['TRAP', 'Reversal at the max pain wall'],
   ['GAMMA', 'Afternoon breakout (higher risk)'],
 ];
-const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices' | 'modules'>, string]> = [
+const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices' | 'modules' | 'expiryDayTrades'>, string]> = [
   ['amountPerTrade', 'Amount per trade (₹)'],
   ['capitalCap', 'Capital cap (₹, 0 = none)'],
   ['maxTradesPerDay', 'Most trades a day'],
@@ -131,6 +131,10 @@ function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy:
             </label>
           ))}
         </div>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <input type="checkbox" checked={draft.expiryDayTrades} onChange={(e) => setDraft({ ...draft, expiryDayTrades: e.target.checked })} />
+          Buy contracts that expire today (higher risk)
+        </label>
         <div style={muted}>T1 is a third and T2 two thirds of the way to the target. Only whole lots are sold. After T1 the stop moves to your buy price, after T2 to T1.</div>
         <div><button type="submit" style={button} disabled={busy}>Save settings</button></div>
         <div style={muted}>Automatic and ask-first buying check for setups every 3 minutes, between 09:20 and 14:40 IST, on live NSE prices only. &ldquo;Stop all auto buying&rdquo; on AI Radar stops them too.</div>
@@ -195,6 +199,9 @@ export default function AiZthPage() {
   const [book, setBook] = useState<Book | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [approvals, setApprovals] = useState(0);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -205,6 +212,8 @@ export default function AiZthPage() {
       const saved = window.localStorage.getItem('atp_active_paper_account');
       const account = accRes.data.find((a) => a.id === saved) ?? accRes.data[0];
       setBook(account ? await loadBook(account) : null);
+      // Only the desk's own buys: other auto-trade approvals are for AI Radar.
+      setApprovals(account ? (await apiClient.listPaperProposals(account.id)).data.filter((p) => /-(CE|PE)$/.test(p.symbol)).length : 0);
       setError(null);
     } catch (err) {
       setError((err as Error).message);
@@ -289,6 +298,14 @@ export default function AiZthPage() {
     },
   );
 
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const inRange = closed.filter((t) => (!from || day(t.closedAt) >= from) && (!to || day(t.closedAt) <= to));
+  const ranged = stats(inRange);
+  const todayKey = day(new Date().toISOString());
+  const scansToday = history.filter((h) => day(h.barTime) === todayKey);
+  const skipped = [...scansToday.filter((h) => !h.signal).reduce((m, h) => m.set(h.reason, (m.get(h.reason) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]);
+  const boughtToday = orders.filter((o) => o.source === SOURCE && o.side === 'BUY' && o.status === 'FILLED' && day(o.createdAt) === todayKey).length;
+
   const trades = (list: typeof closed, empty: string) => (
     <Table columns={[['Contract', true], ['Qty'], ['Closed', true], ['Entry'], ['Exit'], ['Reason', true], ['Net P&L']]} empty={list.length ? null : empty}>
       {[...list].reverse().map((t, i) => (
@@ -323,6 +340,7 @@ export default function AiZthPage() {
           <Tile label="Available balance" value={money(book.account.cashBalance)} note={`${book.account.name} · invested here ${money(invested)}`} />
           <Tile label="Total P&L" value={signed(all.netPnl + openPnl)} color={tone(all.netPnl + openPnl)} note={`Closed ${signed(all.netPnl)} · open ${signed(openPnl)}`} />
           <Tile label="Today's P&L" value={signed(today.amount)} color={tone(today.amount)} note={`${closedToday.length} closed today`} />
+          <Tile label="Waiting for you" value={String(approvals)} note="Buys that need your approval" />
           <Tile label="Win rate" value={all.trades ? `${all.winRate.toFixed(1)}%` : '—'} note={`${all.wins}W / ${all.losses}L · profit factor ${all.profitFactor === null ? '—' : all.profitFactor.toFixed(2)}`} />
         </div>
       )}
@@ -362,6 +380,21 @@ export default function AiZthPage() {
 
       {tab === 'SCANS' && (
         <>
+        <div style={grid} className="tabular-nums">
+          <Tile label="Bars checked today" value={String(scansToday.length)} note="5-minute bars, both indices" />
+          <Tile label="With a setup" value={String(scansToday.filter((h) => h.signal).length)} />
+          <Tile label="Bought today" value={String(boughtToday)} note="In this portfolio" />
+        </div>
+        <Card title="Why bars were skipped today">
+          <Table columns={[['Reason', true], ['Bars']]} empty={skipped.length ? null : 'Nothing skipped yet today.'}>
+            {skipped.map(([reason, count]) => (
+              <tr key={reason} style={line}>
+                <td style={cell(false)}>{words(reason)}</td>
+                <td style={cell()}>{count}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
         <Card title="Latest scan" subtitle={scan ? `Checked ${when(scan.evaluatedAt)}` : undefined}>
           <Table columns={[['Index', true], ['Result', true], ['Why', true], ['Last bar', true]]} empty={scan?.scans.length ? null : 'No scan result yet.'}>
             {(scan?.scans ?? []).map((s) => (
@@ -393,7 +426,16 @@ export default function AiZthPage() {
         </>
       )}
 
-      {tab === 'HISTORY' && <Card title={`Closed trades (${closed.length})`} subtitle={`${signed(all.netPnl)} after ${money(all.charges)} charges`}>{trades(closed, 'No closed trades from this desk yet.')}</Card>}
+      {tab === 'HISTORY' && (
+        <Card title={`Closed trades (${inRange.length})`} subtitle={`${signed(ranged.netPnl)} after ${money(ranged.charges)} charges`}>
+          <div style={{ ...row, marginBottom: 12, fontSize: '0.8125rem' }}>
+            <label style={row}>From <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} style={button} /></label>
+            <label style={row}>To <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} style={button} /></label>
+            {(from || to) && <button type="button" style={button} onClick={() => { setFrom(''); setTo(''); }}>All dates</button>}
+          </div>
+          {trades(inRange, closed.length ? 'No trade closed in these dates.' : 'No closed trades from this desk yet.')}
+        </Card>
+      )}
 
       {tab === 'SETTINGS' && book?.account.indexDesk && (
         <DeskSettings

@@ -708,6 +708,13 @@ describe('PaperTradingService ledger (replica set)', () => {
     const spy = bot.submitOrder as unknown as jest.Mock;
     await bot.sweepIndexDesk(true);
     expect(spy.mock.calls[0][1].quantity).toBe(65);
+
+    // Buying on the expiry day can be switched off altogether.
+    spy.mockClear();
+    await orderModel.deleteMany({});
+    await bot.setIndexDesk(userId, account.id, { expiryDayTrades: false });
+    await bot.sweepIndexDesk(true);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('books part of a tip buy at its earlier targets, moving the stop up behind it', async () => {

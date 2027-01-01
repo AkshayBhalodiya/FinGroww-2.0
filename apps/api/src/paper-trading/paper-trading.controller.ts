@@ -95,6 +95,7 @@ class IndexDeskDto {
   @IsOptional() @IsNumber() @Min(0) lossStop?: number;
   @IsOptional() @IsArray() @IsIn(['SQUEEZE', 'TRAP', 'GAMMA'], { each: true }) modules?: string[];
   @IsOptional() @IsInt() @Min(0) @Max(100) expiryDayMaxLots?: number;
+  @IsOptional() @IsBoolean() expiryDayTrades?: boolean;
   @IsOptional() @IsNumber() @Min(0) capitalFloor?: number;
 }
 

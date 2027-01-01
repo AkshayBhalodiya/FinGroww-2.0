@@ -306,6 +306,8 @@ export interface IndexDeskSettings {
   modules: string[];
   /** Most lots on a contract that expires today. */
   expiryDayMaxLots: number;
+  /** False stops automatic buying of a contract on the day it expires. */
+  expiryDayTrades: boolean;
   /** No automatic buy may leave the portfolio's cash below this. */
   capitalFloor: number;
 }
