@@ -183,7 +183,7 @@ export default function OrdersPage() {
     } else {
       downloadTable(`orders-${period.toLowerCase()}`, kind, [
         ['Time', 'Symbol', 'Source', 'Side', 'Type', 'Qty', 'Price', 'Stop-loss', 'Target', 'Charges', 'Status'],
-        ...raw.map(({ item: o }) => [tradedAt(o), o.symbol, o.source ?? 'Manual', o.side, o.orderType, o.quantity, o.fillPrice ?? o.requestedPrice, o.stopLoss ?? '', o.targetPrice ?? '', o.charges, o.status]),
+        ...raw.map(({ item: o }) => [tradedAt(o), o.symbol, o.source ?? 'Manual', o.side, o.orderType, o.quantity, o.fillPrice ?? o.requestedPrice, o.stopLoss ?? '', o.targetPrice ?? '', o.charges, o.cancelReason ? `${o.status}: ${o.cancelReason}` : o.status]),
       ]);
     }
   }
@@ -329,7 +329,7 @@ export default function OrdersPage() {
                     <td style={cell()}>{money(o.fillPrice ?? o.requestedPrice)}</td>
                     <td style={cell()}><div>{price(o.stopLoss)}</div><div>{price(o.targetPrice)}</div></td>
                     <td style={cell()}>{money(o.charges)}</td>
-                    <td style={cell(false)}>{o.status}</td>
+                    <td style={cell(false)}>{o.status}{o.cancelReason && <div style={muted}>{o.cancelReason}</div>}</td>
                   </tr>
                 ))}
               </Table>

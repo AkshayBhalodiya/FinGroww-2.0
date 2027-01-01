@@ -330,6 +330,7 @@ export class PaperTradingService {
       slippage: doc.slippage,
       product: doc.product,
       requestedQuantity: doc.requestedQuantity,
+      cancelReason: doc.cancelReason,
       charges: doc.charges,
       stopLoss: doc.stopLoss,
       targetPrice: doc.targetPrice,
@@ -1299,7 +1300,7 @@ export class PaperTradingService {
     const old = await this.orderModel.find({ status: 'PENDING', orderType: 'LIMIT', createdAt: { $lt: istDayStart(new Date()) } });
     for (const order of old) {
       try {
-        const cancelled = await this.cancelPendingOrder(order._id);
+        const cancelled = await this.cancelPendingOrder(order._id, 'Not filled on its day');
         if (cancelled) this.realtime?.emitToUser(cancelled.userId.toString(), 'paper.order.updated', this.toOrderDto(cancelled));
       } catch (err) {
         this.logger.warn(`limit order ${order._id.toString()} not expired: ${(err as Error).message}`);
@@ -1410,14 +1411,14 @@ export class PaperTradingService {
   }
 
   /** Moves PENDING -> CANCELLED and releases any BUY reservation in one transaction; releases happen once. */
-  private async cancelPendingOrder(orderId: Types.ObjectId): Promise<PaperOrderDocument | null> {
+  private async cancelPendingOrder(orderId: Types.ObjectId, cancelReason?: string): Promise<PaperOrderDocument | null> {
     const session = await this.accountModel.db.startSession();
     let released: PaperOrderDocument | null = null;
     try {
       await session.withTransaction(async () => {
         released = (await this.orderModel.findOneAndUpdate(
           { _id: orderId, status: 'PENDING' },
-          { $set: { status: 'CANCELLED' } },
+          { $set: { status: 'CANCELLED', cancelReason } },
           { new: true, session },
         )) as PaperOrderDocument | null;
         if (!released || released.side !== SetupDirection.BUY) return;

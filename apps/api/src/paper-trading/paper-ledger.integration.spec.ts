@@ -163,6 +163,7 @@ describe('PaperTradingService ledger (replica set)', () => {
 
       jest.setSystemTime(new Date('2027-01-01T00:05:00+05:30'));
       await service.fillPendingLimitOrders();
+      expect((await service.listOrders(userId, account.id))[0].cancelReason).toBe('Not filled on its day');
       expect((await orderModel.findById(waiting.id))?.status).toBe('CANCELLED');
       expect((await readAccount(account.id))?.reservedCash).toBe(0);
     } finally {

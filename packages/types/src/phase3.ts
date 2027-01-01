@@ -62,6 +62,8 @@ export interface PaperOrderDto {
   /** Where the order came from: a strategy name, 'Pasted tip', 'Auto-trade' or 'Manual'. */
   source?: string;
   status: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
+  /** Why the server cancelled it; absent when the owner did. */
+  cancelReason?: string;
   label: 'SIMULATED';
   createdAt: string;
 }

@@ -91,6 +91,10 @@ export class PaperOrder {
 
   @Prop({ required: true, enum: ['FILLED', 'PENDING', 'CANCELLED', 'REJECTED', 'PARTIALLY_FILLED'] })
   status!: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
+
+  /** Why the server cancelled it; absent when the owner did. */
+  @Prop()
+  cancelReason?: string;
 }
 
 export const PaperOrderSchema = SchemaFactory.createForClass(PaperOrder);
