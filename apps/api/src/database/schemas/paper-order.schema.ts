@@ -74,6 +74,13 @@ export class PaperOrder {
   @Prop()
   trailPct?: number;
 
+  /** A waiting tip buy's part sales and trailing rule, turned into booking steps when it fills. */
+  @Prop({ type: [Object], default: undefined })
+  bookAt?: Array<{ price: number; pct: number }>;
+
+  @Prop({ type: String, enum: ['TARGETS', 'COST', 'NONE'] })
+  trailRule?: 'TARGETS' | 'COST' | 'NONE';
+
   /** When a waiting limit order traded; a market order trades at createdAt. */
   @Prop()
   filledAt?: Date;

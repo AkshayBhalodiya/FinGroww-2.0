@@ -808,6 +808,37 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(await run('percent', { trailPct: 5 }, [120, 116])).toEqual([[114, 100], [114, 100]]);
   });
 
+  it('sets the part sales and trailing rule of a waiting tip buy when it fills', async () => {
+    let premium = 100;
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: premium, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Waiting steps', 200000);
+    const placed = await bot.submitOrder(userId, {
+      accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'LIMIT', quantity: 100, requestedPrice: 90,
+      stopLoss: 80, targetPrice: 130, clientOrderId: 'tip-waitsteps-000001',
+      bookAt: [{ price: 110, pct: 50 }], trailRule: 'COST',
+    });
+    const order = async () => (await orderModel.findById(placed.id))!;
+    const held = async () => (await bot.listPositions(userId, account.id)).find((p) => p.symbol === 'INFY')?.quantity ?? 0;
+
+    premium = 89;
+    await bot.fillPendingLimitOrders();
+    expect(await held()).toBe(100);
+
+    premium = 111;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(50);
+    // COST: the stop goes to what was paid, not to the target before.
+    expect((await order()).stopLoss).toBe((await order()).fillPrice);
+  });
+
   it('changes a waiting buy order, or buys it at once at the market price', async () => {
     const bot = new PaperTradingService(
       accountModel as never,

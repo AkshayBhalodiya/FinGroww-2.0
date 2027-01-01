@@ -1410,6 +1410,7 @@ export class PaperTradingService {
               trailingSl: Boolean(payload.trailingSl),
               trailPct: payload.trailPct,
               booking: isMarket ? bookingSteps(fresh, payload, normalizedSymbol, fill.fillPrice) : undefined,
+              ...(!isMarket && payload.side === SetupDirection.BUY && payload.bookAt?.length ? { bookAt: payload.bookAt, trailRule: payload.trailRule } : {}),
               product: payload.product,
               requestedQuantity: payload.requestedQuantity,
               marginRate: payload.marginRate,
@@ -1602,7 +1603,7 @@ export class PaperTradingService {
 
         filled = (await this.orderModel.findOneAndUpdate(
           { _id: order._id, status: 'PENDING' },
-          { $set: { booking: order.side === SetupDirection.BUY ? bookingSteps(account, { side: order.side, clientOrderId: order.clientOrderId ?? '', quantity: order.quantity, targetPrice: order.targetPrice }, order.symbol, fill.fillPrice) : undefined, status: 'FILLED', fillPrice: fill.fillPrice, slippage: fill.slippage, charges: fill.charges, reservedAmount: 0, filledAt: new Date(), ...(atMarket ? { orderType: 'MARKET' } : {}) } },
+          { $set: { booking: order.side === SetupDirection.BUY ? bookingSteps(account, { side: order.side, clientOrderId: order.clientOrderId ?? '', quantity: order.quantity, targetPrice: order.targetPrice, bookAt: order.bookAt, trailRule: order.trailRule }, order.symbol, fill.fillPrice) : undefined, status: 'FILLED', fillPrice: fill.fillPrice, slippage: fill.slippage, charges: fill.charges, reservedAmount: 0, filledAt: new Date(), ...(atMarket ? { orderType: 'MARKET' } : {}) } },
           { new: true, session },
         )) as PaperOrderDocument | null;
         if (!filled) return;

@@ -244,8 +244,8 @@ export default function TipsPage() {
   const blocker = !found ? null : moving ? (found.held > 0 ? null : 'Nothing held in this symbol, so there is no stop-loss to move.') : refused ? refused : quantity > 0 ? null : buying
     ? settings.sizing === 'FIXED' ? 'Set how many to buy in the settings.' : `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
     : found.held > 0 ? `${tip?.sellPct}% of ${found.held} is less than one lot, so no part can be sold.` : 'Nothing held in this symbol to sell.';
-  // Part sales work on a market buy; a waiting order is sold whole.
-  const bookAt = buying && !useLimit && !useStop && tip ? bookAtOf(settings.book, tip.targets, stepping).filter((s) => s.price < Number(target)) : [];
+  // A waiting order keeps these and applies them when it fills.
+  const bookAt = buying && tip ? bookAtOf(settings.book, tip.targets, stepping).filter((s) => s.price < Number(target)) : [];
   const sales = bookAt.filter((s) => s.pct > 0);
   const protectedBuy = buying && Number(stop) > 0;
 
