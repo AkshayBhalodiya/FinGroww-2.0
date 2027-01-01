@@ -15,6 +15,7 @@ export default function SettingsPage() {
   const [soundChime, setSoundChime] = useState(true);
   const [afterHours, setAfterHours] = useState(false);
   const [maxOrder, setMaxOrder] = useState('');
+  const [squareOff, setSquareOff] = useState('');
   // Empty string means "use the built-in rate".
   const [brokerage, setBrokerage] = useState('');
   const [slippage, setSlippage] = useState('');
@@ -39,6 +40,7 @@ export default function SettingsPage() {
         setSoundChime(data.soundEnabled);
         setAfterHours(data.afterHoursOrders);
         setMaxOrder(data.maxOrderValue?.toString() ?? '');
+        setSquareOff(data.intradaySquareOff ?? '');
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
         setDpCharge(data.dpCharge?.toString() ?? '');
@@ -60,6 +62,7 @@ export default function SettingsPage() {
         soundEnabled: soundChime,
         afterHoursOrders: afterHours,
         maxOrderValue: maxOrder.trim() === '' ? null : Number(maxOrder),
+        intradaySquareOff: squareOff === '' ? null : squareOff,
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
         dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
@@ -162,6 +165,13 @@ export default function SettingsPage() {
                 <input type="number" min={0} max={max} step={step} value={value} placeholder={placeholder} onChange={(e) => set(e.target.value)} style={{ width: 130, height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
               </label>
             ))}
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>
+                Intraday (MIS) square-off time, IST
+                <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>09:30 to 15:20. Empty means 15:20.</span>
+              </span>
+              <input type="time" min="09:30" max="15:20" value={squareOff} onChange={(e) => setSquareOff(e.target.value)} style={{ width: 130, height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+            </label>
             <button type="button" onClick={onSavePrefs} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
               Save Preferences
             </button>

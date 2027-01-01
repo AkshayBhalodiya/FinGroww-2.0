@@ -89,6 +89,7 @@ export class UsersService {
       intradayBrokerage: pref.intradayBrokerage,
       startingCash: pref.startingCash,
       maxOrderValue: pref.maxOrderValue,
+      intradaySquareOff: pref.intradaySquareOff,
       quietHoursStart: pref.quietHoursStart,
       quietHoursEnd: pref.quietHoursEnd,
     };
@@ -119,6 +120,7 @@ export class UsersService {
       intradayBrokerage: pref.intradayBrokerage,
       startingCash: pref.startingCash,
       maxOrderValue: pref.maxOrderValue,
+      intradaySquareOff: pref.intradaySquareOff,
       quietHoursStart: pref.quietHoursStart,
       quietHoursEnd: pref.quietHoursEnd,
     };

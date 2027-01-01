@@ -27,17 +27,21 @@ export const pastDayEnd = (now: Date): boolean => now.getTime() - istDayStart(no
 export const dueForDayEndExit = (buy: { clientOrderId?: string; createdAt: Date }, now: Date): boolean =>
   isDeskOrder(buy.clientOrderId) && (pastDayEnd(now) || buy.createdAt < istDayStart(now));
 
-/** Intraday (MIS) positions are sold from 15:20 IST. */
-const SQUARE_OFF_MS = (15 * 60 + 20) * 60_000;
-export const pastSquareOff = (now: Date): boolean => now.getTime() - istDayStart(now).getTime() >= SQUARE_OFF_MS;
+/** Intraday (MIS) positions are sold from this IST time, unless the user chose an earlier one. */
+export const SQUARE_OFF_DEFAULT = '15:20';
+export const pastSquareOff = (now: Date, time: string = SQUARE_OFF_DEFAULT): boolean => {
+  const [hours, minutes] = time.split(':').map(Number);
+  return now.getTime() - istDayStart(now).getTime() >= (hours * 60 + minutes) * 60_000;
+};
 
 /**
- * How much of one symbol must be squared off now: everything still held intraday from 15:20 IST, and
- * before that only what an earlier day left over. A sale not marked intraday takes delivery shares first.
+ * How much of one symbol must be squared off now: everything still held intraday from the square-off time, and
+ * before that time only what an earlier day left over. A sale not marked intraday takes delivery shares first.
  */
 export function intradayDue(
   fills: Array<{ side: string; quantity: number; product?: 'NRML' | 'MIS'; createdAt: Date; filledAt?: Date }>,
   now: Date,
+  time?: string,
 ): number {
   const today = istDayStart(now).getTime();
   const at = (f: { createdAt: Date; filledAt?: Date }) => (f.filledAt ?? f.createdAt).getTime();
@@ -61,7 +65,7 @@ export function intradayDue(
     intraday = Math.min(intraday, total);
     earlier = Math.min(earlier, intraday);
   }
-  return pastSquareOff(now) ? intraday : earlier;
+  return pastSquareOff(now, time) ? intraday : earlier;
 }
 
 /** Realised loss on SELL fills since IST midnight, measured against average cost of the fills before them. */

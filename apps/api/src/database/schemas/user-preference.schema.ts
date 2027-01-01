@@ -59,6 +59,10 @@ export class UserPreference {
   @Prop({ min: 1000, max: 1000000000 })
   maxOrderValue?: number;
 
+  /** IST time, HH:MM, from which intraday (MIS) paper positions are sold; unset means 15:20. */
+  @Prop()
+  intradaySquareOff?: string;
+
   /** Cash for a new paper account when the caller names no amount. */
   @Prop({ min: 1000, max: 1000000000 })
   startingCash?: number;

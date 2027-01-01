@@ -1,5 +1,5 @@
 import { SetupDirection } from '@atp/types';
-import { istDayStart, realisedLossToday, intradayDue } from './daily-risk';
+import { istDayStart, realisedLossToday, intradayDue, pastSquareOff } from './daily-risk';
 
 const now = new Date('2026-12-26T04:30:00Z'); // 10:00 IST on 26 Dec
 
@@ -41,6 +41,14 @@ describe('intraday square-off', () => {
 
     expect(intradayDue(fills, at('2026-12-31', '15:19'))).toBe(0);
     expect(intradayDue(fills, at('2026-12-31', '15:20'))).toBe(4);
+  });
+
+  it("uses the user's own square-off time when one is set", () => {
+    const fills = [buy(4, 'MIS', today)];
+
+    expect(intradayDue(fills, at('2026-12-31', '14:29'), '14:30')).toBe(0);
+    expect(intradayDue(fills, at('2026-12-31', '14:30'), '14:30')).toBe(4);
+    expect(pastSquareOff(at('2026-12-31', '14:30'), '14:30')).toBe(true);
   });
 
   it('sells what an earlier day left over at any time, but not what was bought since', () => {

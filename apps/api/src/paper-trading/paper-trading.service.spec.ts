@@ -1115,6 +1115,15 @@ describe('PaperTradingService', () => {
       expect(mockOrderModel.create.mock.calls.at(-1)![0][0]).toMatchObject({ side: SetupDirection.SELL, product: 'MIS', quantity: 10 });
     });
 
+    it("squares off at the user's own time", async () => {
+      (service as unknown as { prefModel: unknown }).prefModel = { findOne: jest.fn().mockResolvedValue({ intradaySquareOff: '14:00' }) };
+      const intraday = { ...bought('mkt-mis', ist('2026-12-31', '10:00')), product: 'MIS' as const };
+
+      const res = await sweepAt(ist('2026-12-31', '14:05'), intraday);
+
+      expect(res.closed).toEqual([expect.objectContaining({ reason: 'INTRADAY_SQUARE_OFF' })]);
+    });
+
     it('takes no new intraday buys from 15:20 IST', async () => {
       jest.useFakeTimers().setSystemTime(ist('2026-12-31', '15:21'));
       mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, version: 1 });

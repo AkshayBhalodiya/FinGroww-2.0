@@ -25,7 +25,7 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
-import { istDayStart, realisedLossToday, dueForDayEndExit, isDeskOrder, pastDayEnd, intradayDue, pastSquareOff } from './daily-risk';
+import { istDayStart, realisedLossToday, dueForDayEndExit, isDeskOrder, pastDayEnd, intradayDue, pastSquareOff, SQUARE_OFF_DEFAULT } from './daily-risk';
 import {
   MIN_TREND_ADX,
   SHORT_TREND_SMA_DAYS,
@@ -964,6 +964,10 @@ export class PaperTradingService {
     }
   }
 
+  private async squareOffTime(userId: string): Promise<string> {
+    return (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.intradaySquareOff ?? SQUARE_OFF_DEFAULT;
+  }
+
   private async userCosts(userId: string, product?: 'NRML' | 'MIS'): Promise<OrderCosts> {
     const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
     return {
@@ -1052,8 +1056,11 @@ export class PaperTradingService {
       throw new BadRequestException({ code: 'DESK_CLOSED', message: 'ComeBack takes no new buys from 15:15 IST; its positions are being sold for the day' });
     }
 
-    if (payload.side === SetupDirection.BUY && payload.product === 'MIS' && pastSquareOff(new Date())) {
-      throw new BadRequestException({ code: 'INTRADAY_CLOSED', message: 'Intraday (MIS) buys stop at 15:20 IST; positions are being squared off' });
+    if (payload.side === SetupDirection.BUY && payload.product === 'MIS') {
+      const cutoff = await this.squareOffTime(userId);
+      if (pastSquareOff(new Date(), cutoff)) {
+        throw new BadRequestException({ code: 'INTRADAY_CLOSED', message: `Intraday (MIS) buys stop at ${cutoff} IST; positions are being squared off` });
+      }
     }
 
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
@@ -1808,6 +1815,7 @@ export class PaperTradingService {
   private async runExitEvaluation(userId: string, accountId: string): Promise<ExitEvaluation> {
     const open = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0);
     const result: ExitEvaluation = { checked: open.length, updatedStops: [], closed: [], errors: [] };
+    const squareOff = await this.squareOffTime(userId);
 
     for (const pos of open) {
       // One failing symbol (stale feed, rejected order) must not leave the others unprotected.
@@ -1818,7 +1826,7 @@ export class PaperTradingService {
         const protector = protectiveOrder(orders);
         const contract = parseContract(pos.symbol);
         const expiring = contract !== null && dueForExpiryExit(contract, new Date());
-        const intraday = Math.min(intradayDue(orders, new Date()), pos.quantity);
+        const intraday = Math.min(intradayDue(orders, new Date(), squareOff), pos.quantity);
         if (!protector && !expiring && !intraday) continue;
 
         const ruleExit = protector?.labStrategy

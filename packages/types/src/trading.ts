@@ -101,6 +101,8 @@ export interface UserPreferencesDto {
   afterHoursOrders: boolean;
   /** Largest value of one paper buy; unset has no limit. */
   maxOrderValue?: number | null;
+  /** IST time, HH:MM from 09:30 to 15:20, for the intraday square-off; unset means 15:20. */
+  intradaySquareOff?: string | null;
   mutedAlerts: string[];
   /** null or absent: the built-in rate applies. */
   brokeragePerOrder?: number | null;
