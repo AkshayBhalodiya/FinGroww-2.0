@@ -6,7 +6,7 @@ import { OptionType, SetupDirection } from '@atp/types';
 import type { PaperClosedTradeDto } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
-import { ParsedTip, bookAtOf, parseTip, sizeTip } from '../../lib/tips';
+import { ParsedTip, TipActivity, TipLimits, bookAtOf, parseTip, riskBlock, sizeTip } from '../../lib/tips';
 import { tradingAccount } from '../../lib/trading-account';
 
 interface InboxItem {
@@ -17,13 +17,13 @@ interface InboxItem {
 }
 
 /** What the tip would trade right now, or why it cannot. */
-type Lookup = { symbol: string; price: number; lotSize: number; held: number; accountId: string; accountName: string } | { problem: string };
+type Lookup = { symbol: string; price: number; lotSize: number; held: number; accountId: string; accountName: string; activity: TipActivity } | { problem: string };
 
 const INBOX_KEY = 'atp_tip_history';
 const SETTINGS_KEY = 'atp_tip_settings';
 
 /** How one portfolio acts on a pasted tip. */
-interface TipSettings {
+interface TipSettings extends TipLimits {
   amount: number;
   trail: boolean;
   sizing: 'AMOUNT' | 'FIXED';
@@ -33,7 +33,16 @@ interface TipSettings {
   /** Percent sold at each target before the last, e.g. "50, 25". */
   book: string;
 }
-const DEFAULTS: TipSettings = { amount: 25000, trail: true, sizing: 'AMOUNT', fixed: 1, requireStop: false, book: '' };
+const DEFAULTS: TipSettings = { amount: 25000, trail: true, sizing: 'AMOUNT', fixed: 1, requireStop: false, book: '', maxPrice: 0, abovePct: 0, offPct: 0, maxPerDay: 0, maxOpen: 0, lossStop: 0 };
+
+const LIMIT_FIELDS: Array<[keyof TipLimits, string]> = [
+  ['maxPrice', 'Max entry price (₹)'],
+  ['abovePct', '"Above" tips: pay at most (% over)'],
+  ['offPct', 'Skip if the price is off the tip by (% or more)'],
+  ['maxPerDay', 'Max tip buys a day'],
+  ['maxOpen', 'Max open tip trades'],
+  ['lossStop', 'Pause after losing (₹ in a day)'],
+];
 
 /** A portfolio without settings of its own starts from the ones saved before they were split. */
 function readSettings(accountId: string): TipSettings {
@@ -49,6 +58,31 @@ const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2
 const field = { height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
 const button = { height: 34, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
 const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
+
+const istDay = (at: string | number) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+/** What this portfolio has done with tips, for the risk limits. */
+async function tipActivity(accountId: string): Promise<TipActivity> {
+  const [orders, report, positions] = await Promise.all([
+    apiClient.listPaperOrders(accountId),
+    apiClient.getPaperPerformance(accountId),
+    apiClient.listPaperPositions(accountId),
+  ]);
+  const today = istDay(Date.now());
+  const buys = orders.data.filter((o) => o.source === 'Pasted tip' && o.side === SetupDirection.BUY && o.status !== 'CANCELLED' && o.status !== 'REJECTED');
+  const bought = new Set(buys.map((o) => o.symbol));
+  const open = positions.data.filter((p) => p.quantity > 0 && bought.has(p.symbol));
+  const unrealised = await Promise.all(open.map(async (p) => {
+    const last = p.lastPrice ?? (await apiClient.getPaperQuote(p.symbol)).data.price;
+    return (last - p.averagePrice) * p.quantity;
+  }));
+  const closed = report.data.trades.filter((t) => t.strategy === 'Pasted tip' && istDay(t.closedAt) === today);
+  return {
+    boughtToday: buys.filter((o) => istDay(o.createdAt) === today).length,
+    openSymbols: [...new Set([...open.map((p) => p.symbol), ...buys.filter((o) => o.status === 'PENDING').map((o) => o.symbol)])],
+    pnlToday: closed.reduce((total, t) => total + t.netPnl, 0) + unrealised.reduce((total, n) => total + n, 0),
+  };
+}
 
 async function lookUp(tip: ParsedTip): Promise<Lookup> {
   const account = await tradingAccount();
@@ -68,7 +102,8 @@ async function lookUp(tip: ParsedTip): Promise<Lookup> {
     price = (await apiClient.getPaperQuote(symbol)).data.price;
   }
   const held = (await apiClient.listPaperPositions(account.id)).data.find((p) => p.symbol === symbol)?.quantity ?? 0;
-  return { symbol, price, lotSize, held, accountId: account.id, accountName: account.name };
+  const activity = await tipActivity(account.id);
+  return { symbol, price, lotSize, held, accountId: account.id, accountName: account.name, activity };
 }
 
 export default function TipsPage() {
@@ -136,6 +171,9 @@ export default function TipsPage() {
       .catch(() => {});
   }, [portfolio]);
 
+  // Bumped after an order, so holdings and the limits count it.
+  const [placed, setPlaced] = useState(0);
+
   useEffect(() => {
     let alive = true;
     setLookup(null);
@@ -148,7 +186,7 @@ export default function TipsPage() {
     }, 500);
     return () => { alive = false; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, portfolio]);
+  }, [key, portfolio, placed]);
 
   function saveSettings(change: Partial<TipSettings>) {
     const next = { ...settings, ...change };
@@ -176,8 +214,10 @@ export default function TipsPage() {
   const price = found ? (useLimit ? tip!.entry! : found.price) : 0;
   const noStop = buying && settings.requireStop && !(Number(stop) > 0);
   const wanted = !found ? 0 : !buying ? found.held : settings.sizing === 'FIXED' ? Math.floor(settings.fixed) * found.lotSize : sizeTip(settings.amount, price, found.lotSize);
-  const quantity = noStop ? 0 : wanted;
-  const blocker = !found ? null : noStop ? 'This tip has no stop-loss. Enter one, or turn the rule off in the settings.' : quantity > 0 ? null : buying
+  const limited = found && tip && buying ? riskBlock(settings, tip, found.symbol, price, found.activity) : null;
+  const refused = noStop ? 'This tip has no stop-loss. Enter one, or turn the rule off in the settings.' : limited;
+  const quantity = refused ? 0 : wanted;
+  const blocker = !found ? null : refused ? refused : quantity > 0 ? null : buying
     ? settings.sizing === 'FIXED' ? 'Set how many to buy in the settings.' : `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
     : 'Nothing held in this symbol to sell.';
   // Part sales work on a market buy; a waiting limit order is sold whole.
@@ -204,6 +244,7 @@ export default function TipsPage() {
       const summary = `${res.data.side} ${found.symbol} x${res.data.quantity} ${res.data.status} at ₹${fmt2(res.data.fillPrice ?? price)}`;
       setMessage(summary);
       remember(summary);
+      setPlaced((n) => n + 1);
       void loadResults().catch(() => {});
     } catch (err) {
       setMessage(`Error: ${(err as Error).message}`);
@@ -321,6 +362,18 @@ export default function TipsPage() {
                 <input placeholder="e.g. 50 or 50, 25" value={settings.book} onChange={(e) => saveSettings({ book: e.target.value.replace(/[^0-9, ]/g, '') })} style={field} />
                 <span style={muted}>Shares and NIFTY / BANKNIFTY options, on market buys. Empty sells nothing early.</span>
               </label>
+              <details>
+                <summary style={{ cursor: 'pointer' }}>Risk limits</summary>
+                <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                  {LIMIT_FIELDS.map(([name, label]) => (
+                    <label key={name} style={{ display: 'grid', gap: 4 }}>
+                      <span>{label}</span>
+                      <input type="number" min={0} placeholder="no limit" value={settings[name] || ''} onChange={(e) => saveSettings({ [name]: Math.max(0, Number(e.target.value)) })} style={field} />
+                    </label>
+                  ))}
+                  <span style={muted}>Checked when you place a buy, not again when a waiting order fills. Empty means no limit.</span>
+                </div>
+              </details>
             </div>
           </Card>
           <Card title="How your tips did" subtitle="Closed trades opened from a pasted tip, all portfolios">
