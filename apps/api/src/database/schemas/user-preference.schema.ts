@@ -55,6 +55,14 @@ export class UserPreference {
   @Prop({ min: 0, max: 500 })
   intradayBrokerage?: number;
 
+  /** Delivery brokerage as a percent of order value, capped at brokeragePerOrder; unset charges the flat amount. */
+  @Prop({ min: 0, max: 5 })
+  deliveryBrokeragePct?: number;
+
+  /** The same for intraday shares and futures, capped at the intraday amount. */
+  @Prop({ min: 0, max: 0.5 })
+  intradayBrokeragePct?: number;
+
   /** Largest part of the day's traded volume one market order may take; unset fills in full. */
   @Prop({ min: 0.01, max: 100 })
   volumeSharePct?: number;

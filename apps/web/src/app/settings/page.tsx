@@ -26,6 +26,8 @@ export default function SettingsPage() {
   const [startingCash, setStartingCash] = useState('');
   const [intradayBrokerage, setIntradayBrokerage] = useState('');
   const [volumeShare, setVolumeShare] = useState('');
+  const [deliveryPct, setDeliveryPct] = useState('');
+  const [intradayPct, setIntradayPct] = useState('');
   const [savedNote, setSavedNote] = useState<string | null>(null);
 
   const [prefsLoaded, setPrefsLoaded] = useState(false);
@@ -53,6 +55,8 @@ export default function SettingsPage() {
         setVolumeShare(data.volumeSharePct?.toString() ?? '');
         setIntradayBrokerage(data.intradayBrokerage?.toString() ?? '');
         setStartingCash(data.startingCash?.toString() ?? '');
+        setDeliveryPct(data.deliveryBrokeragePct?.toString() ?? '');
+        setIntradayPct(data.intradayBrokeragePct?.toString() ?? '');
         setPrefsLoaded(true);
       })
       .catch(() => setPrefsError('Could not load your preferences. Sign in and reload the page.'));
@@ -78,6 +82,8 @@ export default function SettingsPage() {
         volumeSharePct: volumeShare.trim() === '' ? null : Number(volumeShare),
         intradayBrokerage: intradayBrokerage.trim() === '' ? null : Number(intradayBrokerage),
         startingCash: startingCash.trim() === '' ? null : Number(startingCash),
+        deliveryBrokeragePct: deliveryPct.trim() === '' ? null : Number(deliveryPct),
+        intradayBrokeragePct: intradayPct.trim() === '' ? null : Number(intradayPct),
       });
       setSavedNote('Preferences saved to your account.');
     } catch {
@@ -173,6 +179,8 @@ export default function SettingsPage() {
             {([
               ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],
               ['Intraday (MIS) brokerage (₹)', intradayBrokerage, setIntradayBrokerage, 'same as above', 500, 1],
+              ['Delivery brokerage (% of value, up to the ₹ above)', deliveryPct, setDeliveryPct, 'flat ₹', 5, 0.01],
+              ['Intraday and futures brokerage (%, up to the ₹ above)', intradayPct, setIntradayPct, 'flat ₹', 0.5, 0.01],
               ['Slippage (% of price)', slippage, setSlippage, 'by instrument', 5, 0.01],
               ['Slippage for options (%)', optionSlippage, setOptionSlippage, 'same as above', 5, 0.01],
               ["Max share of today's volume per order (%)", volumeShare, setVolumeShare, 'no limit', 100, 0.01],

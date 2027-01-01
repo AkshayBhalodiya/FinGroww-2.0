@@ -22,6 +22,34 @@ describe('computeOrderFill with user cost settings', () => {
     expect(sell(undefined)).toBe(sell('NRML'));
   });
 
+  describe('brokerage as a percent of the order value', () => {
+    // ₹10,000 of turnover: no slippage, so the percentages work out in whole rupees.
+    const charges = (symbol: string, costs: Parameters<typeof service.computeOrderFill>[4]) =>
+      service.computeOrderFill(SetupDirection.BUY, 1000, 10, symbol, { slippagePct: 0, ...costs }).charges;
+    const brokerageOf = (symbol: string, costs: Parameters<typeof service.computeOrderFill>[4]) =>
+      charges(symbol, costs) - charges(symbol, { ...costs, brokeragePerOrder: 0, intradayBrokerage: 0, deliveryBrokeragePct: undefined, intradayBrokeragePct: undefined });
+
+    it('charges a delivery order its percent, never more than the rupee amount', () => {
+      expect(brokerageOf('RELIANCE', { deliveryBrokeragePct: 0.1 })).toBeCloseTo(10, 2);
+      expect(brokerageOf('RELIANCE', { deliveryBrokeragePct: 2.5 })).toBeCloseTo(20, 2);
+      expect(brokerageOf('RELIANCE', { deliveryBrokeragePct: 2.5, brokeragePerOrder: 15 })).toBeCloseTo(15, 2);
+      expect(brokerageOf('RELIANCE', { deliveryBrokeragePct: 0 })).toBeCloseTo(0, 2);
+    });
+
+    it('uses the intraday percent for MIS shares and for futures, with the intraday cap', () => {
+      const both = { deliveryBrokeragePct: 0.1, intradayBrokeragePct: 0.05 };
+      expect(brokerageOf('RELIANCE', { ...both, product: 'MIS' })).toBeCloseTo(5, 2);
+      expect(brokerageOf('NIFTY-20270125-FUT', { ...both, product: 'NRML' })).toBeCloseTo(5, 2);
+      expect(brokerageOf('RELIANCE', { intradayBrokeragePct: 0.5, intradayBrokerage: 8, product: 'MIS' })).toBeCloseTo(8, 2);
+    });
+
+    it('keeps the flat amount where no percent applies', () => {
+      expect(brokerageOf('RELIANCE', { deliveryBrokeragePct: 0.1, product: 'MIS' })).toBeCloseTo(20, 2);
+      expect(brokerageOf('RELIANCE', { intradayBrokeragePct: 0.05 })).toBeCloseTo(20, 2);
+      expect(brokerageOf('NIFTY-20270125-24500-CE', { deliveryBrokeragePct: 0.1, intradayBrokeragePct: 0.05 })).toBeCloseTo(20, 2);
+    });
+  });
+
   it('adds the depository charge to share sales only', () => {
     const sell = (symbol: string, dpCharge?: number) =>
       service.computeOrderFill(SetupDirection.SELL, 1000, 10, symbol, { dpCharge }).charges;

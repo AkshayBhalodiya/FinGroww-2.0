@@ -119,6 +119,10 @@ function labReason(strategyId: string, ltp: number): PaperEntryReason {
 interface OrderCosts {
   brokeragePerOrder?: number;
   intradayBrokerage?: number;
+  /** Brokerage as a percent of order value, capped at the rupee amount; unset charges the rupee amount. */
+  deliveryBrokeragePct?: number;
+  /** The same for intraday shares and futures. Options always pay the rupee amount. */
+  intradayBrokeragePct?: number;
   slippagePct?: number;
   /** ITEMISED charges each tax and fee; otherwise one built-in rate per instrument. */
   chargesModel?: 'FLAT' | 'ITEMISED';
@@ -980,6 +984,8 @@ export class PaperTradingService {
     return {
       brokeragePerOrder: pref?.brokeragePerOrder,
       intradayBrokerage: pref?.intradayBrokerage,
+      deliveryBrokeragePct: pref?.deliveryBrokeragePct,
+      intradayBrokeragePct: pref?.intradayBrokeragePct,
       slippagePct: pref?.slippagePct,
       optionSlippagePct: pref?.optionSlippagePct,
       chargesModel: pref?.chargesModel,
@@ -1008,8 +1014,10 @@ export class PaperTradingService {
     const intraday = costs.product === 'MIS';
     // Intraday shares never reach the demat account.
     const dpCharge = side === SetupDirection.SELL && isShare && !intraday ? (costs.dpCharge ?? 0) : 0;
-    const brokerage = (intraday ? costs.intradayBrokerage : undefined) ?? costs.brokeragePerOrder ?? 20;
     const segment = isOption ? 'OPTION' : parseContract(symbol) ? 'FUTURE' : intraday ? 'INTRADAY' : 'DELIVERY';
+    const flat = (intraday ? costs.intradayBrokerage : undefined) ?? costs.brokeragePerOrder ?? 20;
+    const pct = segment === 'OPTION' ? undefined : segment === 'DELIVERY' ? costs.deliveryBrokeragePct : costs.intradayBrokeragePct;
+    const brokerage = pct == null ? flat : Math.min(round2((turnover * pct) / 100), flat);
     const fees = costs.chargesModel === 'ITEMISED'
       ? statutoryCharges(segment, side === SetupDirection.BUY ? 'BUY' : 'SELL', turnover, brokerage)
       : turnover * rates.charge; // one simulated rate for STT, exchange fees and GST

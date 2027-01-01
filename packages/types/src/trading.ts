@@ -116,6 +116,10 @@ export interface UserPreferencesDto {
   dpCharge?: number | null;
   volumeSharePct?: number | null;
   intradayBrokerage?: number | null;
+  /** Percent of order value, capped at brokeragePerOrder; unset charges the flat amount. */
+  deliveryBrokeragePct?: number | null;
+  /** The same for intraday shares and futures, capped at the intraday amount. */
+  intradayBrokeragePct?: number | null;
   startingCash?: number | null;
   quietHoursStart?: string;
   quietHoursEnd?: string;

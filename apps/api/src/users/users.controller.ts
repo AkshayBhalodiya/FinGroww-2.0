@@ -31,6 +31,8 @@ class UpdatePreferencesDto {
   @IsOptional() @IsNumber() @Min(0) @Max(100) dpCharge?: number | null;
   @IsOptional() @IsNumber() @Min(1000) @Max(1000000000) startingCash?: number | null;
   @IsOptional() @IsNumber() @Min(0) @Max(500) intradayBrokerage?: number | null;
+  @IsOptional() @IsNumber() @Min(0) @Max(5) deliveryBrokeragePct?: number | null;
+  @IsOptional() @IsNumber() @Min(0) @Max(0.5) intradayBrokeragePct?: number | null;
   @IsOptional() @IsNumber() @Min(0.01) @Max(100) volumeSharePct?: number | null;
   @IsOptional() @IsString() quietHoursStart?: string;
   @IsOptional() @IsString() quietHoursEnd?: string;
