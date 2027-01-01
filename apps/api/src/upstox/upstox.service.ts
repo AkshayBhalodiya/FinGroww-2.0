@@ -1,0 +1,212 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectModel } from '@nestjs/mongoose';
+import { randomBytes } from 'crypto';
+import { Model } from 'mongoose';
+import { UpstoxStatusDto } from '@atp/types';
+import { UpstoxSession, UpstoxSessionDocument } from '../database/schemas/upstox-session.schema';
+import { decryptSecret, encryptSecret } from '../mfa/mfa-crypto';
+import type { NseLiveChainResult, NseOptionSideData } from '../options/nse-option-chain.provider';
+
+const API = 'https://api.upstox.com/v2';
+/** Nifty Bank's key is not in Upstox's documentation; a wrong one just leaves NSE as the source. */
+const INSTRUMENTS: Record<string, string> = { NIFTY: 'NSE_INDEX|Nifty 50', BANKNIFTY: 'NSE_INDEX|Nifty Bank' };
+const KEY = 'market-data';
+const IST_MS = 5.5 * 3_600_000;
+const DAY_MS = 86_400_000;
+const STATE_MS = 10 * 60_000;
+const CHAIN_MS = 5_000;
+const EXPIRIES_MS = 3_600_000;
+const TIMEOUT_MS = 5_000;
+
+/** Upstox ends every token at 03:30 the following morning, taken here as IST. */
+export function tokenExpiry(now: Date): Date {
+  const local = now.getTime() + IST_MS;
+  const cut = Math.floor(local / DAY_MS) * DAY_MS + 3.5 * 3_600_000;
+  return new Date((local < cut ? cut : cut + DAY_MS) - IST_MS);
+}
+
+interface UpstoxSide {
+  market_data?: { ltp?: number; oi?: number; prev_oi?: number; volume?: number; close_price?: number; bid_price?: number; ask_price?: number };
+  option_greeks?: { iv?: number };
+}
+
+function sideOf(strikePrice: number, side?: UpstoxSide): NseOptionSideData | undefined {
+  const data = side?.market_data;
+  if (!data) return undefined;
+  const { ltp = 0, oi = 0, prev_oi: previous = oi, close_price: close = 0 } = data;
+  return {
+    strikePrice,
+    lastPrice: ltp,
+    openInterest: oi,
+    changeinOpenInterest: oi - previous,
+    totalTradedVolume: data.volume ?? 0,
+    pChange: close > 0 ? Math.round(((ltp - close) / close) * 10_000) / 100 : 0,
+    buyPrice1: data.bid_price,
+    sellPrice1: data.ask_price,
+    impliedVolatility: side?.option_greeks?.iv ?? 0,
+  };
+}
+
+export interface UpstoxUser {
+  sub: string;
+  email: string;
+}
+
+/** Read-only: logs in and reads option chains. Nothing here places, changes or reads an order. */
+@Injectable()
+export class UpstoxService {
+  private readonly logger = new Logger(UpstoxService.name);
+  private readonly chains = new Map<string, { at: number; chain: NseLiveChainResult }>();
+  private readonly expiries = new Map<string, { at: number; dates: string[] }>();
+
+  constructor(
+    private readonly config: ConfigService,
+    @InjectModel(UpstoxSession.name) private readonly sessions: Model<UpstoxSessionDocument>,
+  ) {}
+
+  private settings() {
+    const read = (name: string) => this.config.get<string>(name)?.trim() || '';
+    return {
+      apiKey: read('UPSTOX_API_KEY'),
+      secret: read('UPSTOX_API_SECRET'),
+      redirectUri: read('UPSTOX_REDIRECT_URI'),
+      owner: read('UPSTOX_OWNER_EMAIL').toLowerCase(),
+      cryptoKey: read('MFA_ENCRYPTION_KEY'),
+    };
+  }
+
+  private configured(): boolean {
+    return Object.values(this.settings()).every(Boolean);
+  }
+
+  private owns(user: UpstoxUser): boolean {
+    const { owner } = this.settings();
+    return Boolean(owner) && user.email.toLowerCase() === owner;
+  }
+
+  private assertOwner(user: UpstoxUser): void {
+    if (!this.configured()) {
+      throw new BadRequestException({ code: 'UPSTOX_NOT_CONFIGURED', message: 'Upstox keys are not set on the server' });
+    }
+    if (!this.owns(user)) {
+      throw new ForbiddenException({ code: 'UPSTOX_NOT_OWNER', message: 'Only the owner named on the server can connect Upstox' });
+    }
+  }
+
+  private async token(): Promise<{ value: string; expiresAt: Date } | null> {
+    if (!this.configured()) return null;
+    const row = await this.sessions.findOne({ key: KEY });
+    if (!row?.token || !row.expiresAt || row.expiresAt.getTime() <= Date.now()) return null;
+    try {
+      return { value: decryptSecret(row.token, this.settings().cryptoKey), expiresAt: row.expiresAt };
+    } catch {
+      return null;
+    }
+  }
+
+  async status(user: UpstoxUser): Promise<UpstoxStatusDto> {
+    const allowed = this.owns(user);
+    const token = allowed ? await this.token() : null;
+    return { configured: this.configured(), allowed, connected: token !== null, expiresAt: token?.expiresAt.toISOString() ?? null };
+  }
+
+  /** Where to send the owner to log in. */
+  async authorizeUrl(user: UpstoxUser): Promise<string> {
+    this.assertOwner(user);
+    const { apiKey, redirectUri } = this.settings();
+    const state = randomBytes(24).toString('hex');
+    await this.sessions.updateOne({ key: KEY }, { $set: { key: KEY, state, stateExpiresAt: new Date(Date.now() + STATE_MS) } }, { upsert: true });
+    const query = new URLSearchParams({ response_type: 'code', client_id: apiKey, redirect_uri: redirectUri, state });
+    return `${API}/login/authorization/dialog?${query}`;
+  }
+
+  /** Exchanges the code Upstox sent back for a token. */
+  async connect(user: UpstoxUser, code: string, state: string): Promise<UpstoxStatusDto> {
+    this.assertOwner(user);
+    const row = await this.sessions.findOne({ key: KEY });
+    if (!row?.state || row.state !== state || (row.stateExpiresAt?.getTime() ?? 0) <= Date.now()) {
+      throw new BadRequestException({ code: 'UPSTOX_STATE', message: 'This login has expired or was already used; start it again' });
+    }
+    await this.sessions.updateOne({ key: KEY }, { $unset: { state: 1, stateExpiresAt: 1 } });
+    const { apiKey, secret, redirectUri, cryptoKey } = this.settings();
+    const res = await fetch(`${API}/login/authorization/token`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code, client_id: apiKey, client_secret: secret, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const token = res.ok ? ((await res.json()) as { access_token?: string }).access_token : undefined;
+    if (!token) throw new BadRequestException({ code: 'UPSTOX_LOGIN_FAILED', message: `Upstox refused the login (${res.status})` });
+    await this.sessions.updateOne({ key: KEY }, { $set: { token: encryptSecret(token, cryptoKey), expiresAt: tokenExpiry(new Date()) } });
+    return this.status(user);
+  }
+
+  async disconnect(user: UpstoxUser): Promise<UpstoxStatusDto> {
+    this.assertOwner(user);
+    await this.forget();
+    return this.status(user);
+  }
+
+  private async forget(): Promise<void> {
+    this.chains.clear();
+    this.expiries.clear();
+    await this.sessions.updateOne({ key: KEY }, { $unset: { token: 1, expiresAt: 1 } });
+  }
+
+  private async read<T>(path: string, query: Record<string, string>, token: string): Promise<T | null> {
+    const res = await fetch(`${API}${path}?${new URLSearchParams(query)}`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    // A token Upstox no longer accepts is dropped, so the page asks for a new login.
+    if (res.status === 401) await this.forget();
+    if (!res.ok) {
+      this.logger.warn(`Upstox ${path} answered ${res.status}`);
+      return null;
+    }
+    return (await res.json()) as T;
+  }
+
+  /** Null when not connected or Upstox has nothing, so that the caller uses its other source. */
+  async fetchLiveChain(underlying: string, expiry?: string): Promise<NseLiveChainResult | null> {
+    const instrument = INSTRUMENTS[underlying];
+    const token = instrument ? await this.token() : null;
+    if (!token) return null;
+
+    let known = this.expiries.get(underlying);
+    if (!known || Date.now() - known.at > EXPIRIES_MS) {
+      const contracts = await this.read<{ data?: Array<{ expiry: string }> }>('/option/contract', { instrument_key: instrument }, token.value);
+      known = { at: Date.now(), dates: [...new Set((contracts?.data ?? []).map((c) => c.expiry))].sort() };
+      if (known.dates.length) this.expiries.set(underlying, known);
+    }
+    const today = new Date(Date.now() + IST_MS).toISOString().slice(0, 10);
+    const upcoming = known.dates.filter((date) => date >= today);
+    const chosen = expiry && upcoming.includes(expiry) ? expiry : expiry ? undefined : upcoming[0];
+    if (!chosen) return null;
+
+    const cacheKey = `${underlying}|${chosen}`;
+    const cached = this.chains.get(cacheKey);
+    if (cached && Date.now() - cached.at < CHAIN_MS) return cached.chain;
+
+    const body = await this.read<{ data?: Array<{ strike_price: number; underlying_spot_price: number; call_options?: UpstoxSide; put_options?: UpstoxSide }> }>(
+      '/option/chain', { instrument_key: instrument, expiry_date: chosen }, token.value,
+    );
+    const data = body?.data ?? [];
+    const spot = data[0]?.underlying_spot_price ?? 0;
+    if (spot <= 0) return null;
+    const chain: NseLiveChainResult = {
+      underlying,
+      spotPrice: spot,
+      expiryIso: chosen,
+      expiryNse: chosen,
+      expiriesIso: upcoming.slice(0, 6),
+      rows: data
+        .map((row) => ({ strike: row.strike_price, ce: sideOf(row.strike_price, row.call_options), pe: sideOf(row.strike_price, row.put_options) }))
+        .sort((a, b) => a.strike - b.strike),
+      timestamp: new Date().toISOString(),
+    };
+    this.chains.set(cacheKey, { at: Date.now(), chain });
+    return chain;
+  }
+}

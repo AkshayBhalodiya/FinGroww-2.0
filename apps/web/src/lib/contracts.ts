@@ -1,3 +1,4 @@
+import { isLiveChain } from '@atp/types';
 import type { OptionChainSnapshotDto } from '@atp/types';
 
 export interface ContractSet {
@@ -47,7 +48,7 @@ export interface ContractPrice {
 
 /** Prices of the listed options, from an exchange chain of that expiry only; modelled chains are left out. */
 export function chainPrices(chain: OptionChainSnapshotDto | null, set: ContractSet, expiry: string): Record<string, ContractPrice> {
-  if (!chain || chain.source !== 'NSE_LIVE_OPTION_CHAIN' || chain.underlying !== set.underlying || chain.expiry.slice(0, 10) !== expiry) return {};
+  if (!chain || !isLiveChain(chain.source) || chain.underlying !== set.underlying || chain.expiry.slice(0, 10) !== expiry) return {};
   const byStrike = new Map(chain.strikes.map((row) => [row.strike, row]));
   const out: Record<string, ContractPrice> = {};
   for (const row of contractRows(set, expiry, 'ALL', '')) {

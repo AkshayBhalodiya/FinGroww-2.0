@@ -16,6 +16,7 @@ import {
   StrategyPayoffResponse, OptionMoversDto, CandleInterval, OptionChartDto } from '@atp/types';
 import { getNseMarketSession } from '../market-data/nse-market-hours';
 import { NseLiveChainResult, NseOptionChainProvider, nseDateToIso } from './nse-option-chain.provider';
+import { UpstoxService } from '../upstox/upstox.service';
 
 function round4(n: number): number {
   return Math.round((n + Number.EPSILON) * 10000) / 10000;
@@ -45,7 +46,10 @@ function normCdf(x: number): number {
 
 @Injectable()
 export class OptionsService {
-  constructor(@Optional() private readonly nseOptionChain?: NseOptionChainProvider) {}
+  constructor(
+    @Optional() private readonly nseOptionChain?: NseOptionChainProvider,
+    @Optional() private readonly upstox?: UpstoxService,
+  ) {}
 
   calculateGreeks(params: {
     spot: number;
@@ -90,6 +94,10 @@ export class OptionsService {
   async getLiveOrSimulatedChain(underlying = 'NIFTY', expiry?: string, strikeCount = 10): Promise<OptionChainSnapshotDto> {
     const clean = underlying.toUpperCase().trim() || 'NIFTY';
     const count = Math.min(20, Math.max(5, Math.floor(strikeCount) || 10));
+    const broker = await this.upstox?.fetchLiveChain(clean, expiry).catch(() => null);
+    if (broker) {
+      return { ...(await this.buildChainFromNseLive(broker, count)), source: 'UPSTOX_LIVE_OPTION_CHAIN' };
+    }
     const live = await this.nseOptionChain?.fetchLiveChain(clean, expiry).catch(() => null);
     if (live) {
       return this.buildChainFromNseLive(live, count);

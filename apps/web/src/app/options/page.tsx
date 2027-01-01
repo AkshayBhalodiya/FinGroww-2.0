@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, LineChart } from 'lucide-react';
-import { OptionChainSnapshotDto, OptionType, SetupDirection } from '@atp/types';
+import { isLiveChain, OptionChainSnapshotDto, OptionType, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { OiChart } from '../../components/ui/Charts';
 import { apiClient } from '../../lib/api';
@@ -309,15 +309,15 @@ export default function OptionsPage() {
           </div>
         )}
 
-        {chain && chain.source !== 'NSE_LIVE_OPTION_CHAIN' && (
+        {chain && !isLiveChain(chain.source) && (
           <div style={{ marginBottom: 12, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: '0.875rem' }}>
             These option prices, OI and Greeks are model-derived from the spot level ({chain.source}).
           </div>
         )}
-        {chain?.source === 'NSE_LIVE_OPTION_CHAIN' && (
+        {isLiveChain(chain?.source) && (
           <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--bullish)', fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="live-dot" />
-            <span>NSE Live Option Chain · Refreshes every 3s · Click any LTP or Buy/Sell to paper trade</span>
+            <span>{chain?.source === 'UPSTOX_LIVE_OPTION_CHAIN' ? 'Upstox' : 'NSE'} Live Option Chain · Refreshes every 3s · Click any LTP or Buy/Sell to paper trade</span>
           </div>
         )}
 
@@ -418,7 +418,7 @@ export default function OptionsPage() {
                                 ₹{fmt2(row.ce.ltp)}
                               </button>
                             ) : '—'}
-                            {row.ce && chain?.source === 'NSE_LIVE_OPTION_CHAIN' && (
+                            {row.ce && isLiveChain(chain?.source) && (
                               <Link
                                 href={`/chart/option?contract=${chain.underlying}-${chain.expiry.slice(0, 10).replace(/-/g, '')}-${row.strike}-CE`}
                                 aria-label={`Chart of ${row.strike} CE`}
@@ -488,7 +488,7 @@ export default function OptionsPage() {
                                 ₹{fmt2(row.pe.ltp)}
                               </button>
                             ) : '—'}
-                            {row.pe && chain?.source === 'NSE_LIVE_OPTION_CHAIN' && (
+                            {row.pe && isLiveChain(chain?.source) && (
                               <Link
                                 href={`/chart/option?contract=${chain.underlying}-${chain.expiry.slice(0, 10).replace(/-/g, '')}-${row.strike}-PE`}
                                 aria-label={`Chart of ${row.strike} PE`}

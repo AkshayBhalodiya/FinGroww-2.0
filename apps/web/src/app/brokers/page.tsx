@@ -1,16 +1,83 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import {
   BrokerCapabilityDto,
   BrokerConnectionDto,
   OrderPreviewResponse,
   SetupDirection,
   TaxPnlReportDto,
+  UpstoxStatusDto,
 } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card, ErrorState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
+
+const upstoxButton = { padding: '7px 12px', borderRadius: 6, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 600 } as const;
+
+/** Log in to Upstox for live option prices. Upstox sends the owner back here with a one-time code. */
+function UpstoxCard() {
+  const [status, setStatus] = useState<UpstoxStatusDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const started = useRef(false);
+
+  useEffect(() => {
+    // React runs effects twice in development; a second status call could overwrite the login's result.
+    if (started.current) return;
+    started.current = true;
+    const query = new URLSearchParams(window.location.search);
+    const code = query.get('code');
+    const state = query.get('state');
+    // The code works once, so it is taken out of the address bar before anything else.
+    if (code) window.history.replaceState(null, '', window.location.pathname);
+    (code && state ? apiClient.connectUpstox(code, state) : apiClient.getUpstoxStatus())
+      .then((res) => setStatus(res.data))
+      .catch((err) => {
+        setError((err as Error).message);
+        void apiClient.getUpstoxStatus().then((res) => setStatus(res.data)).catch(() => undefined);
+      });
+  }, []);
+
+  const run = (action: () => Promise<void>) => {
+    setError(null);
+    void action().catch((err) => setError((err as Error).message));
+  };
+
+  return (
+    <Card title="Upstox market data" subtitle="Live NIFTY and BANKNIFTY option prices. This app reads prices only and sends no order to Upstox.">
+      {error && <ErrorState message={error} />}
+      {status && (
+        <div style={{ display: 'grid', gap: 10, justifyItems: 'start', fontSize: '0.84rem' }}>
+          {!status.configured && (
+            <div style={{ color: colors.textSecondary }}>
+              Not set up. Add UPSTOX_API_KEY, UPSTOX_API_SECRET, UPSTOX_REDIRECT_URI, UPSTOX_OWNER_EMAIL and MFA_ENCRYPTION_KEY to the server&apos;s .env file, then restart it.
+            </div>
+          )}
+          {status.configured && !status.allowed && <div style={{ color: colors.textSecondary }}>Only the owner named on the server can connect Upstox.</div>}
+          {status.configured && status.allowed && (
+            <>
+              <div style={{ color: status.connected ? colors.bullish : colors.textSecondary }}>
+                {status.connected && status.expiresAt
+                  ? `Connected until ${new Date(status.expiresAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} IST`
+                  : 'Not connected. Upstox asks for a new login each trading day.'}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" style={upstoxButton} onClick={() => run(async () => { window.location.assign((await apiClient.getUpstoxLoginUrl()).data.url); })}>
+                  Log in to Upstox
+                </button>
+                {status.connected && (
+                  <button type="button" style={{ ...upstoxButton, backgroundColor: colors.bearish }} onClick={() => run(async () => setStatus((await apiClient.disconnectUpstox()).data))}>
+                    Disconnect
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export default function BrokersPage() {
   const [brokers, setBrokers] = useState<BrokerCapabilityDto[]>([]);
@@ -80,9 +147,10 @@ export default function BrokersPage() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
+      <UpstoxCard />
       <Card
         title="Brokers"
-        subtitle="Broker login is not built yet: recording consent links no account and reads no holdings. No order is sent to any broker."
+        subtitle="Apart from Upstox market data above, broker login is not built: recording consent links no account and reads no holdings. No order is sent to any broker."
       >
         {error && <ErrorState message={error} />}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>

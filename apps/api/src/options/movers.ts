@@ -1,9 +1,9 @@
-import { OptionChainSnapshotDto, OptionMoverDto, OptionMoversDto } from '@atp/types';
+import { isLiveChain, OptionChainSnapshotDto, OptionMoverDto, OptionMoversDto } from '@atp/types';
 
 /** Biggest premium changes among traded index options. Modelled chains are left out: their moves are not real. */
 export function pickMovers(chains: OptionChainSnapshotDto[], count = 5): OptionMoversDto {
   const all: OptionMoverDto[] = chains
-    .filter((c) => c.source === 'NSE_LIVE_OPTION_CHAIN')
+    .filter((c) => isLiveChain(c.source))
     .flatMap((c) =>
       c.strikes.flatMap((row) =>
         (['CE', 'PE'] as const).flatMap((type) => {

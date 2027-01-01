@@ -1,0 +1,112 @@
+import { randomBytes } from 'crypto';
+import { tokenExpiry, UpstoxService } from './upstox.service';
+
+const key = randomBytes(32).toString('base64');
+const settings: Record<string, string> = {
+  UPSTOX_API_KEY: 'test-key',
+  UPSTOX_API_SECRET: 'test-secret',
+  UPSTOX_REDIRECT_URI: 'http://localhost:3000/brokers',
+  UPSTOX_OWNER_EMAIL: 'Owner@example.test',
+  MFA_ENCRYPTION_KEY: key,
+};
+
+function build(env = settings) {
+  let row: Record<string, unknown> | null = null;
+  const model = {
+    findOne: async () => row,
+    updateOne: async (_: unknown, change: { $set?: Record<string, unknown>; $unset?: Record<string, unknown> }) => {
+      row = { ...(row ?? {}), ...(change.$set ?? {}) };
+      for (const field of Object.keys(change.$unset ?? {})) delete row[field];
+    },
+  };
+  const service = new UpstoxService({ get: (name: string) => env[name] } as never, model as never);
+  return { service, stored: () => row };
+}
+
+const reply = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 401, json: async () => body });
+const side = (ltp: number, oi: number) => ({ market_data: { ltp, oi, prev_oi: oi - 10, volume: 500, close_price: 100, bid_price: ltp - 1, ask_price: ltp + 1 }, option_greeks: { iv: 12.5 } });
+
+describe('Upstox market data', () => {
+  const owner = { sub: 'u1', email: 'owner@example.test' };
+  let fetchMock: jest.Mock;
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2027-01-04T10:00:00+05:30'), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout', 'clearTimeout'] });
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as never;
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const logIn = async (service: UpstoxService) => {
+    const state = new URL(await service.authorizeUrl(owner)).searchParams.get('state')!;
+    fetchMock.mockResolvedValueOnce(reply({ access_token: 'token-abc' }));
+    await service.connect(owner, 'code-1', state);
+  };
+
+  it('expires a token at the next 03:30 IST', () => {
+    expect(tokenExpiry(new Date('2027-01-04T10:00:00+05:30'))).toEqual(new Date('2027-01-05T03:30:00+05:30'));
+    expect(tokenExpiry(new Date('2027-01-05T02:30:00+05:30'))).toEqual(new Date('2027-01-05T03:30:00+05:30'));
+  });
+
+  it('is only for the owner named in the settings, and only once the keys are set', async () => {
+    const { service } = build();
+    expect((await service.status(owner)).configured).toBe(true);
+    expect((await service.status({ sub: 'u2', email: 'other@example.test' })).allowed).toBe(false);
+    await expect(service.authorizeUrl({ sub: 'u2', email: 'other@example.test' })).rejects.toThrow('owner');
+    await expect(build({}).service.authorizeUrl(owner)).rejects.toThrow();
+  });
+
+  it('logs in once with a matching state and keeps the token encrypted', async () => {
+    const { service, stored } = build();
+    const url = new URL(await service.authorizeUrl(owner));
+    expect(url.origin + url.pathname).toBe('https://api.upstox.com/v2/login/authorization/dialog');
+    expect(url.searchParams.get('client_id')).toBe('test-key');
+
+    await expect(service.connect(owner, 'code-1', 'wrong')).rejects.toThrow('again');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(reply({ access_token: 'token-abc' }));
+    await service.connect(owner, 'code-1', url.searchParams.get('state')!);
+    expect(String(fetchMock.mock.calls[0][1].body)).toContain('grant_type=authorization_code');
+    expect(JSON.stringify(stored())).not.toContain('token-abc');
+    expect((await service.status(owner)).connected).toBe(true);
+    await expect(service.connect(owner, 'code-1', url.searchParams.get('state')!)).rejects.toThrow('again');
+  });
+
+  it('reads the nearest NIFTY chain in the shape the option service uses', async () => {
+    const { service } = build();
+    expect(await service.fetchLiveChain('NIFTY')).toBeNull();
+    await logIn(service);
+    fetchMock
+      .mockResolvedValueOnce(reply({ data: [{ expiry: '2027-01-12' }, { expiry: '2027-01-05' }, { expiry: '2026-12-29' }] }))
+      .mockResolvedValueOnce(reply({ data: [
+        { strike_price: 25350, underlying_spot_price: 25310, call_options: side(80, 900), put_options: side(120, 400) },
+        { strike_price: 25300, underlying_spot_price: 25310, call_options: side(110, 700), put_options: side(90, 800) },
+      ] }));
+
+    const chain = await service.fetchLiveChain('NIFTY');
+
+    expect(chain).toMatchObject({ underlying: 'NIFTY', spotPrice: 25310, expiryIso: '2027-01-05', expiriesIso: ['2027-01-05', '2027-01-12'] });
+    expect(chain!.rows.map((r) => r.strike)).toEqual([25300, 25350]);
+    expect(chain!.rows[0].ce).toMatchObject({ lastPrice: 110, openInterest: 700, changeinOpenInterest: 10, pChange: 10, impliedVolatility: 12.5, buyPrice1: 109, sellPrice1: 111 });
+    const [url, init] = fetchMock.mock.calls[2];
+    expect(url).toContain('/v2/option/chain?instrument_key=NSE_INDEX%7CNifty+50&expiry_date=2027-01-05');
+    expect(init.headers.Authorization).toBe('Bearer token-abc');
+  });
+
+  it('gives nothing after the token has expired, been refused or been removed', async () => {
+    const { service } = build();
+    await logIn(service);
+    fetchMock.mockResolvedValueOnce(reply({}, false));
+    expect(await service.fetchLiveChain('NIFTY')).toBeNull();
+    expect((await service.status(owner)).connected).toBe(false);
+
+    await logIn(service);
+    await service.disconnect(owner);
+    expect((await service.status(owner)).connected).toBe(false);
+
+    await logIn(service);
+    jest.setSystemTime(new Date('2027-01-05T04:00:00+05:30'));
+    expect((await service.status(owner)).connected).toBe(false);
+  });
+});

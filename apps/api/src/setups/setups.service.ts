@@ -1,4 +1,4 @@
-import { ComeBackScanDto, reportCard, ReportCardRow, ZthScanRowDto } from '@atp/types';
+import { isLiveChain, ComeBackScanDto, reportCard, ReportCardRow, ZthScanRowDto } from '@atp/types';
 import {
   BadRequestException,
   ConflictException,
@@ -1496,7 +1496,7 @@ export class SetupsService implements OnModuleInit {
         barTime,
         status,
         reason,
-        live: chain?.source === 'NSE_LIVE_OPTION_CHAIN',
+        live: isLiveChain(chain?.source),
         candidate,
         others,
       });
@@ -1568,7 +1568,7 @@ export class SetupsService implements OnModuleInit {
           expiry: chain?.expiry ?? '',
           lotSize: chain?.lotSize ?? lotSize,
           minRange,
-          live: chain?.source === 'NSE_LIVE_OPTION_CHAIN',
+          live: isLiveChain(chain?.source),
           ...result,
           legs: { CE: legsFor(OptionType.CE), PE: legsFor(OptionType.PE) },
         };

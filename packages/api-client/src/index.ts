@@ -6,6 +6,7 @@ import type { ReportCardRow,
   PaperProposalDto,
   PaperWaitingDto,
   IndexDeskSettings,
+  UpstoxStatusDto,
   ZthScanRowDto,
   ComeBackDeskSettings,
   PriceWaitMode,
@@ -468,6 +469,18 @@ export class AtpApiClient {
   }
   getZthHistory(): Promise<ApiSuccessResponse<ZthScanRowDto[]>> {
     return this.request('/api/v1/setups/zth/history');
+  }
+  getUpstoxStatus(): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/status');
+  }
+  getUpstoxLoginUrl(): Promise<ApiSuccessResponse<{ url: string }>> {
+    return this.request('/api/v1/upstox/login-url', { method: 'POST' });
+  }
+  connectUpstox(code: string, state: string): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/connect', { method: 'POST', body: JSON.stringify({ code, state }) });
+  }
+  disconnectUpstox(): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/connection', { method: 'DELETE' });
   }
   scanComeBack(): Promise<ApiSuccessResponse<ComeBackScanDto>> {
     return this.request('/api/v1/setups/comeback/scan');

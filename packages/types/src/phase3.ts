@@ -197,6 +197,20 @@ export interface ComeBackDeskSettings {
   indices: string[];
 }
 
+export interface UpstoxStatusDto {
+  /** The app keys, redirect address and owner are set on the server. */
+  configured: boolean;
+  /** This user is the owner who may connect. */
+  allowed: boolean;
+  connected: boolean;
+  expiresAt: string | null;
+}
+
+/** True when a chain's prices came from an exchange or broker feed, not a model. */
+export function isLiveChain(source: string | undefined): boolean {
+  return source === 'NSE_LIVE_OPTION_CHAIN' || source === 'UPSTOX_LIVE_OPTION_CHAIN';
+}
+
 /** One 5-minute bar of one index as the index option desk saw it. */
 export interface ZthScanRowDto {
   underlying: string;
