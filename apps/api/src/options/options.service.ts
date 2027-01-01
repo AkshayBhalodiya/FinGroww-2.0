@@ -1,4 +1,4 @@
-import { pickMovers } from './movers';
+import { IndexQuote, pickFutureMovers, pickMovers } from './movers';
 import { ticksToCandles } from './tick-candles';
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
@@ -13,6 +13,7 @@ import {
   OptionType,
   PayoffLegInput,
   SetupDirection,
+  PAPER_INDICES,
   StrategyPayoffResponse, OptionMoversDto, CandleInterval, OptionChartDto } from '@atp/types';
 import { getNseMarketSession } from '../market-data/nse-market-hours';
 import { NseLiveChainResult, NseOptionChainProvider, nseDateToIso } from './nse-option-chain.provider';
@@ -115,6 +116,17 @@ export class OptionsService {
   async getMovers(): Promise<OptionMoversDto> {
     const chains = await Promise.all(['NIFTY', 'BANKNIFTY'].map((u) => this.getLiveOrSimulatedChain(u)));
     return pickMovers(chains);
+  }
+
+  /** Index future gainers and losers, near month, from the indices' own day change. */
+  async getFutureMovers(): Promise<OptionMoversDto> {
+    const quotes = await Promise.all(
+      PAPER_INDICES.map(async (underlying) => {
+        const quote = await this.fetchYahooQuote(OptionsService.yahooSymbol(underlying));
+        return quote && { underlying, ...quote };
+      }),
+    );
+    return pickFutureMovers(quotes.filter((q): q is IndexQuote => q !== null), new Date());
   }
 
   /** Premium candles for a paper contract symbol; null when NSE has no trades to show for it. */
@@ -259,38 +271,48 @@ export class OptionsService {
     };
   }
 
-  private async fetchYahooSpotAndVix(underlying: string): Promise<{ spot: number | null; vix: number | null }> {
-    const allowed = process.env.NODE_ENV !== 'production' || process.env.MARKET_DATA_ALLOW_UNLICENSED === 'true';
-    if (!allowed) return { spot: null, vix: null };
-
-    const apiSym =
+  private static yahooSymbol(underlying: string): string {
+    return (
       underlying === 'NIFTY' ? '^NSEI' :
       underlying === 'BANKNIFTY' ? '^NSEBANK' :
       underlying === 'FINNIFTY' ? 'NIFTY_FIN_SERVICE.NS' :
       underlying === 'MIDCPNIFTY' ? 'NIFTY_MID_SELECT.NS' :
-      `${underlying}.NS`;
+      `${underlying}.NS`
+    );
+  }
 
-    const fetchPrice = async (sym: string): Promise<number | null> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      try {
-        const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1m&range=1d`, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
-          signal: controller.signal,
-        });
-        if (!res.ok) return null;
-        const json = (await res.json()) as { chart?: { result?: Array<{ meta?: { regularMarketPrice?: number } }> } };
-        const p = json.chart?.result?.[0]?.meta?.regularMarketPrice;
-        return typeof p === 'number' && Number.isFinite(p) && p > 0 ? round2(p) : null;
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timer);
-      }
-    };
+  private async fetchYahooQuote(symbol: string): Promise<{ price: number; previousClose: number } | null> {
+    const allowed = process.env.NODE_ENV !== 'production' || process.env.MARKET_DATA_ALLOW_UNLICENSED === 'true';
+    if (!allowed) return null;
 
-    const [spot, vix] = await Promise.all([fetchPrice(apiSym), fetchPrice('^INDIAVIX')]);
-    return { spot, vix };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1m&range=1d`, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as {
+        chart?: { result?: Array<{ meta?: { regularMarketPrice?: number; chartPreviousClose?: number; previousClose?: number } }> };
+      };
+      const meta = json.chart?.result?.[0]?.meta;
+      const p = meta?.regularMarketPrice;
+      if (typeof p !== 'number' || !Number.isFinite(p) || p <= 0) return null;
+      return { price: round2(p), previousClose: round2(meta?.chartPreviousClose ?? meta?.previousClose ?? 0) };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async fetchYahooSpotAndVix(underlying: string): Promise<{ spot: number | null; vix: number | null }> {
+    const [spot, vix] = await Promise.all([
+      this.fetchYahooQuote(OptionsService.yahooSymbol(underlying)),
+      this.fetchYahooQuote('^INDIAVIX'),
+    ]);
+    return { spot: spot?.price ?? null, vix: vix?.price ?? null };
   }
 
   getChain(underlying = 'NIFTY', expiry: string = OptionsService.nextExpiry()): OptionChainSnapshotDto {

@@ -319,12 +319,17 @@ function MoverList({ title, subtitle, rows }: { title: string; subtitle: string;
 
 /** Top gainers and losers, for shares or for index option contracts. */
 function Movers({ overview }: { overview: MarketOverviewData }) {
-  const [kind, setKind] = useState<'SHARES' | 'OPTIONS'>('SHARES');
+  const [kind, setKind] = useState<'SHARES' | 'OPTIONS' | 'FUTURES'>('SHARES');
   const [options, setOptions] = useState<OptionMoversDto | null>(null);
+  const [futures, setFutures] = useState<OptionMoversDto | null>(null);
 
   useEffect(() => {
-    if (kind !== 'OPTIONS') return;
-    const load = () => void apiClient.getOptionMovers().then((res) => setOptions(res.data)).catch(() => setOptions({ gainers: [], losers: [] }));
+    if (kind === 'SHARES') return;
+    const set = kind === 'OPTIONS' ? setOptions : setFutures;
+    const load = () =>
+      void (kind === 'OPTIONS' ? apiClient.getOptionMovers() : apiClient.getFutureMovers())
+        .then((res) => set(res.data))
+        .catch(() => set({ gainers: [], losers: [] }));
     load();
     const timer = setInterval(load, 60_000);
     return () => clearInterval(timer);
@@ -332,14 +337,22 @@ function Movers({ overview }: { overview: MarketOverviewData }) {
 
   const share = (s: MarketOverviewData['gainers'][number]) => ({ key: s.symbol, label: s.symbol, href: `/markets?symbol=${encodeURIComponent(s.symbol)}`, price: s.lastPrice, change: s.changePercent });
   const contract = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: `/chart/option?contract=${encodeURIComponent(m.symbol)}`, price: m.lastPrice, change: m.changePercent });
-  const gainers = kind === 'SHARES' ? overview.gainers.slice(0, 5).map(share) : (options?.gainers ?? []).map(contract);
-  const losers = kind === 'SHARES' ? overview.losers.slice(0, 5).map(share) : (options?.losers ?? []).map(contract);
-  const note = kind === 'SHARES' ? overview.freshness : options ? 'NIFTY and BANKNIFTY, near the money' : 'Loading';
+  const future = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: `/chart/${m.underlying}`, price: m.lastPrice, change: m.changePercent });
+  const rows = (side: 'gainers' | 'losers') =>
+    kind === 'SHARES' ? overview[side].slice(0, 5).map(share) : kind === 'OPTIONS' ? (options?.[side] ?? []).map(contract) : (futures?.[side] ?? []).map(future);
+  const gainers = rows('gainers');
+  const losers = rows('losers');
+  const note =
+    kind === 'SHARES'
+      ? overview.freshness
+      : kind === 'OPTIONS'
+        ? options ? 'NIFTY and BANKNIFTY, near the money' : 'Loading'
+        : futures ? 'Near month, price estimated from the index' : 'Loading';
 
   return (
     <>
       <div style={{ display: 'flex', gap: 8 }}>
-        {([['SHARES', 'Shares'], ['OPTIONS', 'Index options']] as const).map(([key, label]) => (
+        {([['SHARES', 'Shares'], ['OPTIONS', 'Index options'], ['FUTURES', 'Index futures']] as const).map(([key, label]) => (
           <button
             key={key}
             type="button"

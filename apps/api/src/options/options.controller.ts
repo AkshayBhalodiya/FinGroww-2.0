@@ -35,6 +35,12 @@ export class OptionsController {
     return this.optionsService.getMovers();
   }
 
+  @Get('future-movers')
+  @ApiOperation({ summary: 'Near-month index future gainers and losers, estimated from the index' })
+  futureMovers() {
+    return this.optionsService.getFutureMovers();
+  }
+
   @SkipThrottle()
   @Get('chart')
   @ApiOperation({ summary: "Today's premium candles for one option contract" })

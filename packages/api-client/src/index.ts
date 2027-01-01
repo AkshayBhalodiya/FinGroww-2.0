@@ -554,6 +554,7 @@ export class AtpApiClient {
   }
 
   getOptionMovers(): Promise<ApiSuccessResponse<OptionMoversDto>> { return this.request('/api/v1/options/movers'); }
+  getFutureMovers(): Promise<ApiSuccessResponse<OptionMoversDto>> { return this.request('/api/v1/options/future-movers'); }
   getOptionChain(underlying = 'NIFTY', expiry?: string, strikeCount?: number): Promise<ApiSuccessResponse<OptionChainSnapshotDto>> {
     const qs = new URLSearchParams({ underlying });
     if (expiry) qs.set('expiry', expiry);

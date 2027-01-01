@@ -113,4 +113,21 @@ describe('OptionsService', () => {
     const rows = [100, 110, 120].map((strike, i) => ({ strike, ce: q([10, 50, 10][i]), pe: q([10, 50, 10][i]) }));
     expect(OptionsService.computeMaxPain(rows)).toBe(110);
   });
+
+  it('builds futures movers from each index quote and its previous close', async () => {
+    const closes: Record<string, [number, number]> = {
+      '^NSEI': [25250, 25000],
+      '^NSEBANK': [50490, 51000],
+      'NIFTY_FIN_SERVICE.NS': [24875, 25000],
+    };
+    const fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (url) => {
+      const quote = closes[decodeURIComponent(String(url).split('/chart/')[1].split('?')[0])];
+      if (!quote) return { ok: false } as Response;
+      return { ok: true, json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: quote[0], chartPreviousClose: quote[1] } }] } }) } as Response;
+    });
+    const movers = await service.getFutureMovers();
+    fetchSpy.mockRestore();
+    expect(movers.gainers.map((m) => m.underlying)).toEqual(['NIFTY']);
+    expect(movers.losers.map((m) => [m.underlying, m.changePercent])).toEqual([['BANKNIFTY', -1], ['FINNIFTY', -0.5]]);
+  });
 });
