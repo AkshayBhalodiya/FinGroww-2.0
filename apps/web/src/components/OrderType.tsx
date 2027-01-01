@@ -20,6 +20,10 @@ export function orderPrices({ kind, limit, trigger }: OrderPrices, marketPrice: 
   };
 }
 
+/** How a placed order is named in order lists. */
+export const orderLabel = (o: { orderType: 'MARKET' | 'LIMIT'; triggerPrice?: number }) =>
+  !o.triggerPrice ? o.orderType : o.orderType === 'LIMIT' ? 'STOP-LIMIT' : 'STOP';
+
 const input = { height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
 
 export function OrderTypeFields({ value, onChange }: { value: OrderPrices; onChange: (next: OrderPrices) => void }) {

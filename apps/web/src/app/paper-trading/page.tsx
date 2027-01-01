@@ -17,6 +17,7 @@ import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/
 import { BarList, SplitBar } from '../../components/ui/Charts';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
+import { OrderKind, orderLabel, orderPrices } from '../../components/OrderType';
 import { PaperPerformance } from '../../components/PaperPerformance';
 import { ClosedTrades, HoldingCard, HoldingView } from '../../components/paper/TradeViews';
 import { TodayCard } from '../../components/paper/TodayCard';
@@ -44,7 +45,8 @@ export default function PaperTradingPage() {
   const [sessionStream, setSessionStream] = useState<{ label: string; snapshotAt: string; enabled: boolean; symbols: string[] } | null>(null);
   const [quoteMeta, setQuoteMeta] = useState<string | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
-  const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
+  const [orderType, setOrderType] = useState<OrderKind>('MARKET');
+  const [trigger, setTrigger] = useState('');
   const [quantity, setQuantity] = useState('10');
   const [price, setPrice] = useState('');
   const [stopLoss, setStopLoss] = useState('');
@@ -291,10 +293,11 @@ export default function PaperTradingPage() {
 
   async function onSubmitOrder(side: SetupDirection) {
     const parsedQuantity = Number(quantity);
-    const parsedPrice = Number(price);
+    const prices = orderPrices({ kind: orderType, limit: price, trigger }, Number(price));
+    const parsedPrice = prices?.requestedPrice ?? NaN;
     if (!account) return;
-    if (!symbol.trim() || !Number.isInteger(parsedQuantity) || parsedQuantity < 1 || !Number.isFinite(parsedPrice) || parsedPrice < 0.05) {
-      setError('Enter a valid symbol, whole-number quantity (>= 1), and price (>= ₹0.05).');
+    if (!symbol.trim() || !Number.isInteger(parsedQuantity) || parsedQuantity < 1 || !prices || !Number.isFinite(parsedPrice) || parsedPrice < 0.05) {
+      setError('Enter a valid symbol, whole-number quantity (>= 1), and the prices this order type needs (>= ₹0.05).');
       return;
     }
 
@@ -308,6 +311,7 @@ export default function PaperTradingPage() {
         orderType,
         parsedQuantity,
         parsedPrice,
+        prices.triggerPrice,
       ]);
       if (pendingOrderRequest.current?.fingerprint !== fingerprint) {
         pendingOrderRequest.current = { fingerprint, clientOrderId: createClientOrderId() };
@@ -319,9 +323,8 @@ export default function PaperTradingPage() {
         accountId: account.id,
         symbol: symbol.trim().toUpperCase(),
         side,
-        orderType,
+        ...prices,
         quantity: parsedQuantity,
-        requestedPrice: parsedPrice,
         clientOrderId: requestId,
         stopLoss: parsedSl && parsedSl > 0 ? parsedSl : undefined,
         targetPrice: parsedTarget && parsedTarget > 0 ? parsedTarget : undefined,
@@ -1002,7 +1005,7 @@ export default function PaperTradingPage() {
               </datalist>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                {(segment === 'STOCK' ? (['MARKET', 'LIMIT'] as const) : (['MARKET'] as const)).map((t) => (
+                {(['MARKET', 'LIMIT', 'STOP', 'STOP_LIMIT'] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -1021,7 +1024,7 @@ export default function PaperTradingPage() {
                       fontWeight: 500,
                     }}
                   >
-                    {t}
+                    {t.replace('_', '-')}
                   </button>
                 ))}
                 <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
@@ -1069,7 +1072,19 @@ export default function PaperTradingPage() {
                   placeholder="Quantity"
                   style={{ ...fieldStyle, width: 110 }}
                 />
-                <input
+                {(orderType === 'STOP' || orderType === 'STOP_LIMIT') && (
+                  <input
+                    aria-label="Trigger price"
+                    type="number"
+                    min={0.05}
+                    step="0.05"
+                    value={trigger}
+                    onChange={(event) => setTrigger(event.target.value)}
+                    placeholder="Trigger (₹)"
+                    style={{ ...fieldStyle, width: 140 }}
+                  />
+                )}
+                {orderType !== 'STOP' && <input
                   aria-label="Reference price"
                   type="number"
                   min={0.05}
@@ -1079,9 +1094,9 @@ export default function PaperTradingPage() {
                     setPrice(event.target.value);
                     setPriceTouched(true);
                   }}
-                  placeholder={orderType === 'LIMIT' ? 'Limit price (₹)' : 'Market price (₹)'}
+                  placeholder={orderType === 'MARKET' ? 'Market price (₹)' : 'Limit price (₹)'}
                   style={{ ...fieldStyle, width: 140 }}
-                />
+                />}
                 <input
                   aria-label="Stop loss"
                   type="number"
@@ -1142,7 +1157,7 @@ export default function PaperTradingPage() {
                     fontSize: '0.875rem',
                   }}
                 >
-                  {working ? 'Submitting...' : `Buy (${orderType})`}
+                  {working ? 'Submitting...' : `Buy (${orderType.replace('_', '-')})`}
                 </button>
                 <button
                   type="button"
@@ -1160,15 +1175,15 @@ export default function PaperTradingPage() {
                     fontSize: '0.875rem',
                   }}
                 >
-                  {`Sell (${orderType})`}
+                  {`Sell (${orderType.replace('_', '-')})`}
                 </button>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }} className="tabular-nums">
                   {quoteMeta ? `Quote: ${quoteMeta}` : 'Live price auto-fills for tracked stocks, or click Fetch quote'}
-                  {Number(quantity) > 0 && Number(price) > 0
-                    ? ` · Est. order value ₹${Math.round(Number(quantity) * Number(price)).toLocaleString('en-IN')}`
+                  {Number(quantity) > 0 && Number(orderType === 'STOP' ? trigger : price) > 0
+                    ? ` · Est. order value ₹${Math.round(Number(quantity) * Number(orderType === 'STOP' ? trigger : price)).toLocaleString('en-IN')}`
                     : ''}
                 </div>
                 {aiSetups.length > 0 && (
@@ -1254,7 +1269,7 @@ export default function PaperTradingPage() {
                         </td>
                         <td style={{ padding: '8px 12px', fontWeight: 500, color: 'var(--text-primary)' }}>{order.symbol}</td>
                         <td style={{ padding: '8px 12px', color: order.side === SetupDirection.BUY ? 'var(--bullish)' : 'var(--bearish)' }}>
-                          {order.side} ({order.orderType})
+                          {order.side} ({orderLabel(order)})
                         </td>
                         <td style={{ padding: '8px 12px' }}>{order.requestedQuantity ? `${order.quantity} of ${order.requestedQuantity}` : order.quantity}</td>
                         <td style={{ padding: '8px 12px' }}>

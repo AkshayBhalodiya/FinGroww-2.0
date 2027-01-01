@@ -11,6 +11,7 @@ import { downloadTable } from '../../lib/download';
 import type { HoldingRow } from '../../lib/holdings';
 import { Book, loadBook } from '../../lib/book';
 import { Period, inPeriod, stats } from '../../lib/performance';
+import { orderLabel } from '../../components/OrderType';
 
 type Tab = 'WAITING' | 'OPEN' | 'TRADES';
 const PERIODS: Array<[Period, string]> = [['TODAY', 'Today'], ['7D', '7 days'], ['30D', '30 days'], ['ALL', 'All']];
@@ -183,7 +184,7 @@ export default function OrdersPage() {
     } else {
       downloadTable(`orders-${period.toLowerCase()}`, kind, [
         ['Time', 'Symbol', 'Source', 'Side', 'Type', 'Qty', 'Price', 'Stop-loss', 'Target', 'Charges', 'Status'],
-        ...raw.map(({ item: o }) => [tradedAt(o), o.symbol, o.source ?? 'Manual', o.side, o.orderType, o.quantity, o.fillPrice ?? o.requestedPrice, o.stopLoss ?? '', o.targetPrice ?? '', o.charges, o.cancelReason ? `${o.status}: ${o.cancelReason}` : o.status]),
+        ...raw.map(({ item: o }) => [tradedAt(o), o.symbol, o.source ?? 'Manual', o.side, orderLabel(o), o.quantity, o.fillPrice ?? o.requestedPrice, o.stopLoss ?? '', o.targetPrice ?? '', o.charges, o.cancelReason ? `${o.status}: ${o.cancelReason}` : o.status]),
       ]);
     }
   }
@@ -327,7 +328,7 @@ export default function OrdersPage() {
                   <tr key={o.id} style={line}>
                     <td style={cell(false)}>{when(tradedAt(o))}</td>
                     <Name symbol={o.symbol} source={o.source} portfolio={portfolio} />
-                    <td style={{ ...cell(false), color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side} <span style={muted}>{o.orderType}</span></td>
+                    <td style={{ ...cell(false), color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side} <span style={muted}>{orderLabel(o)}</span></td>
                     <td style={cell()}>{o.requestedQuantity ? `${o.quantity} of ${o.requestedQuantity}` : o.quantity}</td>
                     <td style={cell()}>{money(o.fillPrice ?? o.requestedPrice)}</td>
                     <td style={cell()}><div>{price(o.stopLoss)}</div><div>{price(o.targetPrice)}</div></td>
