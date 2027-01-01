@@ -209,3 +209,4 @@ export * from './contract-search';
 export * from './contract-stats';
 export * from './tips';
 export * from './comeback';
+export * from './long-term';

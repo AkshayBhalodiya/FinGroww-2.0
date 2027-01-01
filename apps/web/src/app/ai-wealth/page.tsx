@@ -2,17 +2,17 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { CapBand, LongTermPickDto, LongTermPicksDto, LongTermRecordDto, LongTermZone, SetupDirection } from '@atp/types';
+import { futureValue, planPortfolio, PlanStyle, CapBand, LongTermPickDto, LongTermPicksDto, LongTermRecordDto, LongTermZone, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { Book, loadBook } from '../../lib/book';
 import { stats } from '../../lib/performance';
 
 const SOURCE = 'AI - Wealth';
-type Tab = 'PICKS' | 'SHEET' | 'RECORD' | 'SIP' | 'MINE';
+type Tab = 'PICKS' | 'SHEET' | 'PLAN' | 'RECORD' | 'SIP' | 'MINE';
 type Sort = 'score' | 'return1y' | 'offHigh' | 'volatility';
 
-const TABS: Array<[Tab, string]> = [['PICKS', 'Ranked stocks'], ['SHEET', 'Stock sheet'], ['RECORD', 'Past picks'], ['SIP', 'SIP calculator'], ['MINE', 'My long-term buys']];
+const TABS: Array<[Tab, string]> = [['PICKS', 'Ranked stocks'], ['SHEET', 'Stock sheet'], ['PLAN', 'Portfolio planner'], ['RECORD', 'Past picks'], ['SIP', 'SIP calculator'], ['MINE', 'My long-term buys']];
 const ZONES: Record<LongTermZone, string> = { NEAR_HIGH: 'Near 52-week high', PULLBACK: 'Pullback in an uptrend', BELOW_AVERAGE: 'Below 200-day average' };
 const SIZES: Record<CapBand, string> = { LARGE: 'Large cap', MID: 'Mid cap', SMALL: 'Small cap' };
 const SORTS: Array<[Sort, string]> = [['score', 'Highest score'], ['return1y', 'Highest 1-year return'], ['offHigh', 'Furthest below high'], ['volatility', 'Steadiest first']];
@@ -107,11 +107,8 @@ function Calculator() {
   const [lumpsum, setLumpsum] = useState(0);
   const [years, setYears] = useState(5);
   const [rate, setRate] = useState(12);
-  const months = years * 12;
-  const r = rate / 100 / 12;
-  const fromSip = r > 0 ? monthly * (((1 + r) ** months - 1) / r) * (1 + r) : monthly * months;
-  const value = fromSip + lumpsum * (1 + r) ** months;
-  const invested = monthly * months + lumpsum;
+  const value = futureValue({ monthly, lumpsum, years, rate });
+  const invested = monthly * years * 12 + lumpsum;
   return (
     <Card title="SIP calculator" subtitle="Arithmetic on the rate you type in; no return is promised">
       <div style={{ display: 'grid', gap: 12 }} className="tabular-nums">
@@ -128,6 +125,64 @@ function Calculator() {
         </div>
       </div>
     </Card>
+  );
+}
+
+const STYLES: Array<[PlanStyle, string]> = [['CONSERVATIVE', 'Conservative: large companies'], ['BALANCED', 'Balanced: large and mid'], ['GROWTH', 'Growth: any size']];
+
+/** How a sum could be split over the ranked stocks today. The future figures use rates the user assumes. */
+function Planner({ picks, busy, canBuy, onBuy }: { picks: LongTermPickDto[]; busy: boolean; canBuy: boolean; onBuy: (pick: LongTermPickDto, quantity: number) => void }) {
+  const [capital, setCapital] = useState(500_000);
+  const [monthly, setMonthly] = useState(0);
+  const [years, setYears] = useState(3);
+  const [maxPct, setMaxPct] = useState(10);
+  const [style, setStyle] = useState<PlanStyle>('BALANCED');
+  const [rates, setRates] = useState({ low: 6, middle: 12, high: 18 });
+  const plan = planPortfolio(picks, { capital, maxPct, style });
+  const putIn = capital + monthly * years * 12;
+  const scenarios: Array<[keyof typeof rates, string]> = [['low', 'Low case'], ['middle', 'Middle case'], ['high', 'High case']];
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }} className="tabular-nums">
+      <Card title="Portfolio planner" subtitle="Equal parts of your money in the best ranked stocks, in whole shares. Nothing is bought until you press Buy.">
+        <div style={{ display: 'grid', gap: 12 }}>
+          <div style={grid}>
+            <NumberField label="Money to invest now (₹)" value={capital} onChange={setCapital} step={10000} />
+            <NumberField label="Added monthly (₹, for the projection)" value={monthly} onChange={setMonthly} step={1000} />
+            <NumberField label="Years" value={years} onChange={(n) => setYears(Math.min(15, n))} />
+            <NumberField label="Most in one stock (%)" value={maxPct} onChange={(n) => setMaxPct(Math.min(100, n))} />
+            <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Risk style
+              <select value={style} onChange={(e) => setStyle(e.target.value as PlanStyle)} style={button}>
+                {STYLES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          <Table columns={[['Stock', true], ['Score'], ['Price'], ['Shares'], ['Amount'], ['']]} empty={plan.rows.length ? null : 'No ranked stock fits this plan. Raise the amount or the share per stock.'}>
+            {plan.rows.map((p) => (
+              <tr key={p.symbol} style={line}>
+                <td style={{ ...cell(false), fontWeight: 500 }}>{p.symbol}<div style={{ ...muted, fontSize: '0.75rem' }}>{p.sector}{p.capBand ? ` · ${SIZES[p.capBand]}` : ''}</div></td>
+                <td style={cell()}>{p.score}</td>
+                <td style={cell()}>{money(p.lastPrice)}</td>
+                <td style={cell()}>{p.quantity}</td>
+                <td style={cell()}>{money(p.amount)}</td>
+                <td style={cell()}><button type="button" style={button} aria-label={`Buy ${p.quantity} ${p.symbol}`} disabled={busy || !canBuy} onClick={() => onBuy(p, p.quantity)}>Buy</button></td>
+              </tr>
+            ))}
+          </Table>
+          <div style={muted}>{plan.rows.length} stocks · {money(plan.invested)} placed · {money(plan.left)} left over, at the prices in the ranking.</div>
+        </div>
+      </Card>
+      <Card title="What it could grow to" subtitle="Arithmetic on yearly rates you type in. They are your assumptions, not a forecast for these stocks.">
+        <div style={grid}>
+          {scenarios.map(([key, label]) => (
+            <div key={key} style={{ display: 'grid', gap: 8 }}>
+              <NumberField label={`${label}, % a year`} value={rates[key]} onChange={(n) => setRates({ ...rates, [key]: Math.min(40, n) })} />
+              <Tile label={`${label} after ${years} years`} value={money(futureValue({ monthly, lumpsum: capital, years, rate: rates[key] }))} note={`You put in ${money(putIn)}`} />
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
   );
 }
 
@@ -162,13 +217,13 @@ export default function AiWealthPage() {
     return () => clearInterval(timer);
   }, [loadAccount]);
 
-  async function buy(pick: LongTermPickDto) {
+  async function buy(pick: LongTermPickDto, shares?: number) {
     if (!book) return;
     setBusy(true);
     setMessage(null);
     try {
       const price = (await apiClient.getPaperQuote(pick.symbol)).data.price;
-      const quantity = Math.floor(amount / price);
+      const quantity = shares ?? Math.floor(amount / price);
       if (quantity < 1) throw new Error(`${money(amount)} does not buy one share of ${pick.symbol} at ${money(price)}.`);
       const res = await submitOrderWithConfirm({
         accountId: book.account.id,
@@ -237,7 +292,7 @@ export default function AiWealthPage() {
         ))}
       </div>
 
-      {(tab === 'PICKS' || tab === 'SHEET') && !data && !error && <LoadingState label="Measuring price history; the first run can take a minute" />}
+      {(tab === 'PICKS' || tab === 'SHEET' || tab === 'PLAN') && !data && !error && <LoadingState label="Measuring price history; the first run can take a minute" />}
 
       {tab === 'PICKS' && data && (
         <Card title={`Ranked stocks (${matching.length})`} subtitle={`${data.source}${data.label ? ` · ${data.label}` : ''} · ${data.skipped} left out for short or doubtful history`}>
@@ -296,6 +351,8 @@ export default function AiWealthPage() {
           </div>
         </Card>
       ))}
+
+      {tab === 'PLAN' && data && <Planner picks={data.picks} busy={busy} canBuy={Boolean(book)} onBuy={(pick, quantity) => void buy(pick, quantity)} />}
 
       {tab === 'RECORD' && <PastPicks />}
 
