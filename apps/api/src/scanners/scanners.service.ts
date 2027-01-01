@@ -1,4 +1,6 @@
-import { LongTermPickDto, LongTermPicksDto } from '@atp/types';
+import { LongTermPickDto, LongTermPicksDto, LongTermRecordDto } from '@atp/types';
+import { LongTermRecord, LongTermRecordDocument } from '../database/schemas/long-term-record.schema';
+import { round2 } from '../strategy/indicators';
 import { longTermMetrics } from './long-term';
 import { CapBandsService } from './cap-bands';
 import { FNO_UNIVERSE, sectorForSymbol } from '../market-overview/fno-universe';
@@ -33,6 +35,7 @@ export class ScannersService {
     private readonly daily: DailyCandlesService,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly capBands?: CapBandsService,
+    @Optional() @InjectModel(LongTermRecord.name) private readonly record?: Model<LongTermRecordDocument>,
   ) {}
 
   private toDefDto(doc: ScannerDefinitionDocument): ScannerDefinitionDto {
@@ -193,6 +196,26 @@ export class ScannersService {
     // A failed or empty scan must not be served for the next hour.
     result.then((r) => { if (r.picks.length === 0) this.longTerm = undefined; }, () => { this.longTerm = undefined; });
     return result;
+  }
+
+  /** Keeps the day's ten best ranked stocks at their closing price, once. Called after the close. */
+  async recordLongTermPicks(day: string): Promise<void> {
+    if (!this.record || (await this.record.exists({ day }))) return;
+    // Scanned afresh: the hour-old list may have been made before the close.
+    const { picks } = await this.scanLongTerm();
+    const top = picks.slice(0, 10).map((p) => ({ day, symbol: p.symbol, name: p.name, price: p.lastPrice, score: p.score, zone: p.zone }));
+    if (top.length) await this.record.insertMany(top);
+  }
+
+  /** Past picks, newest day first, each against today's price. */
+  async longTermRecord(): Promise<LongTermRecordDto[]> {
+    const rows = (await this.record?.find().sort({ day: -1, score: -1 }).limit(300)) ?? [];
+    if (rows.length === 0) return [];
+    const now = new Map((await this.longTermPicks()).picks.map((p) => [p.symbol, p.lastPrice]));
+    return rows.map(({ day, symbol, name, score, price }) => {
+      const priceNow = now.get(symbol) ?? null;
+      return { day, symbol, name, score, price, priceNow, changePercent: priceNow === null ? null : round2((priceNow / price - 1) * 100) };
+    });
   }
 
   private async scanLongTerm(): Promise<LongTermPicksDto> {

@@ -531,6 +531,19 @@ export interface LongTermPicksDto {
   skipped: number;
 }
 
+/** A stock that ranked in the top ten at one day's close. */
+export interface LongTermRecordDto {
+  /** IST trading date, YYYY-MM-DD. */
+  day: string;
+  symbol: string;
+  name: string;
+  score: number;
+  price: number;
+  /** Null when the stock has no price in the latest scan. */
+  priceNow: number | null;
+  changePercent: number | null;
+}
+
 export interface OptionMoverDto {
   /** Paper contract symbol, e.g. NIFTY-20270105-25250-CE. */
   symbol: string;

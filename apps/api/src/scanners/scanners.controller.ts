@@ -56,6 +56,12 @@ export class ScannersController {
     return this.scannersService.longTermPicks();
   }
 
+  @Get('long-term/record')
+  @ApiOperation({ summary: 'Past top-ranked stocks against their price now' })
+  longTermRecord() {
+    return this.scannersService.longTermRecord();
+  }
+
   @Get('runs/:runId')
   @ApiOperation({ summary: 'Read scanner run results' })
   getRun(@Req() req: { user: AuthenticatedUser }, @Param('runId') runId: string) {

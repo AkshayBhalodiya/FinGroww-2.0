@@ -47,6 +47,7 @@ export class ScannerAlertScheduler implements OnModuleInit, OnModuleDestroy {
     this.running = true;
     try {
       const day = getNseMarketSession(now).istDate;
+      await this.scanners.recordLongTermPicks(day).catch((err: Error) => this.logger.warn(`Long-term picks not recorded: ${err.message}`));
       const due = await this.definitions.find({ alertEnabled: true, lastAlertDay: { $ne: day } });
       if (due.length === 0) return;
       const { rows } = await this.scanners.marketRows();

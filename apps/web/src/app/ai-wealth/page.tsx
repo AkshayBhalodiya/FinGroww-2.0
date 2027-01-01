@@ -2,17 +2,17 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { CapBand, LongTermPickDto, LongTermPicksDto, LongTermZone, SetupDirection } from '@atp/types';
+import { CapBand, LongTermPickDto, LongTermPicksDto, LongTermRecordDto, LongTermZone, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { Book, loadBook } from '../../lib/book';
 import { stats } from '../../lib/performance';
 
 const SOURCE = 'AI - Wealth';
-type Tab = 'PICKS' | 'SHEET' | 'SIP' | 'MINE';
+type Tab = 'PICKS' | 'SHEET' | 'RECORD' | 'SIP' | 'MINE';
 type Sort = 'score' | 'return1y' | 'offHigh' | 'volatility';
 
-const TABS: Array<[Tab, string]> = [['PICKS', 'Ranked stocks'], ['SHEET', 'Stock sheet'], ['SIP', 'SIP calculator'], ['MINE', 'My long-term buys']];
+const TABS: Array<[Tab, string]> = [['PICKS', 'Ranked stocks'], ['SHEET', 'Stock sheet'], ['RECORD', 'Past picks'], ['SIP', 'SIP calculator'], ['MINE', 'My long-term buys']];
 const ZONES: Record<LongTermZone, string> = { NEAR_HIGH: 'Near 52-week high', PULLBACK: 'Pullback in an uptrend', BELOW_AVERAGE: 'Below 200-day average' };
 const SIZES: Record<CapBand, string> = { LARGE: 'Large cap', MID: 'Mid cap', SMALL: 'Small cap' };
 const SORTS: Array<[Sort, string]> = [['score', 'Highest score'], ['return1y', 'Highest 1-year return'], ['offHigh', 'Furthest below high'], ['volatility', 'Steadiest first']];
@@ -54,6 +54,42 @@ function Table({ columns, empty, children }: { columns: Array<[string, boolean?]
         <tbody>{children}</tbody>
       </table>
     </div>
+  );
+}
+
+function PastPicks() {
+  const [rows, setRows] = useState<LongTermRecordDto[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiClient.getLongTermRecord().then((r) => setRows(r.data)).catch((err) => setError((err as Error).message));
+  }, []);
+
+  if (error) return <ErrorState message={error} />;
+  if (!rows) return <LoadingState label="Reading past picks" />;
+  const moved = rows.flatMap((r) => (r.changePercent === null ? [] : [r.changePercent]));
+  const average = moved.length ? moved.reduce((a, b) => a + b, 0) / moved.length : 0;
+  const pct = (n: number) => `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
+  const colour = (n: number) => (n > 0 ? 'var(--bullish)' : n < 0 ? 'var(--bearish)' : 'var(--text-primary)');
+  return (
+    <Card
+      title={`Past picks (${rows.length})`}
+      subtitle={moved.length ? `${moved.filter((n) => n > 0).length} of ${moved.length} above their price then · ${pct(average)} on average` : 'The ten best ranked stocks at each trading day\'s close'}
+    >
+      <Table columns={[['Picked on', true], ['Stock', true], ['Score'], ['Price then'], ['Price now'], ['Change']]} empty={rows.length ? null : 'Nothing recorded yet. The server records the list after 16:00 IST on each trading day it is running.'}>
+        {rows.map((r) => (
+          <tr key={`${r.day}-${r.symbol}`} style={line}>
+            <td style={cell(false)}>{r.day}</td>
+            <td style={{ ...cell(false), fontWeight: 500 }} title={r.name}>{r.symbol}</td>
+            <td style={cell()}>{r.score}</td>
+            <td style={cell()}>{r.price.toFixed(2)}</td>
+            <td style={cell()}>{r.priceNow === null ? '—' : r.priceNow.toFixed(2)}</td>
+            <td style={{ ...cell(), color: colour(r.changePercent ?? 0) }}>{r.changePercent === null ? '—' : pct(r.changePercent)}</td>
+          </tr>
+        ))}
+      </Table>
+      <div style={{ ...muted, marginTop: 10 }}>Price change only: no dividends, and no comparison with an index. A split or bonus after the pick shows as a false fall.</div>
+    </Card>
   );
 }
 
@@ -260,6 +296,8 @@ export default function AiWealthPage() {
           </div>
         </Card>
       ))}
+
+      {tab === 'RECORD' && <PastPicks />}
 
       {tab === 'SIP' && <Calculator />}
 

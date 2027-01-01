@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { LongTermRecord, LongTermRecordSchema } from '../database/schemas/long-term-record.schema';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ScannerDefinition, ScannerDefinitionSchema } from '../database/schemas/scanner-definition.schema';
 import { ScannerRun, ScannerRunSchema } from '../database/schemas/scanner-run.schema';
@@ -20,6 +21,7 @@ import { MarketDataModule } from '../market-data/market-data.module';
       { name: ScannerDefinition.name, schema: ScannerDefinitionSchema },
       { name: ScannerRun.name, schema: ScannerRunSchema },
       { name: Notification.name, schema: NotificationSchema },
+      { name: LongTermRecord.name, schema: LongTermRecordSchema },
     ]),
   ],
   controllers: [ScannersController],

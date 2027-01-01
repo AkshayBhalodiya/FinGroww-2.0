@@ -17,6 +17,7 @@ import {
   ApiSuccessResponse,
   ComeBackScanDto,
   LongTermPicksDto,
+  LongTermRecordDto,
   ApplySetupRequest,
   ApplySetupResponse,
   AssistantConversationDto,
@@ -470,6 +471,9 @@ export class AtpApiClient {
   }
   scanComeBack(): Promise<ApiSuccessResponse<ComeBackScanDto>> {
     return this.request('/api/v1/setups/comeback/scan');
+  }
+  getLongTermRecord(): Promise<ApiSuccessResponse<LongTermRecordDto[]>> {
+    return this.request('/api/v1/scanners/long-term/record');
   }
   getLongTermPicks(): Promise<ApiSuccessResponse<LongTermPicksDto>> {
     return this.request('/api/v1/scanners/long-term');
