@@ -50,7 +50,7 @@ export class OrdersService {
     };
   }
 
-  async submit(userId: string, dto: SubmitBrokerOrderRequest): Promise<BrokerOrderDto> {
+  async submit(userId: string, dto: SubmitBrokerOrderRequest, email?: string): Promise<BrokerOrderDto> {
     if (!dto.explicitConfirmation) {
       throw new BadRequestException({
         code: 'EXPLICIT_CONFIRMATION_REQUIRED',
@@ -88,7 +88,7 @@ export class OrdersService {
       };
     }
 
-    const refused = await this.safety?.refusals(userId, dto);
+    const refused = await this.safety?.refusals(userId, dto, { email });
     if (refused?.reasons.length) {
       await this.auditService.record({
         actorId: userId,

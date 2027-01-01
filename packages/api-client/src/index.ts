@@ -1,4 +1,5 @@
 import type { ReportCardRow,
+  LiveOrderCheckDto,
   LiveStatusDto,
   LiveSafetySettingsDto,
   BrokerOrderDto,
@@ -834,7 +835,7 @@ export class AtpApiClient {
   listActivity(): Promise<ApiSuccessResponse<ActivityItemDto[]>> { return this.request('/api/v1/activity'); }
   getLiveStatus(): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety'); }
   updateLiveSafety(changes: Partial<LiveSafetySettingsDto>): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety', { method: 'PUT', body: JSON.stringify(changes) }); }
-  checkLiveOrder(order: { symbol: string; quantity: number; orderType: 'MARKET' | 'LIMIT'; price?: number }): Promise<ApiSuccessResponse<{ estimatedValue: number | null; reasons: string[] }>> { return this.request('/api/v1/live/preview', { method: 'POST', body: JSON.stringify(order) }); }
+  checkLiveOrder(order: { symbol: string; quantity: number; orderType: 'MARKET' | 'LIMIT'; price?: number }): Promise<ApiSuccessResponse<LiveOrderCheckDto>> { return this.request('/api/v1/live/preview', { method: 'POST', body: JSON.stringify(order) }); }
   listLiveOrders(): Promise<ApiSuccessResponse<BrokerOrderDto[]>> { return this.request('/api/v1/broker-trades'); }
   cancelLiveOrder(id: string): Promise<ApiSuccessResponse<BrokerOrderDto>> { return this.request(`/api/v1/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' }); }
   listBrokers(): Promise<ApiSuccessResponse<BrokerCapabilityDto[]>> {

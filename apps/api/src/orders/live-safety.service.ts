@@ -2,11 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import type { LiveCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
+import type { LiveCheckDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
 import { BrokerConnection, BrokerConnectionDocument } from '../database/schemas/broker-connection.schema';
 import { BrokerOrder, BrokerOrderDocument } from '../database/schemas/broker-order.schema';
 import { LiveSafety, LiveSafetyDocument } from '../database/schemas/live-safety.schema';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
+import { UpstoxService } from '../upstox/upstox.service';
 
 const DEFAULTS: LiveSafetySettingsDto = { killSwitch: false, maxOrderValue: 100000, maxOrdersPerDay: 10, dailyLossLimit: 5000 };
 
@@ -26,6 +27,7 @@ export class LiveSafetyService {
     @InjectModel(BrokerConnection.name) private readonly connectionModel: Model<BrokerConnectionDocument>,
     private readonly config: ConfigService,
     @Inject(MARKET_DATA_PROVIDER) private readonly marketData: MarketDataProvider,
+    private readonly upstox: UpstoxService,
   ) {}
 
   private async settings(userId: string): Promise<LiveSafetySettingsDto> {
@@ -63,8 +65,8 @@ export class LiveSafetyService {
   async refusals(
     userId: string,
     order: { symbol: string; quantity: number; orderType: 'MARKET' | 'LIMIT'; price?: number },
-    now = new Date(),
-  ): Promise<{ estimatedValue: number | null; reasons: string[] }> {
+    { email = '', now = new Date() }: { email?: string; now?: Date } = {},
+  ): Promise<LiveOrderCheckDto> {
     const settings = await this.settings(userId);
     const symbol = order.symbol.toUpperCase().trim();
     const price =
@@ -81,6 +83,15 @@ export class LiveSafetyService {
     }
     const today = await this.orderModel.countDocuments({ userId: new Types.ObjectId(userId), createdAt: { $gte: istDayStart(now) } });
     if (today >= settings.maxOrdersPerDay) reasons.push(`You have already placed ${today} of ${settings.maxOrdersPerDay} live orders today`);
-    return { estimatedValue, reasons };
+
+    const notes: string[] = [];
+    const day = await this.upstox.todayPnl({ sub: userId, email });
+    const todayPnl = day.connected ? day.pnl : null;
+    if (!day.connected) notes.push('Daily loss limit not checked: Upstox is not connected');
+    else if (todayPnl === null) reasons.push("Today's profit and loss could not be read from Upstox, so your daily loss limit cannot be checked");
+    else if (-todayPnl >= settings.dailyLossLimit) {
+      reasons.push(`Today's loss in Upstox is ${rupees(-todayPnl)}, which reaches your daily limit of ${rupees(settings.dailyLossLimit)}`);
+    }
+    return { estimatedValue, todayPnl, reasons, notes };
   }
 }

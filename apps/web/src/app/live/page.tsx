@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BrokerOrderDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
+import { BrokerOrderDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 
@@ -17,7 +17,7 @@ const line = { borderBottom: '1px solid var(--border-subtle)' } as const;
 const LIMITS: Array<[keyof Omit<LiveSafetySettingsDto, 'killSwitch'>, string, string]> = [
   ['maxOrderValue', 'Max value of one order (₹)', 'Larger orders are refused.'],
   ['maxOrdersPerDay', 'Max live orders per day', 'Counts orders placed since midnight IST.'],
-  ['dailyLossLimit', 'Daily loss limit (₹)', 'Saved, but not checked yet: no broker profit and loss is connected.'],
+  ['dailyLossLimit', 'Daily loss limit (₹)', "No new orders once today's P&L in Upstox is down this much. Checked only while Upstox is connected."],
 ];
 
 export default function LivePage() {
@@ -28,7 +28,7 @@ export default function LivePage() {
   const [quantity, setQuantity] = useState(1);
   const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
   const [price, setPrice] = useState('');
-  const [result, setResult] = useState<{ estimatedValue: number | null; reasons: string[] } | null>(null);
+  const [result, setResult] = useState<LiveOrderCheckDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -161,7 +161,9 @@ export default function LivePage() {
             {result && (
               <div style={{ color: result.reasons.length ? 'var(--bearish)' : 'var(--bullish)' }}>
                 {result.estimatedValue !== null && <div style={{ color: 'var(--text-secondary)' }}>Order value about ₹{fmt2(result.estimatedValue)}</div>}
+                {result.todayPnl !== null && <div style={{ color: 'var(--text-secondary)' }}>Today&apos;s P&amp;L in Upstox: {result.todayPnl < 0 ? '−' : ''}₹{fmt2(Math.abs(result.todayPnl))}</div>}
                 {result.reasons.length ? result.reasons.map((r) => <div key={r}>{r}</div>) : 'Within your limits. It would still not be sent: see the checklist.'}
+                {result.notes.map((n) => <div key={n} style={muted}>{n}</div>)}
               </div>
             )}
           </form>

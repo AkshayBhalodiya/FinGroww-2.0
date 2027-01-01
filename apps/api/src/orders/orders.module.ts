@@ -9,12 +9,14 @@ import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { BrokersModule } from '../brokers/brokers.module';
 import { AuthModule } from '../auth/auth.module';
+import { UpstoxModule } from '../upstox/upstox.module';
 
 @Module({
   imports: [
     AuthModule,
     BrokersModule,
     MarketDataModule,
+    UpstoxModule,
     MongooseModule.forFeature([
       { name: BrokerOrder.name, schema: BrokerOrderSchema },
       { name: BrokerConnection.name, schema: BrokerConnectionSchema },

@@ -59,7 +59,7 @@ export class OrdersController {
   @Post('live/preview')
   @ApiOperation({ summary: 'Check an order against the live limits (never saves or sends)' })
   livePreview(@Req() req: { user: AuthenticatedUser }, @Body() dto: LiveCheckOrderDto) {
-    return this.safety.refusals(req.user.sub, dto);
+    return this.safety.refusals(req.user.sub, dto, { email: req.user.email });
   }
 
   @Post('orders/preview')
@@ -71,7 +71,7 @@ export class OrdersController {
   @Post('orders')
   @ApiOperation({ summary: 'Submit broker order (requires explicit confirmation and BROKER_EXECUTION_ENABLED=true)' })
   submit(@Req() req: { user: AuthenticatedUser }, @Body() dto: SubmitOrderDto) {
-    return this.ordersService.submit(req.user.sub, dto);
+    return this.ordersService.submit(req.user.sub, dto, req.user.email);
   }
 
   @Get('orders/:id')

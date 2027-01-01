@@ -53,7 +53,7 @@ export interface UpstoxUser {
   email: string;
 }
 
-/** Read-only: logs in and reads option chains. Nothing here places, changes or reads an order. */
+/** Read-only: logs in, reads option chains and the day's positions. Nothing here places, changes or reads an order. */
 @Injectable()
 export class UpstoxService {
   private readonly logger = new Logger(UpstoxService.name);
@@ -166,6 +166,18 @@ export class UpstoxService {
       return null;
     }
     return (await res.json()) as T;
+  }
+
+  /** The owner's profit or loss for the day. `pnl` is null when connected but Upstox did not give a usable answer. */
+  async todayPnl(user: UpstoxUser): Promise<{ connected: false } | { connected: true; pnl: number | null }> {
+    const token = this.owns(user) ? await this.token() : null;
+    if (!token) return { connected: false };
+    const body = await this.read<{ data?: Array<{ realised?: number; unrealised?: number }> }>('/portfolio/short-term-positions', {}, token.value)
+      .catch(() => null);
+    // Upstox describes `realised` and `unrealised` as the day's P&L of closed and open positions.
+    const parts = body?.data?.flatMap((p) => [p.realised, p.unrealised]);
+    const known = parts?.every((n) => Number.isFinite(n)) ?? false;
+    return { connected: true, pnl: known ? Math.round((parts as number[]).reduce((sum, n) => sum + n, 0) * 100) / 100 : null };
   }
 
   /** Null when not connected or Upstox has nothing, so that the caller uses its other source. */

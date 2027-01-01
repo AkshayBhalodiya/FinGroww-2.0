@@ -3,14 +3,15 @@ import { LiveSafetyService } from './live-safety.service';
 
 const userId = new Types.ObjectId().toString();
 
-function build(settings: Record<string, unknown> | null = null, ordersToday = 0, env: Record<string, string> = {}, connections = 0) {
+function build(settings: Record<string, unknown> | null = null, ordersToday = 0, env: Record<string, string> = {}, connections = 0, day: unknown = { connected: false }) {
   const safety = { findOne: jest.fn().mockResolvedValue(settings), findOneAndUpdate: jest.fn() };
   const orders = { countDocuments: jest.fn().mockResolvedValue(ordersToday) };
   const brokers = { countDocuments: jest.fn().mockResolvedValue(connections) };
   const config = { get: jest.fn((key: string, fallback: string) => env[key] ?? fallback) };
   const market = { getQuote: jest.fn().mockResolvedValue({ price: 1200 }) };
-  const service = new LiveSafetyService(safety as never, orders as never, brokers as never, config as never, market as never);
-  return { service, orders, brokers, market };
+  const upstox = { todayPnl: jest.fn().mockResolvedValue(day) };
+  const service = new LiveSafetyService(safety as never, orders as never, brokers as never, config as never, market as never, upstox as never);
+  return { service, orders, brokers, market, upstox };
 }
 
 const order = { symbol: 'reliance', quantity: 10, orderType: 'LIMIT' as const, price: 1300 };
@@ -48,7 +49,7 @@ describe('LiveSafetyService', () => {
   it('refuses everything while the kill switch is on', async () => {
     const { service } = build({ killSwitch: true, maxOrderValue: 100000, maxOrdersPerDay: 10, dailyLossLimit: 5000 });
 
-    expect(await service.refusals(userId, order)).toEqual({ estimatedValue: 13000, reasons: ['Your kill switch is on'] });
+    expect(await service.refusals(userId, order)).toMatchObject({ estimatedValue: 13000, reasons: ['Your kill switch is on'] });
   });
 
   it('refuses an order above the value limit and past the daily count', async () => {
@@ -65,7 +66,7 @@ describe('LiveSafetyService', () => {
     const result = await service.refusals(userId, { symbol: 'reliance', quantity: 10, orderType: 'MARKET' });
 
     expect(market.getQuote).toHaveBeenCalledWith('RELIANCE');
-    expect(result).toEqual({ estimatedValue: 12000, reasons: [] });
+    expect(result).toMatchObject({ estimatedValue: 12000, reasons: [] });
   });
 
   it('refuses a market order it cannot price', async () => {
@@ -77,10 +78,43 @@ describe('LiveSafetyService', () => {
     expect(reasons).toEqual(['No price for XYZ, so its value cannot be checked']);
   });
 
+  it("refuses new orders once today's loss in Upstox reaches the limit", async () => {
+    const { service, upstox } = build(null, 0, {}, 0, { connected: true, pnl: -5000 });
+
+    const result = await service.refusals(userId, order, { email: 'owner@example.test' });
+
+    expect(upstox.todayPnl).toHaveBeenCalledWith({ sub: userId, email: 'owner@example.test' });
+    expect(result).toMatchObject({ todayPnl: -5000, reasons: ["Today's loss in Upstox is ₹5,000, which reaches your daily limit of ₹5,000"] });
+  });
+
+  it('lets an order through while the loss is under the limit or there is a profit', async () => {
+    for (const pnl of [-4999.99, 8000]) {
+      const { service } = build(null, 0, {}, 0, { connected: true, pnl });
+
+      expect(await service.refusals(userId, order, { email: 'owner@example.test' })).toEqual({ estimatedValue: 13000, todayPnl: pnl, reasons: [], notes: [] });
+    }
+  });
+
+  it('refuses when Upstox is connected but the loss cannot be read', async () => {
+    const { service } = build(null, 0, {}, 0, { connected: true, pnl: null });
+
+    const { reasons } = await service.refusals(userId, order, { email: 'owner@example.test' });
+
+    expect(reasons).toEqual(["Today's profit and loss could not be read from Upstox, so your daily loss limit cannot be checked"]);
+  });
+
+  it('says so when the daily loss limit is not checked', async () => {
+    const { service } = build();
+
+    const result = await service.refusals(userId, order);
+
+    expect(result).toMatchObject({ todayPnl: null, reasons: [], notes: ['Daily loss limit not checked: Upstox is not connected'] });
+  });
+
   it('counts only orders since midnight IST', async () => {
     const { service, orders } = build();
 
-    await service.refusals(userId, order, new Date('2026-06-15T02:00:00Z'));
+    await service.refusals(userId, order, { now: new Date('2026-06-15T02:00:00Z') });
 
     expect(orders.countDocuments).toHaveBeenCalledWith({ userId: new Types.ObjectId(userId), createdAt: { $gte: new Date('2026-06-14T18:30:00Z') } });
   });

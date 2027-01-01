@@ -418,6 +418,16 @@ export interface LiveCheckDto {
   detail?: string;
 }
 
+export interface LiveOrderCheckDto {
+  estimatedValue: number | null;
+  /** The day's profit or loss in Upstox; null when not connected or not readable. */
+  todayPnl: number | null;
+  /** Why the order is refused. */
+  reasons: string[];
+  /** Checks that were not run. */
+  notes: string[];
+}
+
 export interface LiveStatusDto {
   settings: LiveSafetySettingsDto;
   checks: LiveCheckDto[];

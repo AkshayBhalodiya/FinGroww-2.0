@@ -94,6 +94,32 @@ describe('Upstox market data', () => {
     expect(init.headers.Authorization).toBe('Bearer token-abc');
   });
 
+  it("adds up today's profit and loss over the open and closed positions", async () => {
+    const { service } = build();
+    expect(await service.todayPnl(owner)).toEqual({ connected: false });
+    await logIn(service);
+    fetchMock.mockResolvedValueOnce(reply({ data: [{ realised: 0.45, unrealised: 0 }, { realised: 0, unrealised: -1200.5 }] }));
+
+    expect(await service.todayPnl(owner)).toEqual({ connected: true, pnl: -1200.05 });
+
+    expect(fetchMock.mock.calls[1][0]).toContain('/v2/portfolio/short-term-positions');
+    expect(await service.todayPnl({ sub: 'u2', email: 'other@example.test' })).toEqual({ connected: false });
+  });
+
+  it('says the profit and loss is unknown rather than guessing it', async () => {
+    const { service } = build();
+    await logIn(service);
+
+    fetchMock.mockResolvedValueOnce(reply({ data: [{ realised: 100 }] }));
+    expect(await service.todayPnl(owner)).toEqual({ connected: true, pnl: null });
+
+    fetchMock.mockRejectedValueOnce(new Error('timeout'));
+    expect(await service.todayPnl(owner)).toEqual({ connected: true, pnl: null });
+
+    fetchMock.mockResolvedValueOnce(reply({}, false));
+    expect(await service.todayPnl(owner)).toEqual({ connected: true, pnl: null });
+  });
+
   it('gives nothing after the token has expired, been refused or been removed', async () => {
     const { service } = build();
     await logIn(service);
