@@ -250,6 +250,12 @@ export default function PerformancePage() {
             {name === ALL ? 'All strategies' : name}
           </button>
         ))}
+        <span style={{ width: 8 }} />
+        {[null, ...SERVICES].map((name) => (
+          <button key={name ?? ALL} type="button" aria-pressed={service === name} style={chip(service === name)} onClick={() => { setStrategy(ALL); setService(name); }}>
+            {name ?? 'All services'}
+          </button>
+        ))}
         {accounts.length > 0 && (
           <select aria-label="Portfolio" value={selected} onChange={(e) => { setStrategy(ALL); setService(null); void load(e.target.value); }} style={{ ...chip(false), marginLeft: 'auto', backgroundColor: 'var(--bg-elevated)' }}>
             {accounts.length > 1 && <option value={ALL}>All portfolios</option>}
@@ -271,9 +277,9 @@ export default function PerformancePage() {
             <Tile label="Today" value={signed(today.netPnl)} color={tone(today.netPnl)} note={`${today.wins}W / ${today.losses}L`} />
             <Tile label="Last 7 days" value={signed(week.netPnl)} color={tone(week.netPnl)} note={`${week.wins}W / ${week.losses}L`} />
             <Tile label="Win rate" value={`${s.winRate.toFixed(1)}%`} note={`${s.wins}W / ${s.losses}L · streak ${s.streak}`} />
-            <Tile label="Profit factor" value={s.profitFactor === null ? '—' : s.profitFactor.toFixed(2)} note={s.profitFactor === null ? 'No losing trade yet' : 'Won ÷ lost'} />
+            <Tile label="Profit factor" value={s.profitFactor === null ? '—' : s.profitFactor.toFixed(2)} note={s.profitFactor === null ? 'No losing trade yet' : `Won ÷ lost${s.avgWin > 0 && s.avgLoss !== 0 ? ` · average win is ${(s.avgWin / Math.abs(s.avgLoss)).toFixed(2)}× the average loss` : ''}`} />
             <Tile label="Expectancy per trade" value={signed(s.expectancy)} color={tone(s.expectancy)} note={`Avg win ${money(s.avgWin)} · loss ${money(s.avgLoss)}`} />
-            <Tile label="Max drawdown" value={money(s.maxDrawdown)} note={ofBase(s.maxDrawdown)} />
+            <Tile label="Max drawdown" value={money(s.maxDrawdown)} note={[ofBase(s.maxDrawdown), s.maxDrawdown !== 0 ? `net is ${(s.netPnl / Math.abs(s.maxDrawdown)).toFixed(2)}× this` : undefined].filter(Boolean).join(' · ') || undefined} />
             <Tile label="Best trade" value={signed(s.best)} color={tone(s.best)} note={`Worst ${signed(s.worst)}`} />
             <Tile label="Open P&L" value={openPnl ? signed(openPnl.amount) : '—'} color={openPnl ? tone(openPnl.amount) : undefined} note={openPnl ? `${openPnl.positions} held now, before exit charges` : 'Reading prices'} />
             <Tile label="Average R" value={averageR === null ? '—' : `${averageR.toFixed(2)}R`} color={averageR === null ? undefined : tone(averageR)} note={`${withR.length} of ${tradeCount(trades.length)} had a stop at entry`} />
