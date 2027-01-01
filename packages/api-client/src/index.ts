@@ -667,6 +667,14 @@ export class AtpApiClient {
   }): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request('/api/v1/paper/orders', { method: 'POST', body: JSON.stringify(payload) });
   }
+  amendPaperOrder(id: string, change: { quantity: number; requestedPrice: number; stopLoss?: number; targetPrice?: number }): Promise<ApiSuccessResponse<PaperOrderDto>> {
+    return this.request(`/api/v1/paper/orders/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(change) });
+  }
+
+  fillPaperOrderNow(id: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
+    return this.request(`/api/v1/paper/orders/${encodeURIComponent(id)}/fill`, { method: 'POST' });
+  }
+
   cancelPaperOrder(id: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
   }

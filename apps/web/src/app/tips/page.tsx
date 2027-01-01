@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { OptionType, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
+import { WaitingOrders } from '../../components/WaitingOrders';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { ParsedTip, TipActivity, TipLimits, bookAtOf, parseTip, riskBlock, sizeTip, tipScore } from '../../lib/tips';
 import { tradingAccount } from '../../lib/trading-account';
@@ -437,6 +438,8 @@ export default function TipsPage() {
           </Card>
         </div>
       </div>
+
+      {book && <WaitingOrders accountId={book.id} refresh={placed} onChange={() => { setPlaced((n) => n + 1); void loadResults().catch(() => {}); }} />}
 
       <Card title="Inbox" subtitle="Tips you have placed or saved. Pick one to read it again.">
         {inbox.length === 0 ? (

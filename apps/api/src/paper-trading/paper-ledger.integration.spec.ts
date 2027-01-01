@@ -711,6 +711,41 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(await run('percent', { trailPct: 5 }, [120, 116])).toEqual([[114, 100], [114, 100]]);
   });
 
+  it('changes a waiting buy order, or buys it at once at the market price', async () => {
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: 100, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: 100, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Waiting', 10000);
+    const placed = await bot.submitOrder(userId, {
+      accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'LIMIT', quantity: 10, requestedPrice: 90, clientOrderId: 'tip-waiting-000001',
+    });
+    const reserved = async () => (await accountModel.findById(account.id))?.reservedCash ?? 0;
+    const before = await reserved();
+
+    const changed = await bot.amendOrder(userId, placed.id, { quantity: 20, requestedPrice: 95, stopLoss: 85, targetPrice: 120 });
+    expect(changed).toMatchObject({ status: 'PENDING', quantity: 20, requestedPrice: 95, stopLoss: 85, targetPrice: 120 });
+    expect(await reserved()).toBeGreaterThan(before * 2);
+
+    const held = await reserved();
+    await expect(bot.amendOrder(userId, placed.id, { quantity: 500, requestedPrice: 95 })).rejects.toThrow('Insufficient');
+    await expect(bot.amendOrder(userId, placed.id, { quantity: 20, requestedPrice: 95, stopLoss: 96 })).rejects.toThrow('below the order price');
+    await expect(bot.amendOrder(new Types.ObjectId().toString(), placed.id, { quantity: 1, requestedPrice: 95 })).rejects.toThrow('not found');
+    expect(await reserved()).toBe(held);
+
+    const bought = await bot.fillOrderNow(userId, placed.id);
+    expect(bought).toMatchObject({ status: 'FILLED', orderType: 'MARKET', quantity: 20, stopLoss: 85 });
+    expect(bought.fillPrice).toBeGreaterThanOrEqual(100);
+    expect(await reserved()).toBe(0);
+    expect((await bot.listPositions(userId, account.id)).find((p) => p.symbol === 'INFY')?.quantity).toBe(20);
+    await expect(bot.fillOrderNow(userId, placed.id)).rejects.toThrow('no longer waiting');
+  });
+
   it('books part of an index desk position at T1 and T2, then the rest at the target', async () => {
     const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
     const symbol = `NIFTY-${expiry.replace(/-/g, '')}-25300-CE`;

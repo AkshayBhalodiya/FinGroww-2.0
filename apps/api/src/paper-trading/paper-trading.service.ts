@@ -1342,10 +1342,11 @@ export class PaperTradingService {
     }
   }
 
-  private async fillLimitOrder(order: PaperOrderDocument, price: number): Promise<void> {
+  /** atMarket: the owner asked to buy now, so it trades like a market order rather than at the limit. */
+  private async fillLimitOrder(order: PaperOrderDocument, price: number, atMarket = false): Promise<PaperOrderDto | undefined> {
     const userId = order.userId.toString();
     // A limit order never pays slippage: it trades at the market price, which is at or better than the limit.
-    const costs = { ...(await this.userCosts(userId, order.product)), slippagePct: 0 };
+    const costs = { ...(await this.userCosts(userId, order.product)), ...(atMarket ? {} : { slippagePct: 0 }) };
     const fill = this.computeOrderFill(order.side, price, order.quantity, order.symbol, costs);
     const session = await this.accountModel.db.startSession();
     let filled: PaperOrderDocument | null = null;
@@ -1369,12 +1370,14 @@ export class PaperTradingService {
           }
         } else {
           await this.assertDailyRiskAllowed(userId, account._id, order.side, order.symbol, session);
-          if (account.cashBalance + cashDelta < 0) return;
+          // At market the price can be above what was set aside, so the other reservations must stay covered.
+          const others = atMarket ? (account.reservedCash ?? 0) - (order.reservedAmount ?? 0) : 0;
+          if (account.cashBalance - others + cashDelta < 0) return;
         }
 
         filled = (await this.orderModel.findOneAndUpdate(
           { _id: order._id, status: 'PENDING' },
-          { $set: { status: 'FILLED', fillPrice: fill.fillPrice, slippage: 0, charges: fill.charges, reservedAmount: 0, filledAt: new Date() } },
+          { $set: { status: 'FILLED', fillPrice: fill.fillPrice, slippage: fill.slippage, charges: fill.charges, reservedAmount: 0, filledAt: new Date(), ...(atMarket ? { orderType: 'MARKET' } : {}) } },
           { new: true, session },
         )) as PaperOrderDocument | null;
         if (!filled) return;
@@ -1420,8 +1423,87 @@ export class PaperTradingService {
     if (!done) return;
     const dto = this.toOrderDto(done);
     this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
-    this.alert(userId, 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'FILLS');
+    this.alert(userId, atMarket ? 'Waiting order bought' : 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'FILLS');
     if (entryPrice !== undefined) await this.journalSale(userId, dto, entryPrice);
+    return dto;
+  }
+
+  /** The caller's own buy order that is still waiting for its price. */
+  private async waitingBuy(userId: string, orderId: string): Promise<PaperOrderDocument> {
+    const order = Types.ObjectId.isValid(orderId) ? await this.orderModel.findById(orderId) : null;
+    if (!order || order.userId.toString() !== userId) {
+      throw new NotFoundException({ code: 'PAPER_ORDER_NOT_FOUND', message: 'Order not found' });
+    }
+    if (order.status !== 'PENDING' || order.side !== SetupDirection.BUY) {
+      throw new ConflictException({ code: 'PAPER_ORDER_NOT_WAITING', message: 'This order is no longer waiting to buy' });
+    }
+    return order;
+  }
+
+  async fillOrderNow(userId: string, orderId: string): Promise<PaperOrderDto> {
+    const order = await this.waitingBuy(userId, orderId);
+    this.assertMarketOpen();
+    const { price } = await this.assertFreshQuote(order.symbol);
+    const filled = await this.fillLimitOrder(order, round2(price), true);
+    if (!filled) {
+      throw new BadRequestException({ code: 'INSUFFICIENT_VIRTUAL_CASH', message: 'Insufficient available virtual cash, or the order is no longer waiting' });
+    }
+    return filled;
+  }
+
+  /** Replaces the price, quantity, stop and target of a waiting buy. A level left out means none. */
+  async amendOrder(
+    userId: string,
+    orderId: string,
+    change: { quantity: number; requestedPrice: number; stopLoss?: number; targetPrice?: number },
+  ): Promise<PaperOrderDto> {
+    const order = await this.waitingBuy(userId, orderId);
+    const { quantity, requestedPrice, stopLoss, targetPrice } = change;
+    if (stopLoss !== undefined && stopLoss >= requestedPrice) {
+      throw new BadRequestException({ code: 'INVALID_LEVELS', message: 'The stop-loss must be below the order price' });
+    }
+    if (targetPrice !== undefined && targetPrice <= requestedPrice) {
+      throw new BadRequestException({ code: 'INVALID_LEVELS', message: 'The target must be above the order price' });
+    }
+    const costs = await this.userCosts(userId, order.product);
+    const reserve = Math.abs(this.computeOrderFill(order.side, requestedPrice, quantity, order.symbol, costs).cashDelta);
+    const session = await this.accountModel.db.startSession();
+    let amended: PaperOrderDocument | null = null;
+    try {
+      await session.withTransaction(async () => {
+        const account = await this.accountModel.findById(order.accountId, null, { session });
+        const current = await this.orderModel.findById(order._id, null, { session });
+        if (!account || !current || current.status !== 'PENDING') {
+          throw new ConflictException({ code: 'PAPER_ORDER_NOT_WAITING', message: 'This order is no longer waiting to buy' });
+        }
+        const others = (account.reservedCash ?? 0) - (current.reservedAmount ?? 0);
+        if (account.cashBalance - others < reserve) {
+          throw new BadRequestException({ code: 'INSUFFICIENT_VIRTUAL_CASH', message: 'Insufficient available virtual cash for this change' });
+        }
+        const levels = { stopLoss, initialStop: stopLoss, targetPrice, trailTarget: targetPrice };
+        amended = (await this.orderModel.findOneAndUpdate(
+          { _id: order._id, status: 'PENDING' },
+          {
+            $set: { quantity, requestedPrice, reservedAmount: reserve, ...Object.fromEntries(Object.entries(levels).filter(([, v]) => v !== undefined)) },
+            $unset: Object.fromEntries(Object.entries(levels).filter(([, v]) => v === undefined).map(([k]) => [k, 1])),
+          },
+          { new: true, session },
+        )) as PaperOrderDocument | null;
+        const result = await this.accountModel.updateOne(
+          { _id: account._id, version: account.version },
+          { $set: { reservedCash: round2(others + reserve) }, $inc: { version: 1 } },
+          { session },
+        );
+        if (result.matchedCount === 0) {
+          throw new ConflictException({ code: 'PAPER_ACCOUNT_CONCURRENT_UPDATE', message: 'Account changed while the order was being changed; retry' });
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
+    const dto = this.toOrderDto(amended as unknown as PaperOrderDocument);
+    this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
+    return dto;
   }
 
   private async pendingSellQuantity(accountId: Types.ObjectId, symbol: string, session?: ClientSession): Promise<number> {

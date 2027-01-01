@@ -46,6 +46,13 @@ class SubmitPaperOrderDto {
   @IsOptional() @IsNumber() @Min(0.5) @Max(50) trailPct?: number;
 }
 
+class AmendPaperOrderDto {
+  @IsInt() @Min(1) quantity!: number;
+  @IsNumber() @Min(0.05) requestedPrice!: number;
+  @IsOptional() @IsNumber() @Min(0.05) stopLoss?: number;
+  @IsOptional() @IsNumber() @Min(0.05) targetPrice?: number;
+}
+
 class ClosePaperPositionDto {
   @IsString() accountId!: string;
   @IsString() @MinLength(6) idempotencyKey!: string;
@@ -192,6 +199,18 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Submit simulated paper order with slippage and charges' })
   submitOrder(@Req() req: { user: AuthenticatedUser }, @Body() dto: SubmitPaperOrderDto) {
     return this.paperService.submitOrder(req.user.sub, dto);
+  }
+
+  @Patch('orders/:id')
+  @ApiOperation({ summary: 'Change the price, quantity and levels of a waiting simulated buy' })
+  amendOrder(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: AmendPaperOrderDto) {
+    return this.paperService.amendOrder(req.user.sub, id, dto);
+  }
+
+  @Post('orders/:id/fill')
+  @ApiOperation({ summary: 'Buy a waiting simulated order now at the market price' })
+  fillOrderNow(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.fillOrderNow(req.user.sub, id);
   }
 
   @Post('orders/:id/cancel')
