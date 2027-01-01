@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ComeBackDeskSettings, ComeBackIndexDto, ComeBackLeg, ComeBackScanDto, ComeBackSide, SetupDirection } from '@atp/types';
+import { comeBackLegLevels, comeBackSignal, ComeBackDeskSettings, ComeBackIndexDto, ComeBackLeg, ComeBackScanDto, ComeBackSide, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { Approvals } from '../../components/Approvals';
 import { useLiveMarket } from '../../components/AppShell';
@@ -75,6 +75,13 @@ const NUMBERS: Array<['budget' | 'capitalCap' | 'maxSignalsPerDay' | 'dailyLossL
   ['dailyLossLimit', "Stop after today's loss of (₹, 0 = never)"],
 ];
 
+const STRATEGIES: Array<[string, string]> = [['orb', 'Breakout'], ['range', 'Range move']];
+const CONFIRMATIONS: Array<[ComeBackDeskSettings['confirmation'], string]> = [
+  ['TIERED', 'The opening range'],
+  ['DAY', "The previous day's level too"],
+  ['FIVE_DAY', 'The 5-day level too'],
+];
+
 function DeskSettings({ saved, busy, onSave }: { saved: ComeBackDeskSettings; busy: boolean; onSave: (next: ComeBackDeskSettings) => void }) {
   const [draft, setDraft] = useState(saved);
   const field = { ...button, width: 230 };
@@ -106,8 +113,38 @@ function DeskSettings({ saved, busy, onSave }: { saved: ComeBackDeskSettings; bu
             </label>
           ))}
           <label style={check}>
+            <input type="checkbox" checked={draft.expiryDayTrades} onChange={(e) => setDraft({ ...draft, expiryDayTrades: e.target.checked })} />
+            Buy contracts that expire today (higher risk)
+          </label>
+          <label style={check}>
             <input type="checkbox" checked={draft.moveToCost} onChange={(e) => setDraft({ ...draft, moveToCost: e.target.checked })} />
             Move to cost
+          </label>
+        </div>
+        <div style={row}>
+          <span style={muted}>Automatic buying uses</span>
+          {STRATEGIES.map(([key, label]) => (
+            <label key={key} style={check}>
+              <input
+                type="checkbox"
+                checked={draft.strategies.includes(key)}
+                onChange={(e) => setDraft({ ...draft, strategies: e.target.checked ? [...draft.strategies, key] : draft.strategies.filter((s) => s !== key) })}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        <div style={row}>
+          <label style={{ display: 'grid', gap: 4 }}>A breakout must clear
+            <select style={field} value={draft.confirmation} onChange={(e) => setDraft({ ...draft, confirmation: e.target.value as ComeBackDeskSettings['confirmation'] })}>
+              {CONFIRMATIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label style={{ display: 'grid', gap: 4 }}>Stop-loss below price (%)
+            <input type="number" min={5} max={50} step="any" required style={field} value={draft.stopPct} onChange={(e) => setDraft({ ...draft, stopPct: Number(e.target.value) })} />
+          </label>
+          <label style={{ display: 'grid', gap: 4 }}>Target, times the risk
+            <input type="number" min={0.5} max={10} step="any" required style={field} value={draft.targetR} onChange={(e) => setDraft({ ...draft, targetR: Number(e.target.value) })} />
           </label>
         </div>
         <div style={muted}>Move to cost: when one leg is sold at its target, the stop-loss of the other legs that are in profit moves up to their buy price. It also covers buys you place yourself here.</div>
@@ -124,12 +161,13 @@ const strategyFor = (index: ComeBackIndexDto, side: ComeBackSide): Strategy =>
 
 const lotsFor = (leg: ComeBackLeg, lotSize: number, budget: number) => Math.floor(budget / 3 / (leg.ltp * lotSize));
 
-function IndexCard({ index, budget, busy, onBuy }: { index: ComeBackIndexDto; budget: number; busy: boolean; onBuy: (side: ComeBackSide, legs: ComeBackLeg[]) => void }) {
+function IndexCard({ index, desk, budget, busy, onBuy }: { index: ComeBackIndexDto; desk?: ComeBackDeskSettings; budget: number; busy: boolean; onBuy: (side: ComeBackSide, legs: ComeBackLeg[]) => void }) {
   const signalled = index.signals.orb?.side ?? index.signals.range?.side;
   const [picked, setPicked] = useState<ComeBackSide | null>(null);
   const side: ComeBackSide = picked ?? signalled ?? (index.levels && index.spot < index.levels.orbLow ? 'PE' : 'CE');
   const l = index.levels;
-  const legs = index.legs[side];
+  // Stop-loss and target follow the portfolio's settings.
+  const legs = index.legs[side].map((leg) => (desk ? { ...leg, ...comeBackLegLevels(leg.ltp, desk) } : leg));
   const affordable = legs.filter((leg) => lotsFor(leg, index.lotSize, budget) > 0);
   const needed = Math.ceil((3 * Math.max(0, ...legs.map((leg) => leg.ltp)) * index.lotSize) / 1000) * 1000;
   const levels: Array<[string, number | null | undefined]> = [
@@ -363,7 +401,7 @@ export default function ComeBackPage() {
         <>
           {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(420px, 100%), 1fr))', gap: 16 }}>
-            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} budget={budget} busy={busy || !book} onBuy={(side, legs) => void buy(index, side, legs)} />)}
+            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} desk={book?.account.comeBackDesk} budget={budget} busy={busy || !book} onBuy={(side, legs) => void buy(index, side, legs)} />)}
           </div>
           <Card title={`Open positions (${open.length})`} subtitle="Stop-loss and target are watched by the server; all are sold from 15:15 IST">
             <Table columns={[['Contract', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No position from this desk is open.'}>
@@ -441,7 +479,7 @@ export default function ComeBackPage() {
             <li>Breakout: a close above the opening range is a call signal, below it a put signal. Grade A also clears the 5-day level, grade B the previous day's, grade C neither.</li>
             <li>Range move: the day has moved at least 50 points (NIFTY) or 100 (BANKNIFTY), the 5, 10 and 15 minute directions agree, and the last six bars are not sideways (efficiency 0.35 or more, three turns or fewer).</li>
             <li>Three legs: one strike in the money, at the money and one strike out. Each gets a third of the budget, in whole lots.</li>
-            <li>Stop-loss is 15% below the option price; the target is 30% above it. The stop-loss trails.</li>
+            <li>Stop-loss is {book?.account.comeBackDesk?.stopPct ?? 15}% below the option price; the target is {book?.account.comeBackDesk?.targetR ?? 2} times that risk above it. The stop-loss trails.</li>
             <li>No new signal after 14:30 IST. From 15:15 IST the server sells what was bought here and takes no new desk buy. A contract you also bought elsewhere is sold whole.</li>
             <li>{MODE_NOTE[mode]}. An automatic signal is bought once a day for each index, strategy and side, and not while that index has an open desk position.</li>
           </ul>

@@ -106,6 +106,11 @@ class ComeBackDeskDto {
   @IsOptional() @IsInt() @Min(1) @Max(12) maxSignalsPerDay?: number;
   @IsOptional() @IsNumber() @Min(0) dailyLossLimit?: number;
   @IsOptional() @IsBoolean() moveToCost?: boolean;
+  @IsOptional() @IsArray() @IsIn(['orb', 'range'], { each: true }) strategies?: string[];
+  @IsOptional() @IsIn(['TIERED', 'DAY', 'FIVE_DAY']) confirmation?: 'TIERED' | 'DAY' | 'FIVE_DAY';
+  @IsOptional() @IsNumber() @Min(5) @Max(50) stopPct?: number;
+  @IsOptional() @IsNumber() @Min(0.5) @Max(10) targetR?: number;
+  @IsOptional() @IsBoolean() expiryDayTrades?: boolean;
   @IsOptional() @IsArray() @IsIn(['NIFTY', 'BANKNIFTY'], { each: true }) indices?: string[];
 }
 

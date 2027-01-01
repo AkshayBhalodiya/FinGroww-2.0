@@ -207,6 +207,16 @@ export interface ComeBackDeskSettings {
   /** When a leg is sold at its target, the stop of the others in profit moves up to their buy price. */
   moveToCost: boolean;
   indices: string[];
+  /** Which signals automatic buying uses: 'orb' (breakout), 'range' (range move). */
+  strategies: string[];
+  /** A breakout must also clear nothing more (TIERED), the previous day's level (DAY) or the 5-day level (FIVE_DAY). */
+  confirmation: 'TIERED' | 'DAY' | 'FIVE_DAY';
+  /** Stop-loss this percent below the option price. */
+  stopPct: number;
+  /** Target this many times the risk above the option price. */
+  targetR: number;
+  /** False stops automatic buying of a contract on the day it expires. */
+  expiryDayTrades: boolean;
 }
 
 export interface LiveHoldingDto {

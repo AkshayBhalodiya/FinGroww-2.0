@@ -914,7 +914,17 @@ describe('PaperTradingService ledger (replica set)', () => {
     const account = await bot.createAccount(userId, 'Breakout', 500000);
     const buys = () => orderModel.countDocuments({ side: 'BUY', status: 'FILLED' });
 
-    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', budget: 30000, maxSignalsPerDay: 1, moveToCost: true });
+    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', budget: 30000, maxSignalsPerDay: 1, moveToCost: true, stopPct: 20, targetR: 1.5 });
+    // Nothing on the expiry day when that is switched off, or from a strategy that is off.
+    await bot.setComeBackDesk(userId, account.id, { expiryDayTrades: false });
+    indices = [signal({ expiry: '2026-12-31' })];
+    await bot.sweepComeBackDesk(true);
+    await bot.setComeBackDesk(userId, account.id, { expiryDayTrades: true, strategies: ['range'] });
+    indices = [signal()];
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(0);
+    await bot.setComeBackDesk(userId, account.id, { strategies: ['orb', 'range'] });
+    indices = [signal({ live: false })];
     // A model price, then a bar that closed too long ago, are not bought on.
     await bot.sweepComeBackDesk(true);
     indices = [signal({ barTime: '2026-12-31T09:30:00+05:30' })];
@@ -926,7 +936,7 @@ describe('PaperTradingService ledger (replica set)', () => {
     await bot.sweepComeBackDesk(true);
     await bot.sweepComeBackDesk(true);
     const orders = await orderModel.find({ side: 'BUY' }).sort({ createdAt: 1 }).lean();
-    expect(orders.map((o) => [o.symbol, o.quantity, o.stopLoss, o.targetPrice])).toEqual([25250, 25300, 25350].map((k) => [contract(k), 65, 85, 130]));
+    expect(orders.map((o) => [o.symbol, o.quantity, o.stopLoss, o.targetPrice])).toEqual([25250, 25300, 25350].map((k) => [contract(k), 65, 80, 130]));
     expect((await bot.listOrders(userId, account.id)).map((o) => o.source)).toEqual(['ComeBack ORB', 'ComeBack ORB', 'ComeBack ORB']);
 
     // One leg reaches its target: the others, in profit, can no longer lose.
@@ -938,7 +948,7 @@ describe('PaperTradingService ledger (replica set)', () => {
     const stops = await Promise.all([25300, 25350].map(async (k) => (await orderModel.findOne({ side: 'BUY', symbol: contract(k) }))?.stopLoss));
     const cost = (await orderModel.findOne({ side: 'BUY', symbol: contract(25300) }))?.fillPrice;
     expect(cost).toBeGreaterThanOrEqual(100);
-    expect(stops).toEqual([cost, 85]);
+    expect(stops).toEqual([cost, 80]);
 
     // The put side is a second signal of the day.
     indices = [signal({ signals: { orb: { side: 'PE', tier: 'C' }, range: null }, legs: { CE: [], PE: [{ strike: 25300, optionType: 'PE', ltp: 100, stopLoss: 85, target: 130 }] } })];

@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperLimitUseDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, comeBackLegLevels, comeBackSignal, PaperOrderDto, PaperLimitUseDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -212,6 +212,7 @@ function tipSteps(
 
 const COMEBACK_DESK_DEFAULTS: ComeBackDeskSettings = {
   mode: 'MANUAL', budget: 50_000, capitalCap: 0, maxSignalsPerDay: 2, dailyLossLimit: 0, moveToCost: false, indices: ['NIFTY', 'BANKNIFTY'],
+  strategies: ['orb', 'range'], confirmation: 'TIERED', stopPct: 15, targetR: 2, expiryDayTrades: true,
 };
 const comeBackDeskOf = (account: { comeBackDesk?: unknown }): ComeBackDeskSettings => ({ ...COMEBACK_DESK_DEFAULTS, ...((account.comeBackDesk ?? {}) as Partial<ComeBackDeskSettings>) });
 /** One signal of the breakout desk: its strategy, index and side, however many legs were bought. */
@@ -551,11 +552,11 @@ export class PaperTradingService {
     const desk = comeBackDeskOf(account);
     const today = istDayStart(new Date());
     for (const index of indices) {
-      const { orb, range } = index.signals;
-      const signal = orb ? { strategy: 'orb', side: orb.side } : range ? { strategy: 'range', side: range.side } : null;
+      const signal = comeBackSignal(index.signals, desk);
       // A model price, or a bar that closed a while ago, is good enough to look at but not to buy on.
       const age = index.barTime ? Date.now() - new Date(index.barTime).getTime() - 5 * 60_000 : Infinity;
       if (!signal || !index.live || age > COMEBACK_FRESH_MS || !desk.indices.includes(index.underlying)) continue;
+      if (!desk.expiryDayTrades && index.expiry === istDateOf(new Date())) continue;
 
       const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED', side: SetupDirection.BUY });
       const asked = (await this.proposals?.find({ accountId: account._id, createdAt: { $gte: today } })) ?? [];
@@ -582,6 +583,7 @@ export class PaperTradingService {
         if (quantity < 1) continue;
         const cost = investedValue(symbol, quantity, leg.ltp);
         if (desk.capitalCap > 0 && invested + cost > desk.capitalCap) continue;
+        const levels = comeBackLegLevels(leg.ltp, desk);
         try {
           const order = await this.autoBuy(
             userId,
@@ -593,8 +595,8 @@ export class PaperTradingService {
               quantity,
               requestedPrice: leg.ltp,
               clientOrderId: `cb-${signal.strategy}-auto-${symbol}-${istDateOf(new Date())}`,
-              stopLoss: leg.stopLoss,
-              targetPrice: leg.target,
+              stopLoss: levels.stopLoss,
+              targetPrice: levels.target,
               trailingSl: true,
             },
             desk.mode === 'ASK',
