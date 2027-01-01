@@ -60,6 +60,67 @@ function Curve({ points }: { points: ReturnType<typeof stats>['curve'] }) {
   );
 }
 
+/** One colour per service, in a fixed order, so filtering never repaints a line. */
+const SERVICE_COLORS: Record<Service, string> = {
+  'AI - Radar': '#338ced', 'AI - ZTH': '#e76624', 'AI - Wealth': '#00a888', ComeBack: '#d28e05', 'Pasted tip': '#e24d8b', Manual: '#0aac23',
+};
+
+/** Each service's running net result on one scale; a line is flat while other services close trades. */
+function ServiceCurves({ trades }: { trades: PaperClosedTradeDto[] }) {
+  const [at, setAt] = useState<number | null>(null);
+  const ordered = byClose(trades);
+  const lines = SERVICES.filter((name) => ordered.some((t) => serviceOf(t) === name)).map((name) => {
+    let total = 0;
+    return { name, totals: [0, ...ordered.map((t) => (total += serviceOf(t) === name ? t.netPnl : 0))] };
+  });
+  const values = lines.flatMap((l) => l.totals);
+  const min = Math.min(0, ...values);
+  const span = Math.max(1, Math.max(0, ...values) - min);
+  const x = (i: number) => (i / Math.max(1, ordered.length)) * 600;
+  const y = (v: number) => 150 - ((v - min) / span) * 140;
+  const point = at ?? ordered.length;
+  const trade = point > 0 ? ordered[point - 1] : undefined;
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <svg
+        viewBox="-6 0 612 160"
+        style={{ width: '100%', maxHeight: 220 }}
+        role="img"
+        aria-label="Running net result of each service; the By service table holds the same totals"
+        onMouseMove={(e) => {
+          const box = e.currentTarget.getScreenCTM();
+          if (!box) return;
+          const svgX = (e.clientX - box.e) / box.a;
+          setAt(Math.max(0, Math.min(ordered.length, Math.round((svgX / 600) * ordered.length))));
+        }}
+        onMouseLeave={() => setAt(null)}
+      >
+        <rect x="-6" y="0" width="612" height="160" fill="transparent" />
+        <line x1="0" x2="600" y1={y(0)} y2={y(0)} stroke="var(--border-strong)" strokeDasharray="4 4" />
+        {at !== null && <line x1={x(at)} x2={x(at)} y1="0" y2="160" stroke="var(--border-strong)" />}
+        {lines.map((l) => (
+          <g key={l.name}>
+            <polyline fill="none" stroke={SERVICE_COLORS[l.name]} strokeWidth="2" strokeLinejoin="round" points={l.totals.map((v, i) => `${x(i)},${y(v)}`).join(' ')} />
+            <circle cx={x(point)} cy={y(l.totals[point])} r="4" fill={SERVICE_COLORS[l.name]} stroke="var(--bg-surface)" strokeWidth="2" />
+          </g>
+        ))}
+      </svg>
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+        {at === null ? 'Latest totals' : trade ? `After ${when(trade.closedAt)} ${trade.symbol}` : 'Before the first trade'}
+      </div>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.8125rem' }} className="tabular-nums">
+        {lines.map((l) => (
+          <span key={l.name} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span aria-hidden style={{ width: 12, height: 3, borderRadius: 2, backgroundColor: SERVICE_COLORS[l.name] }} />
+            <span style={{ color: 'var(--text-secondary)' }}>{l.name}</span>
+            <span>{signed(l.totals[point])}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Results({ items }: { items: Array<{ key: string; label: string; netPnl: number; note: string }> }) {
   return (
     <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
@@ -90,6 +151,7 @@ export default function PerformancePage() {
   const [period, setPeriod] = useState<Period>('ALL');
   const [strategy, setStrategy] = useState(ALL);
   const [service, setService] = useState<Service | null>(null);
+  const [overlay, setOverlay] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -254,7 +316,11 @@ export default function PerformancePage() {
           ) : (
             <>
               <Card title="Running net P&L" subtitle={`After each of ${s.trades} closed trades; hover a point for details`}>
-                <Curve points={s.curve} />
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <button type="button" aria-pressed={!overlay} style={chip(!overlay)} onClick={() => setOverlay(false)}>All together</button>
+                  <button type="button" aria-pressed={overlay} style={chip(overlay)} onClick={() => setOverlay(true)}>By service</button>
+                </div>
+                {overlay ? <ServiceCurves trades={trades} /> : <Curve points={s.curve} />}
               </Card>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, alignItems: 'start' }}>
                 <Card title="By week" subtitle="Week starting Monday, last 8">
