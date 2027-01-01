@@ -8,6 +8,7 @@ import type { ReportCardRow,
   PaperWaitingDto,
   IndexDeskSettings,
   UpstoxStatusDto,
+  LiveHoldingsDto,
   SentimentDto,
   ZthScanRowDto,
   ComeBackDeskSettings,
@@ -475,6 +476,10 @@ export class AtpApiClient {
   getSentiment(): Promise<ApiSuccessResponse<SentimentDto>> {
     return this.request('/api/v1/sentiment');
   }
+  getUpstoxHoldings(): Promise<ApiSuccessResponse<LiveHoldingsDto>> {
+    return this.request('/api/v1/upstox/holdings');
+  }
+
   getUpstoxStatus(): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
     return this.request('/api/v1/upstox/status');
   }

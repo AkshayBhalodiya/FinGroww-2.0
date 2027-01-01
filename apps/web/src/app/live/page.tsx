@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BrokerOrderDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
+import { BrokerOrderDto, LiveHoldingsDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 
@@ -23,6 +23,7 @@ const LIMITS: Array<[keyof Omit<LiveSafetySettingsDto, 'killSwitch'>, string, st
 export default function LivePage() {
   const [status, setStatus] = useState<LiveStatusDto | null>(null);
   const [orders, setOrders] = useState<BrokerOrderDto[]>([]);
+  const [held, setHeld] = useState<LiveHoldingsDto | null>(null);
   const [limits, setLimits] = useState<LiveSafetySettingsDto | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
   const [quantity, setQuantity] = useState(1);
@@ -45,9 +46,16 @@ export default function LivePage() {
     }
   }, []);
 
+  const loadHeld = useCallback(async () => {
+    setHeld(null);
+    // A failed request reads the same as Upstox not answering; the rest of the page still works.
+    setHeld(await apiClient.getUpstoxHoldings().then((r) => r.data, () => ({ connected: true, holdings: null })));
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadHeld();
+  }, [load, loadHeld]);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -200,6 +208,47 @@ export default function LivePage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </Card>
+
+      <Card title="Live holdings" subtitle="Read from your Upstox account">
+        {!held ? (
+          <div style={muted}>Reading Upstox…</div>
+        ) : !held.connected ? (
+          <div style={muted}>Upstox is not connected. <Link href="/brokers">Connect it under Brokers &amp; Tax</Link> to see what you hold.</div>
+        ) : (
+          <div style={{ display: 'grid', gap: 10 }}>
+            {!held.holdings ? (
+              <div style={{ ...muted, color: 'var(--bearish)' }}>Could not read your holdings from Upstox.</div>
+            ) : held.holdings.length === 0 ? (
+              <div style={muted}>Nothing held at Upstox.</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' }} className="tabular-nums">
+                  <thead>
+                    <tr style={{ ...line, color: 'var(--text-secondary)', textAlign: 'left' }}>
+                      {['Symbol', 'Held as', 'Qty', 'Average', 'Last', 'P&L'].map((c) => <th key={c} style={{ padding: 8, fontWeight: 500 }}>{c}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {held.holdings.map((h) => (
+                      <tr key={`${h.kind}-${h.exchange}-${h.symbol}`} style={line}>
+                        <td style={{ padding: 8, fontWeight: 500 }}>{h.symbol} <span style={muted}>{h.exchange}</span></td>
+                        <td style={{ padding: 8 }}>{h.kind === 'HOLDING' ? 'Holding' : 'Position'}</td>
+                        <td style={{ padding: 8 }}>{h.quantity}{h.t1Quantity > 0 && <span style={muted}> · T1 {h.t1Quantity}</span>}</td>
+                        <td style={{ padding: 8 }}>{h.averagePrice === null ? '—' : `₹${fmt2(h.averagePrice)}`}</td>
+                        <td style={{ padding: 8 }}>{h.lastPrice === null ? '—' : `₹${fmt2(h.lastPrice)}`}</td>
+                        <td style={{ padding: 8, color: (h.pnl ?? 0) < 0 ? 'var(--bearish)' : 'var(--bullish)' }}>
+                          {h.pnl === null ? '—' : `${h.pnl < 0 ? '−' : ''}₹${fmt2(Math.abs(h.pnl))}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <button type="button" style={{ ...button, justifySelf: 'start' }} onClick={() => void loadHeld()}>Refresh</button>
           </div>
         )}
       </Card>

@@ -22,6 +22,12 @@ export class UpstoxController {
     return this.upstox.status(req.user);
   }
 
+  @Get('holdings')
+  @ApiOperation({ summary: 'Holdings and open positions in Upstox (read only)' })
+  holdings(@Req() req: { user: AuthenticatedUser }) {
+    return this.upstox.holdings(req.user);
+  }
+
   @Post('login-url')
   @ApiOperation({ summary: 'Start an Upstox login' })
   async loginUrl(@Req() req: { user: AuthenticatedUser }) {

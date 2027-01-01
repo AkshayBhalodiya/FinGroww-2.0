@@ -120,6 +120,36 @@ describe('Upstox market data', () => {
     expect(await service.todayPnl(owner)).toEqual({ connected: true, pnl: null });
   });
 
+  it('lists the holdings and the positions still open, keeping T1 apart', async () => {
+    const { service } = build();
+    expect(await service.holdings(owner)).toEqual({ connected: false, holdings: null });
+    await logIn(service);
+    fetchMock
+      .mockResolvedValueOnce(reply({ data: [{ trading_symbol: 'YESBANK', exchange: 'NSE', quantity: 36, t1_quantity: 4, average_price: 18.75, last_price: 17.05, pnl: -61.2 }] }))
+      .mockResolvedValueOnce(reply({ data: [
+        { trading_symbol: 'SBIN', exchange: 'NSE', quantity: 0, average_price: null, last_price: 800, pnl: 0.45 },
+        { trading_symbol: 'NIFTY05JAN2725200CE', exchange: 'NFO', quantity: 65, average_price: null, last_price: 120, pnl: 300 },
+      ] }));
+
+    expect(await service.holdings(owner)).toEqual({
+      connected: true,
+      holdings: [
+        { symbol: 'YESBANK', exchange: 'NSE', kind: 'HOLDING', quantity: 36, t1Quantity: 4, averagePrice: 18.75, lastPrice: 17.05, pnl: -61.2 },
+        { symbol: 'NIFTY05JAN2725200CE', exchange: 'NFO', kind: 'POSITION', quantity: 65, t1Quantity: 0, averagePrice: null, lastPrice: 120, pnl: 300 },
+      ],
+    });
+    expect(fetchMock.mock.calls[1][0]).toContain('/v2/portfolio/long-term-holdings');
+    expect(await service.holdings({ sub: 'u2', email: 'other@example.test' })).toEqual({ connected: false, holdings: null });
+  });
+
+  it('does not show half a list when one of the two reads fails', async () => {
+    const { service } = build();
+    await logIn(service);
+    fetchMock.mockResolvedValueOnce(reply({ data: [] })).mockRejectedValueOnce(new Error('timeout'));
+
+    expect(await service.holdings(owner)).toEqual({ connected: true, holdings: null });
+  });
+
   it('gives nothing after the token has expired, been refused or been removed', async () => {
     const { service } = build();
     await logIn(service);

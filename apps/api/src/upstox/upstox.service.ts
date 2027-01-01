@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { randomBytes } from 'crypto';
 import { Model } from 'mongoose';
-import { UpstoxStatusDto } from '@atp/types';
+import { LiveHoldingDto, LiveHoldingsDto, UpstoxStatusDto } from '@atp/types';
 import { UpstoxSession, UpstoxSessionDocument } from '../database/schemas/upstox-session.schema';
 import { decryptSecret, encryptSecret } from '../mfa/mfa-crypto';
 import type { NseLiveChainResult, NseOptionSideData } from '../options/nse-option-chain.provider';
@@ -25,6 +25,27 @@ export function tokenExpiry(now: Date): Date {
   const cut = Math.floor(local / DAY_MS) * DAY_MS + 3.5 * 3_600_000;
   return new Date((local < cut ? cut : cut + DAY_MS) - IST_MS);
 }
+
+interface UpstoxHeld {
+  trading_symbol: string;
+  exchange: string;
+  quantity: number;
+  t1_quantity?: number;
+  average_price?: number | null;
+  last_price?: number | null;
+  pnl?: number | null;
+}
+
+const heldAs = (kind: LiveHoldingDto['kind']) => (row: UpstoxHeld): LiveHoldingDto => ({
+  symbol: row.trading_symbol,
+  exchange: row.exchange,
+  kind,
+  quantity: row.quantity,
+  t1Quantity: row.t1_quantity ?? 0,
+  averagePrice: row.average_price ?? null,
+  lastPrice: row.last_price ?? null,
+  pnl: row.pnl ?? null,
+});
 
 interface UpstoxSide {
   market_data?: { ltp?: number; oi?: number; prev_oi?: number; volume?: number; close_price?: number; bid_price?: number; ask_price?: number };
@@ -53,7 +74,7 @@ export interface UpstoxUser {
   email: string;
 }
 
-/** Read-only: logs in, reads option chains and the day's positions. Nothing here places, changes or reads an order. */
+/** Read-only: logs in, reads option chains, holdings and positions. Nothing here places, changes or reads an order. */
 @Injectable()
 export class UpstoxService {
   private readonly logger = new Logger(UpstoxService.name);
@@ -178,6 +199,19 @@ export class UpstoxService {
     const parts = body?.data?.flatMap((p) => [p.realised, p.unrealised]);
     const known = parts?.every((n) => Number.isFinite(n)) ?? false;
     return { connected: true, pnl: known ? Math.round((parts as number[]).reduce((sum, n) => sum + n, 0) * 100) / 100 : null };
+  }
+
+  /** What the owner holds in Upstox. `holdings` is null when not connected or either list could not be read. */
+  async holdings(user: UpstoxUser): Promise<LiveHoldingsDto> {
+    const token = this.owns(user) ? await this.token() : null;
+    if (!token) return { connected: false, holdings: null };
+    const list = (path: string) => this.read<{ data?: UpstoxHeld[] }>(path, {}, token.value).then((body) => body?.data).catch(() => undefined);
+    const held = await list('/portfolio/long-term-holdings');
+    const positions = await list('/portfolio/short-term-positions');
+    if (!held || !positions) return { connected: true, holdings: null };
+    // A position closed today stays in Upstox's list with quantity 0.
+    const open = positions.filter((p) => p.quantity !== 0);
+    return { connected: true, holdings: [...held.map(heldAs('HOLDING')), ...open.map(heldAs('POSITION'))] };
   }
 
   /** Null when not connected or Upstox has nothing, so that the caller uses its other source. */

@@ -197,6 +197,24 @@ export interface ComeBackDeskSettings {
   indices: string[];
 }
 
+export interface LiveHoldingDto {
+  symbol: string;
+  exchange: string;
+  kind: 'HOLDING' | 'POSITION';
+  quantity: number;
+  /** Bought but not yet delivered; Upstox does not say whether `quantity` includes it. */
+  t1Quantity: number;
+  averagePrice: number | null;
+  lastPrice: number | null;
+  pnl: number | null;
+}
+
+export interface LiveHoldingsDto {
+  connected: boolean;
+  /** Null when not connected or Upstox could not be read. */
+  holdings: LiveHoldingDto[] | null;
+}
+
 export interface UpstoxStatusDto {
   /** The app keys, redirect address and owner are set on the server. */
   configured: boolean;
