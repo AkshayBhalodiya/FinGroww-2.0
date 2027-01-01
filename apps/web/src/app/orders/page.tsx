@@ -276,7 +276,7 @@ export default function OrdersPage() {
               );
             })}
           </Table>
-          <div style={{ marginTop: 12, fontSize: '0.8125rem' }}><Link href="/holdings">Sell or review positions in Holdings</Link></div>
+          <div style={{ marginTop: 12, fontSize: '0.8125rem' }}><Link href="/holdings" style={{ color: '#60a5fa' }}>Sell or review positions in Holdings</Link></div>
         </Card>
       )}
 

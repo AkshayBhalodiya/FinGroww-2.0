@@ -207,3 +207,4 @@ export interface ChannelStatusDto {
 export * from './strategies';
 export * from './contract-search';
 export * from './contract-stats';
+export * from './tips';

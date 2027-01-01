@@ -6,7 +6,7 @@ import { PAPER_INDICES, OptionType, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { WaitingOrders } from '../../components/WaitingOrders';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
-import { ParsedTip, TipActivity, TipLimits, bookAtOf, parseTip, riskBlock, sizeTip, tipScore } from '../../lib/tips';
+import { ParsedTip, TipActivity, TipLimits, bookAtOf, parseTip, riskBlock, sizeTip, tipScore, tipSellQuantity } from '../../lib/tips';
 import { tradingAccount } from '../../lib/trading-account';
 
 interface InboxItem {
@@ -227,7 +227,8 @@ export default function TipsPage() {
   }
 
   const found = lookup && !('problem' in lookup) ? lookup : null;
-  const buying = tip?.side !== 'SELL';
+  const moving = tip?.side === 'MOVE_STOP';
+  const buying = !tip || tip.side === 'BUY';
   // A resting order is offered for shares and index options.
   const restable = Boolean(tip && found && buying && (!tip.strike || (PAPER_INDICES as readonly string[]).includes(tip.symbol)));
   const stopAllowed = restable && tip!.trigger && tip!.entry !== undefined && tip!.entry > found!.price;
@@ -236,17 +237,39 @@ export default function TipsPage() {
   const useLimit = limitAllowed && atTipPrice;
   const price = found ? (useLimit || useStop ? tip!.entry! : found.price) : 0;
   const noStop = buying && settings.requireStop && !(Number(stop) > 0);
-  const wanted = !found ? 0 : !buying ? found.held : settings.sizing === 'FIXED' ? Math.floor(settings.fixed) * found.lotSize : sizeTip(settings.amount, price, found.lotSize);
+  const wanted = !found || moving ? 0 : !buying ? tipSellQuantity(found.held, tip?.sellPct ?? 100, found.lotSize) : settings.sizing === 'FIXED' ? Math.floor(settings.fixed) * found.lotSize : sizeTip(settings.amount, price, found.lotSize);
   const limited = found && tip && buying ? riskBlock(settings, tip, found.symbol, price, found.activity) : null;
   const refused = noStop ? 'This tip has no stop-loss. Enter one, or turn the rule off in the settings.' : limited;
   const quantity = refused ? 0 : wanted;
-  const blocker = !found ? null : refused ? refused : quantity > 0 ? null : buying
+  const blocker = !found ? null : moving ? (found.held > 0 ? null : 'Nothing held in this symbol, so there is no stop-loss to move.') : refused ? refused : quantity > 0 ? null : buying
     ? settings.sizing === 'FIXED' ? 'Set how many to buy in the settings.' : `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
-    : 'Nothing held in this symbol to sell.';
+    : found.held > 0 ? `${tip?.sellPct}% of ${found.held} is less than one lot, so no part can be sold.` : 'Nothing held in this symbol to sell.';
   // Part sales work on a market buy; a waiting order is sold whole.
   const bookAt = buying && !useLimit && !useStop && tip ? bookAtOf(settings.book, tip.targets, stepping).filter((s) => s.price < Number(target)) : [];
   const sales = bookAt.filter((s) => s.pct > 0);
   const protectedBuy = buying && Number(stop) > 0;
+
+  async function moveStop() {
+    if (!tip?.stopLoss || !found) return;
+    setPlacing(true);
+    setMessage(null);
+    try {
+      // The target stays as it was; the levels endpoint clears whatever it is not given.
+      const orders = (await apiClient.listPaperOrders(found.accountId)).data;
+      const lastBuy = orders
+        .filter((o) => o.symbol === found.symbol && o.side === SetupDirection.BUY && o.status === 'FILLED')
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .pop();
+      await apiClient.setPaperLevels(found.accountId, found.symbol, tip.stopLoss, lastBuy?.targetPrice ?? null);
+      const summary = `Stop-loss of ${found.symbol} moved to ₹${fmt2(tip.stopLoss)}`;
+      setMessage(summary);
+      remember(summary);
+    } catch (err) {
+      setMessage(`Error: ${(err as Error).message}`);
+    } finally {
+      setPlacing(false);
+    }
+  }
 
   async function place() {
     if (!tip || !found || quantity <= 0) return;
@@ -303,15 +326,15 @@ export default function TipsPage() {
           <div style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }}>
             <textarea aria-label="Tip text" rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. BUY RELIANCE above 1340 SL 1315 TGT 1365/1390" style={{ ...field, height: 'auto', padding: 12 }} />
 
-            {text.trim() && !tip && <div style={muted}>No BUY or SELL with a symbol was found in this text.</div>}
+            {text.trim() && !tip && <div style={muted}>No buy, sale or new stop-loss with a symbol was found in this text.</div>}
 
             {tip && (
               <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border-subtle)', display: 'grid', gap: 8 }} className="tabular-nums">
                 <div style={{ fontWeight: 500 }}>
-                  {tip.side} {tip.symbol} {tip.strike ? `${tip.strike} ${tip.optionType}` : 'shares'}{tip.expiry ? ` · expiry ${tip.expiry}` : ''}
+                  {moving ? 'MOVE STOP-LOSS' : tip.side} {tip.sellPct !== undefined && tip.sellPct < 100 ? `${tip.sellPct}% ` : ''}{tip.symbol} {tip.strike ? `${tip.strike} ${tip.optionType}` : 'shares'}{tip.expiry ? ` · expiry ${tip.expiry}` : ''}
                 </div>
                 <div style={{ color: 'var(--text-secondary)' }}>
-                  Tip price {tip.entry === undefined ? 'not given' : `${tip.trigger ? 'above ' : ''}₹${fmt2(tip.entry)}`} · targets {tip.targets.join(' / ') || '—'}
+                  {moving ? `New stop-loss ₹${fmt2(tip.stopLoss!)}; the target is kept` : <>Tip price {tip.entry === undefined ? 'not given' : `${tip.trigger ? 'above ' : ''}₹${fmt2(tip.entry)}`} · targets {tip.targets.join(' / ') || '—'}</>}
                 </div>
                 {!lookup && <div style={muted}>Reading the live price…</div>}
                 {lookup && 'problem' in lookup && <div style={{ color: 'var(--bearish)' }}>{lookup.problem}</div>}
@@ -319,7 +342,7 @@ export default function TipsPage() {
                   <>
                     <div>
                       Price now <strong>₹{fmt2(found.price)}</strong>
-                      {buying ? ` · ${quantity} units, about ₹${fmt2(quantity * price)}` : ` · you hold ${found.held}`} · in {found.accountName}
+                      {buying ? ` · ${quantity} units, about ₹${fmt2(quantity * price)}` : ` · you hold ${found.held}${!moving && quantity > 0 ? `, selling ${quantity}` : ''}`} · in {found.accountName}
                     </div>
                     {tip.trigger && tip.entry !== undefined && found.price < tip.entry && !useStop && (
                       <div style={{ color: 'var(--bearish)' }}>The price has not reached ₹{fmt2(tip.entry)} yet. Placing now buys before the tip says to.</div>
@@ -359,7 +382,11 @@ export default function TipsPage() {
             {message && <div style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border-strong)' }}>{message}</div>}
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" style={button} disabled={placing || quantity <= 0} onClick={() => void place()}>{placing ? 'Placing…' : 'Place paper order'}</button>
+              {moving ? (
+                <button type="button" style={button} disabled={placing || !found || found.held <= 0} onClick={() => void moveStop()}>{placing ? 'Saving…' : 'Move stop-loss'}</button>
+              ) : (
+                <button type="button" style={button} disabled={placing || quantity <= 0} onClick={() => void place()}>{placing ? 'Placing…' : 'Place paper order'}</button>
+              )}
               <button type="button" style={button} disabled={!tip} onClick={() => { remember('Saved, not traded'); setText(''); }}>Save without trading</button>
             </div>
 
