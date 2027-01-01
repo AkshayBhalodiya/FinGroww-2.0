@@ -433,6 +433,12 @@ export default function SymbolChartPage() {
                     <span style={{ color: r.score > 0 ? 'var(--bullish)' : r.score < 0 ? 'var(--bearish)' : 'var(--text-secondary)' }}>{r.score > 0 ? '+' : ''}{r.score}</span>
                   </div>
                 ))}
+                <div style={{ color: 'var(--text-secondary)' }}>
+                  <strong style={{ fontWeight: 500, color: readings.volatility.level === 'WIDE' ? 'var(--warning)' : 'var(--text-primary)' }}>
+                    {readings.volatility.level === 'QUIET' ? 'Quieter than usual' : readings.volatility.level === 'WIDE' ? 'Wider than usual' : 'Usual range'}
+                  </strong>{' '}
+                  · ATR ₹{readings.volatility.atr.toLocaleString('en-IN')} ({readings.volatility.atrPct}% a bar)
+                </div>
                 {plan && (
                   <div style={{ display: 'grid', gap: 6 }}>
                     <div style={{ fontWeight: 500 }}>{plan.side === 'BUY' ? 'Buy' : 'Sell'} plan from these bars</div>

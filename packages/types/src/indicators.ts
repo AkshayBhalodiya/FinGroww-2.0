@@ -113,6 +113,8 @@ export interface ChartReadings {
   bias: 'BULL' | 'BEAR' | 'NEUTRAL';
   /** Readings leaning the same way as the bias. */
   agree: number;
+  /** The last 14 bars' average true range, and how it compares with that of all the bars given. Not scored. */
+  volatility: { atr: number; atrPct: number; level: 'QUIET' | 'NORMAL' | 'WIDE' };
   stop: number | null;
   target: number | null;
 }
@@ -126,11 +128,11 @@ export function chartReadings(bars: IndicatorBar[]): ChartReadings | null {
   const closes = bars.map((b) => b.close);
   const end = bars.length - 1;
   const last = closes[end];
-  const recent = bars.slice(-14);
-  const range = recent.reduce((total, b, i) => {
-    const previous = closes[end - recent.length + i];
-    return total + Math.max(b.high - b.low, Math.abs(b.high - previous), Math.abs(b.low - previous));
-  }, 0) / recent.length;
+  const trueRanges = bars.slice(1).map((b, i) => Math.max(b.high - b.low, Math.abs(b.high - closes[i]), Math.abs(b.low - closes[i])));
+  const mean = (values: number[]) => values.reduce((total, v) => total + v, 0) / values.length;
+  const range = mean(trueRanges.slice(-14));
+  const usual = mean(trueRanges);
+  const against = usual > 0 ? range / usual : 1;
 
   const fast = ema(closes, 9)[end]!;
   const slow = ema(closes, 21)[end]!;
@@ -175,6 +177,7 @@ export function chartReadings(bars: IndicatorBar[]): ChartReadings | null {
     score,
     bias,
     agree: side === 0 ? 0 : readings.filter((r) => Math.sign(r.score) === side).length,
+    volatility: { atr: cents(range), atrPct: cents((range / last) * 100), level: against < 0.75 ? 'QUIET' : against > 1.25 ? 'WIDE' : 'NORMAL' },
     stop: side === 0 ? null : cents(last - side * 1.5 * range),
     target: side === 0 ? null : cents(last + side * 3 * range),
   };

@@ -88,6 +88,19 @@ describe('chart readings', () => {
     expect(read).toMatchObject({ bias: 'NEUTRAL', score: 0, stop: null, target: null });
   });
 
+  it('says how wide the last 14 bars are against all the bars shown', () => {
+    // Forty bars with one width, then fourteen with another.
+    const widths = (before: number, after: number) =>
+      series(Array(54).fill(100)).map((b, i) => {
+        const half = i < 40 ? before : after;
+        return { ...b, high: 100 + half, low: 100 - half };
+      });
+
+    expect(chartReadings(widths(1, 1))!.volatility).toEqual({ atr: 2, atrPct: 2, level: 'NORMAL' });
+    expect(chartReadings(widths(2, 0.5))!.volatility).toMatchObject({ atr: 1, level: 'QUIET' });
+    expect(chartReadings(widths(0.5, 2))!.volatility).toMatchObject({ atr: 4, level: 'WIDE' });
+  });
+
   it('needs 35 bars', () => {
     expect(chartReadings(rising.slice(0, 34))).toBeNull();
   });
