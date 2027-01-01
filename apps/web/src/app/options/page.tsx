@@ -10,6 +10,8 @@ import { apiClient } from '../../lib/api';
 import { parseChainFilter } from '../../lib/contracts';
 import { StrategyBuilder } from '../../components/StrategyBuilder';
 import { tradingAccount } from '../../lib/trading-account';
+import { OrderCost } from '../../components/OrderCost';
+import { marketOrder, orderPrices, OrderTypeFields } from '../../components/OrderType';
 
 /** Shown until the full list arrives from the server. */
 const INDEX_UNDERLYINGS = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY'];
@@ -30,6 +32,16 @@ interface QuickTradeTarget {
   optionType: OptionType;
   side: SetupDirection;
   ltp: number;
+}
+
+/** Premium move since the previous close, under the price; nothing when the chain does not give it. */
+function DayChange({ percent }: { percent?: number }) {
+  if (percent === undefined) return null;
+  return (
+    <div style={{ fontSize: '0.6875rem', color: percent < 0 ? 'var(--bearish)' : 'var(--bullish)' }}>
+      {percent > 0 ? '+' : ''}{percent.toFixed(2)}%
+    </div>
+  );
 }
 
 export default function OptionsPage() {
@@ -119,9 +131,13 @@ export default function OptionsPage() {
 
   const lotSize = chain?.lotSize ?? (underlying === 'NIFTY' ? 65 : underlying === 'BANKNIFTY' ? 30 : underlying === 'FINNIFTY' ? 60 : 1);
 
+  const [terms, setTerms] = useState(marketOrder);
+  const prices = tradeModal ? orderPrices(terms, tradeModal.ltp) : null;
+
   /** Opens the ticket with a suggested stop-loss and target for a buy; both can be changed or cleared. */
   function openTicket(t: QuickTradeTarget) {
     setLots(1);
+    setTerms(marketOrder);
     setStop(String(Math.max(0.5, Math.round(t.ltp * 0.7 * 100) / 100)));
     setTarget(String(Math.round(t.ltp * 1.45 * 100) / 100));
     setOrderError(null);
@@ -129,7 +145,7 @@ export default function OptionsPage() {
   }
 
   async function onPlaceQuickOrder() {
-    if (!tradeModal || !chain) return;
+    if (!tradeModal || !chain || !prices) return;
     setPlacingOrder(true);
     setOrderError(null);
     setOrderStatus(null);
@@ -143,16 +159,15 @@ export default function OptionsPage() {
         accountId: account.id,
         symbol: contractSym,
         side: tradeModal.side,
-        orderType: 'MARKET',
+        ...prices,
         quantity: qty,
-        requestedPrice: tradeModal.ltp,
         stopLoss: buying && Number(stop) > 0 ? Number(stop) : undefined,
         targetPrice: buying && Number(target) > 0 ? Number(target) : undefined,
         trailingSl: buying && Number(stop) > 0,
         product,
         clientOrderId: `oc-${contractSym}-${Date.now()}`,
       });
-      setOrderStatus(`Paper order ${res.data.status}: ${tradeModal.side} ${contractSym} x${qty} @ ₹${fmt2(res.data.fillPrice ?? tradeModal.ltp)} in ${account.name}.`);
+      setOrderStatus(`Paper order ${res.data.status}: ${tradeModal.side} ${contractSym} x${qty} @ ₹${fmt2(res.data.fillPrice ?? prices.requestedPrice)} in ${account.name}.`);
       setTradeModal(null);
     } catch (err) {
       setOrderError((err as Error).message);
@@ -426,6 +441,7 @@ export default function OptionsPage() {
                                 ₹{fmt2(row.ce.ltp)}
                               </button>
                             ) : '—'}
+                            <DayChange percent={row.ce?.changePercent} />
                             {row.ce && isLiveChain(chain?.source) && (
                               <Link
                                 href={`/chart/option?contract=${chain.underlying}-${chain.expiry.slice(0, 10).replace(/-/g, '')}-${row.strike}-CE`}
@@ -496,6 +512,7 @@ export default function OptionsPage() {
                                 ₹{fmt2(row.pe.ltp)}
                               </button>
                             ) : '—'}
+                            <DayChange percent={row.pe?.changePercent} />
                             {row.pe && isLiveChain(chain?.source) && (
                               <Link
                                 href={`/chart/option?contract=${chain.underlying}-${chain.expiry.slice(0, 10).replace(/-/g, '')}-${row.strike}-PE`}
@@ -549,7 +566,7 @@ export default function OptionsPage() {
             padding: 16,
           }}
         >
-          <div style={{ width: '100%', maxWidth: 420 }}>
+          <div style={{ width: '100%', maxWidth: 420, maxHeight: '100%', overflowY: 'auto' }}>
             <Card
               title={`${tradeModal.side} ${chain.underlying} ${tradeModal.strike} ${tradeModal.optionType}`}
               subtitle={`Exp ${chain.expiry} · Lot ${lotSize} · Live NSE Paper Order`}
@@ -566,8 +583,12 @@ export default function OptionsPage() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Est. Value</span>
-                    <span style={{ fontWeight: 500 }}>₹{fmt2(tradeModal.ltp * lots * lotSize)}</span>
+                    <span style={{ fontWeight: 500 }}>{prices ? `₹${fmt2(prices.requestedPrice * lots * lotSize)}` : '—'}</span>
                   </div>
+                </div>
+
+                <div style={{ fontSize: '0.8125rem' }}>
+                  <OrderTypeFields value={terms} onChange={setTerms} />
                 </div>
 
                 <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
@@ -607,12 +628,18 @@ export default function OptionsPage() {
                   </div>
                 )}
 
+                {prices && (
+                  <div style={{ fontSize: '0.8125rem' }} className="tabular-nums">
+                    <OrderCost symbol={`${chain.underlying}-${chain.expiry.slice(0, 10).replace(/-/g, '')}-${tradeModal.strike}-${tradeModal.optionType}`} quantity={lots * lotSize} price={prices.requestedPrice} product={product} />
+                  </div>
+                )}
+
                 {orderError && <div style={{ color: 'var(--bearish)', fontSize: '0.8125rem' }}>{orderError}</div>}
 
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
                     type="button"
-                    disabled={placingOrder}
+                    disabled={placingOrder || !prices}
                     onClick={() => void onPlaceQuickOrder()}
                     style={{
                       height: 36,
