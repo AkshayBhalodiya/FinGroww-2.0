@@ -132,8 +132,8 @@ export function costRates(symbol: string): { slippage: number; charge: number } 
 }
 
 /** Cash tied up by a position at cost: futures block margin, everything else is paid in full. */
-export function investedValue(symbol: string, quantity: number, averagePrice: number): number {
-  const rate = parseContract(symbol)?.kind === 'FUTURE' ? FUTURE_MARGIN_RATE : 1;
+export function investedValue(symbol: string, quantity: number, averagePrice: number, marginRate = FUTURE_MARGIN_RATE): number {
+  const rate = parseContract(symbol)?.kind === 'FUTURE' ? marginRate : 1;
   return Math.round(quantity * averagePrice * rate * 100) / 100;
 }
 

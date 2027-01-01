@@ -9,7 +9,7 @@ import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.sc
 import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
 import { PaperTradingService } from './paper-trading.service';
 import { reconcileAccount, round2 } from './paper-fill';
-import { expiryDates } from './derivatives';
+import { expiryDates, INDEX_CONTRACTS } from './derivatives';
 
 jest.setTimeout(180_000);
 
@@ -73,6 +73,44 @@ describe('PaperTradingService ledger (replica set)', () => {
       clientOrderId,
     });
   }
+
+  it('releases exactly the futures margin it blocked, even after the margin setting changes', async () => {
+    let price = 1000;
+    let futureMarginPct = 20;
+    const trader = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 100000, maxOpenPositions: 5 }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { findOne: jest.fn(async () => ({ futureMarginPct })) } as never,
+    );
+    const lot = INDEX_CONTRACTS.NIFTY.lotSize;
+    const symbol = `NIFTY-${expiryDates('NIFTY', 'FUTURE', new Date())[0].replace(/-/g, '')}-FUT`;
+    const account = await newAccount(100000);
+    const order = { accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET' as const, quantity: lot, requestedPrice: 1000 };
+    const cash = async () => (await readAccount(account.id))!;
+
+    const first = await trader.submitOrder(userId, { ...order, clientOrderId: 'margin-000001' });
+    expect((await cash()).cashBalance).toBeCloseTo(100000 - first.fillPrice! * lot * 0.2 - first.charges, 1);
+
+    futureMarginPct = 10;
+    price = 890;
+    const second = await trader.submitOrder(userId, { ...order, requestedPrice: 890, clientOrderId: 'margin-000002' });
+    const rates = (await orderModel.find({}).sort({ createdAt: 1 })).map((o) => o.marginRate);
+    expect(rates).toEqual([0.2, 0.1]);
+    const held = (await trader.listPositions(userId, account.id))[0];
+    expect(held.marginRate).toBeGreaterThan(0.1);
+    expect(held.marginRate).toBeLessThan(0.2);
+
+    const sale = await trader.closePosition(userId, account.id, symbol, 'margin-close-1');
+    const charges = first.charges + second.charges + sale.charges;
+    const gross = (sale.fillPrice! - held.averagePrice) * 2 * lot;
+    const after = await cash();
+    expect(after.cashBalance).toBeCloseTo(100000 - charges + gross, 0);
+    expect(after.reservedCash).toBe(0);
+  });
 
   it('with a volume limit, a market buy fills only its share and an exit still fills in full', async () => {
     const limited = new PaperTradingService(

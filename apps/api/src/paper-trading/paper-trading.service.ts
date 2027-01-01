@@ -119,6 +119,8 @@ interface OrderCosts {
   brokeragePerOrder?: number;
   intradayBrokerage?: number;
   slippagePct?: number;
+  /** Share of a future's value that is blocked; unset uses the built-in rate. */
+  marginRate?: number;
   dpCharge?: number;
   product?: 'NRML' | 'MIS';
 }
@@ -557,7 +559,7 @@ export class PaperTradingService {
       const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && deskSymbols.has(p.symbol));
       if (held.some((p) => parseContract(p.symbol)?.underlying === index.underlying)) continue;
 
-      let invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+      let invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
       const bought: string[] = [];
       for (const leg of index.legs[signal.side]) {
         const symbol = `${index.underlying}-${index.expiry.replace(/-/g, '')}-${leg.strike}-${signal.side}`;
@@ -652,7 +654,7 @@ export class PaperTradingService {
       const quantity = lots * c.lotSize;
       if (quantity < 1) continue;
       if (desk.capitalFloor > 0 && (await this.getOwnedAccount(userId, accountId)).cashBalance - investedValue(symbol, quantity, c.ltp) < desk.capitalFloor) continue;
-      const invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+      const invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
       if (desk.capitalCap > 0 && invested + investedValue(symbol, quantity, c.ltp) > desk.capitalCap) continue;
 
       try {
@@ -710,8 +712,8 @@ export class PaperTradingService {
     const latest = new Map(orders.map((o) => [o.symbol, o.clientOrderId]));
     const used = (await this.listPositions(userId, request.accountId))
       .filter((p) => p.quantity > 0 && /^(zth-|cb-(orb|range)-)?auto-/.test(latest.get(p.symbol) ?? ''))
-      .reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
-    if (used + investedValue(request.symbol, request.quantity, request.requestedPrice) > cap) {
+      .reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
+    if (used + investedValue(request.symbol, request.quantity, request.requestedPrice, (await this.userCosts(userId)).marginRate) > cap) {
       throw new ConflictException({ code: 'PAPER_AUTO_CAPITAL_CAP', message: `Over the auto-trade capital cap of ₹${cap}` });
     }
   }
@@ -844,7 +846,7 @@ export class PaperTradingService {
     const plan = planEntry({
       ltp,
       setup: { ...setup, entryZone: { min: ltp, max: ltp } },
-      equity: account.cashBalance + open.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0),
+      equity: account.cashBalance + open.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0),
       availableCash: account.cashBalance - (account.reservedCash ?? 0),
       riskPercent: settings.riskPerTradePercent || 1,
       sizing: account.autoSizing ?? 'BALANCE',
@@ -918,7 +920,7 @@ export class PaperTradingService {
         if (p.quantity <= 0 || (!parseContract(p.symbol) && !stockOptRe.test(p.symbol))) return p;
         const quote = await this.quote(p.symbol).catch(() => null);
         if (!quote) return p;
-        const invested = investedValue(p.symbol, p.quantity, p.averagePrice);
+        const invested = investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate);
         const marketValue = round2(invested + (quote.price - p.averagePrice) * p.quantity);
         return { ...p, lastPrice: quote.price, marketValue };
       }),
@@ -975,6 +977,7 @@ export class PaperTradingService {
       intradayBrokerage: pref?.intradayBrokerage,
       slippagePct: pref?.slippagePct,
       dpCharge: pref?.dpCharge,
+      marginRate: pref?.futureMarginPct ? pref.futureMarginPct / 100 : undefined,
       product: product ?? pref?.defaultProduct,
     };
   }
@@ -999,7 +1002,7 @@ export class PaperTradingService {
     const brokerage = (intraday ? costs.intradayBrokerage : undefined) ?? costs.brokeragePerOrder ?? 20;
     const charges = round2(brokerage + dpCharge + turnover * rates.charge); // brokerage + DP + simulated STT/exchange/GST
     // A future blocks margin instead of its full value; a SELL is settled against the average cost in placeOrder.
-    const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * FUTURE_MARGIN_RATE) : turnover;
+    const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * (costs.marginRate ?? FUTURE_MARGIN_RATE)) : turnover;
     const cashDelta = side === SetupDirection.BUY ? round2(-(value + charges)) : round2(value - charges);
     return { slippage, fillPrice, charges, cashDelta };
   }
@@ -1089,12 +1092,16 @@ export class PaperTradingService {
 
     if (payload.side === SetupDirection.BUY) await this.assertWithinOrderLimit(userId, executionRefPrice * quantity);
 
+    const costs = await this.userCosts(userId, product);
+    // Kept on a futures buy, so that a later change of the setting never changes what the position releases.
+    const marginRate =
+      payload.side === SetupDirection.BUY && parseContract(normalizedSymbol)?.kind === 'FUTURE' ? (costs.marginRate ?? FUTURE_MARGIN_RATE) : undefined;
     const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
       payload.side,
       executionRefPrice,
       quantity,
       normalizedSymbol,
-      await this.userCosts(userId, product),
+      costs,
     );
 
     const availableCash = round2(account.cashBalance - (account.reservedCash ?? 0));
@@ -1105,7 +1112,7 @@ export class PaperTradingService {
       });
     }
 
-    const order = await this.placeOrder(userId, account, { ...payload, product, quantity, requestedQuantity }, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
+    const order = await this.placeOrder(userId, account, { ...payload, product, quantity, requestedQuantity, marginRate }, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
     if (entryPrice !== undefined && order.status === 'FILLED') await this.journalSale(userId, order, entryPrice);
     return order;
   }
@@ -1172,7 +1179,7 @@ export class PaperTradingService {
   private async placeOrder(
     userId: string,
     account: PaperAccountDocument,
-    payload: Parameters<PaperTradingService['submitOrder']>[1] & { requestedQuantity?: number },
+    payload: Parameters<PaperTradingService['submitOrder']>[1] & { requestedQuantity?: number; marginRate?: number },
     normalizedSymbol: string,
     fill: { fillPrice: number; slippage: number; charges: number; cashDelta: number },
   ): Promise<PaperOrderDto> {
@@ -1196,7 +1203,7 @@ export class PaperTradingService {
           const held = position?.quantity ?? 0;
           if (position && parseContract(normalizedSymbol)?.kind === 'FUTURE') {
             cashDelta = round2(
-              investedValue(normalizedSymbol, payload.quantity, position.averagePrice) +
+              investedValue(normalizedSymbol, payload.quantity, position.averagePrice, position.marginRate) +
                 (fill.fillPrice - position.averagePrice) * payload.quantity -
                 fill.charges,
             );
@@ -1243,6 +1250,7 @@ export class PaperTradingService {
               booking: isMarket ? bookingSteps(fresh, payload, normalizedSymbol, fill.fillPrice) : undefined,
               product: payload.product,
               requestedQuantity: payload.requestedQuantity,
+              marginRate: payload.marginRate,
               exitReason: payload.exitReason,
               labStrategy: payload.labStrategy,
               entryReason: payload.entryReason,
@@ -1394,7 +1402,7 @@ export class PaperTradingService {
           entryPrice = position.averagePrice;
           if (parseContract(order.symbol)?.kind === 'FUTURE') {
             cashDelta = round2(
-              investedValue(order.symbol, order.quantity, position.averagePrice) +
+              investedValue(order.symbol, order.quantity, position.averagePrice, position.marginRate) +
                 (fill.fillPrice - position.averagePrice) * order.quantity -
                 fill.charges,
             );
@@ -2062,7 +2070,7 @@ export class PaperTradingService {
     }
     const openPositions = positions.filter((p) => p.quantity > 0);
     const openSymbols = new Set(openPositions.map((p) => p.symbol.toUpperCase()));
-    const invested = openPositions.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+    const invested = openPositions.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
     const usedOrderIds = new Set(fills.map((o) => o.clientOrderId));
     const dayStart = istDayStart(new Date()).getTime();
     const soldToday = new Set(
@@ -2333,7 +2341,7 @@ export class PaperTradingService {
           price: quote.price,
           stopLoss: kind === 'OPTION' ? quote.price * (1 - OPTION_STOP) : setup.stopLoss + basis,
           target: kind === 'OPTION' ? quote.price * (1 + OPTION_TARGET) : (setup.targets[0] ?? 0) + basis,
-          equity: account.cashBalance + positions.reduce((t, p) => t + investedValue(p.symbol, p.quantity, p.averagePrice), 0),
+          equity: account.cashBalance + positions.reduce((t, p) => t + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0),
           availableCash: account.cashBalance - (account.reservedCash ?? 0),
           riskPercent: riskSettings.riskPerTradePercent || 1,
           sizing: account.autoSizing ?? 'BALANCE',
@@ -2422,6 +2430,7 @@ export class PaperTradingService {
         exitReason: o.exitReason,
         stopLoss: o.stopLoss,
         initialStop: o.initialStop,
+        marginRate: o.marginRate,
         targetPrice: o.targetPrice,
         origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
         strategy:
@@ -2464,20 +2473,24 @@ export class PaperTradingService {
     const tradedAt = (o: PaperOrderDocument) => (o.filledAt ?? (o as unknown as { createdAt?: Date }).createdAt)?.getTime() ?? 0;
     orders.sort((a, b) => tradedAt(a) - tradedAt(b));
 
-    const map = new Map<string, { qty: number; totalCost: number; realizedPnl: number; product?: 'NRML' | 'MIS' }>();
+    const map = new Map<string, { qty: number; totalCost: number; margin: number; realizedPnl: number; product?: 'NRML' | 'MIS' }>();
     for (const o of orders) {
-      const pos = map.get(o.symbol) ?? { qty: 0, totalCost: 0, realizedPnl: 0 };
+      const pos = map.get(o.symbol) ?? { qty: 0, totalCost: 0, margin: 0, realizedPnl: 0 };
       const price = o.fillPrice ?? o.requestedPrice;
       if (o.side === SetupDirection.BUY) {
         // Buys of one symbol merge into one position; the latest buy names its product.
         pos.product = o.product ?? pos.product;
         pos.qty += o.quantity;
         pos.totalCost = round2(pos.totalCost + price * o.quantity);
+        pos.margin += price * o.quantity * (o.marginRate ?? FUTURE_MARGIN_RATE);
       } else {
         const avg = pos.qty > 0 ? pos.totalCost / pos.qty : price;
         pos.realizedPnl = round2(pos.realizedPnl + (price - avg) * o.quantity);
+        // A sale takes margin off at the position's average rate.
+        const rate = pos.totalCost > 0 ? pos.margin / pos.totalCost : 0;
         pos.qty -= o.quantity;
         pos.totalCost = round2(Math.max(0, pos.qty * avg));
+        pos.margin = pos.totalCost * rate;
       }
       map.set(o.symbol, pos);
     }
@@ -2490,6 +2503,7 @@ export class PaperTradingService {
         averagePrice: p.qty !== 0 ? round2(p.totalCost / Math.abs(p.qty)) : 0,
         realizedPnl: p.realizedPnl,
         product: p.product,
+        ...(parseContract(symbol)?.kind === 'FUTURE' && p.totalCost > 0 ? { marginRate: p.margin / p.totalCost } : {}),
       }));
   }
 }

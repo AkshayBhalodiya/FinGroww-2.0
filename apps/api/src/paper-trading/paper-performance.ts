@@ -1,5 +1,5 @@
 import type { PaperClosedTradeDto, PaperPerformanceDto, PaperPerformanceGroupDto, PaperPerformanceSummaryDto } from '@atp/types';
-import { investedValue } from './derivatives';
+import { FUTURE_MARGIN_RATE, investedValue } from './derivatives';
 
 /** One filled paper order, oldest first. */
 export interface PerformanceFill {
@@ -16,6 +16,8 @@ export interface PerformanceFill {
   targetPrice?: number;
   /** Stop given with the order, before any trailing or edit. */
   initialStop?: number;
+  /** Share of a future's value blocked for this buy. */
+  marginRate?: number;
 }
 
 /** A sell matched against the average cost of the position it reduced. */
@@ -24,6 +26,8 @@ type ClosedTrade = PaperClosedTradeDto;
 interface OpenPosition {
   quantity: number;
   cost: number;
+  /** What the buys blocked, before charges; only differs from cost for a future. */
+  margin: number;
   buyCharges: number;
   origin: string;
   strategy: string;
@@ -59,9 +63,10 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
     if (fill.side === 'BUY') {
       const origin = fill.origin === 'AUTO' ? 'Auto-trade' : 'Manual';
       // Adding to a position keeps the label of the order that opened it.
-      const position = held ?? { quantity: 0, cost: 0, buyCharges: 0, risk: 0, origin, strategy: fill.strategy ?? origin, openedAt: fill.filledAt };
+      const position = held ?? { quantity: 0, cost: 0, margin: 0, buyCharges: 0, risk: 0, origin, strategy: fill.strategy ?? origin, openedAt: fill.filledAt };
       position.quantity += fill.quantity;
       position.cost += fill.price * fill.quantity;
+      position.margin += fill.price * fill.quantity * (fill.marginRate ?? FUTURE_MARGIN_RATE);
       position.buyCharges += fill.charges;
       position.risk =
         position.risk !== undefined && fill.initialStop && fill.initialStop < fill.price
@@ -85,7 +90,7 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
       quantity,
       entryPrice: round2(entryPrice),
       exitPrice: fill.price,
-      invested: investedValue(fill.symbol, quantity, entryPrice),
+      invested: investedValue(fill.symbol, quantity, entryPrice, held.margin / held.cost),
       grossPnl: round2(fill.price * quantity - cost),
       openedAt: held.openedAt,
       netPnl: round2(fill.price * quantity - cost - charges),

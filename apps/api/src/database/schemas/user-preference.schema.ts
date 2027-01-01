@@ -63,6 +63,10 @@ export class UserPreference {
   @Prop()
   intradaySquareOff?: string;
 
+  /** Percent of an index future's value blocked as margin; unset uses the built-in 15. */
+  @Prop({ min: 10, max: 100 })
+  futureMarginPct?: number;
+
   /** Cash for a new paper account when the caller names no amount. */
   @Prop({ min: 1000, max: 1000000000 })
   startingCash?: number;

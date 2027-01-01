@@ -15,6 +15,7 @@ export default function SettingsPage() {
   const [soundChime, setSoundChime] = useState(true);
   const [afterHours, setAfterHours] = useState(false);
   const [maxOrder, setMaxOrder] = useState('');
+  const [futureMargin, setFutureMargin] = useState('');
   const [squareOff, setSquareOff] = useState('');
   // Empty string means "use the built-in rate".
   const [brokerage, setBrokerage] = useState('');
@@ -40,6 +41,7 @@ export default function SettingsPage() {
         setSoundChime(data.soundEnabled);
         setAfterHours(data.afterHoursOrders);
         setMaxOrder(data.maxOrderValue?.toString() ?? '');
+        setFutureMargin(data.futureMarginPct?.toString() ?? '');
         setSquareOff(data.intradaySquareOff ?? '');
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
@@ -62,6 +64,7 @@ export default function SettingsPage() {
         soundEnabled: soundChime,
         afterHoursOrders: afterHours,
         maxOrderValue: maxOrder.trim() === '' ? null : Number(maxOrder),
+        futureMarginPct: futureMargin.trim() === '' ? null : Number(futureMargin),
         intradaySquareOff: squareOff === '' ? null : squareOff,
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
@@ -158,6 +161,7 @@ export default function SettingsPage() {
               ["Max share of today's volume per order (%)", volumeShare, setVolumeShare, 'no limit', 100, 0.01],
               ['Depository charge per share sale (₹)', dpCharge, setDpCharge, '0', 100, 0.01],
               ['Largest paper buy order (₹, at least 1,000)', maxOrder, setMaxOrder, 'no limit', 1000000000, 1],
+              ['Margin for index futures (%, 10 to 100)', futureMargin, setFutureMargin, '15', 100, 1],
               ['Cash for a new paper portfolio (₹)', startingCash, setStartingCash, '100000', 1000000000, 1000],
             ] as const).map(([label, value, set, placeholder, max, step]) => (
               <label key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>

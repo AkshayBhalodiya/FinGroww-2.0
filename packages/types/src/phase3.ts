@@ -74,6 +74,8 @@ export interface PaperPositionDto {
   quantity: number;
   averagePrice: number;
   realizedPnl: number;
+  /** Share of the value blocked, for an open future. */
+  marginRate?: number;
   /** Server price and value, sent for open option and future positions. */
   lastPrice?: number;
   marketValue?: number;

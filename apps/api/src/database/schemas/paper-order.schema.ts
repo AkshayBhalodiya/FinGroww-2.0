@@ -36,6 +36,10 @@ export class PaperOrder {
   @Prop({ default: 0 })
   slippage!: number;
 
+  /** Share of the value blocked by a futures buy; unset on older orders means the built-in rate. */
+  @Prop()
+  marginRate?: number;
+
   @Prop({ default: 0 })
   charges!: number;
 
