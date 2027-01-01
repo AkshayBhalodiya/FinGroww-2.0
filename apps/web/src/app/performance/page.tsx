@@ -5,7 +5,7 @@ import type { PaperAccountDto, PaperClosedTradeDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 import { downloadTable } from '../../lib/download';
-import { Period, byClose, byEntryHour, byWeek, groupTrades, inPeriod, stats } from '../../lib/performance';
+import { Period, SERVICES, Service, byClose, byEntryHour, byWeek, groupTrades, inPeriod, serviceCapital, serviceOf, stats } from '../../lib/performance';
 
 const ALL = 'ALL';
 const PERIODS: Array<[Period, string]> = [['TODAY', 'Today'], ['7D', '7 days'], ['30D', '30 days'], ['ALL', 'All time']];
@@ -89,6 +89,7 @@ export default function PerformancePage() {
   const [openPnl, setOpenPnl] = useState<{ amount: number; positions: number } | null>(null);
   const [period, setPeriod] = useState<Period>('ALL');
   const [strategy, setStrategy] = useState(ALL);
+  const [service, setService] = useState<Service | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -123,14 +124,31 @@ export default function PerformancePage() {
   const cash = chosen.reduce((total, a) => total + a.cashBalance, 0);
   const ofBase = (n: number) => (base > 0 ? `${((n / base) * 100).toFixed(2)}% of starting cash` : undefined);
 
-  const strategies = [...new Set(all.map((t) => t.strategy))].sort();
-  const mine = all.filter((t) => strategy === ALL || t.strategy === strategy);
+  const ofService = all.filter((t) => service === null || serviceOf(t) === service);
+  const strategies = [...new Set(ofService.map((t) => t.strategy))].sort();
+  const mine = ofService.filter((t) => strategy === ALL || t.strategy === strategy);
+  // Every service is listed, so one with no trades yet shows as such.
+  const services = SERVICES.map((name) => {
+    const list = all.filter((t) => serviceOf(t) === name);
+    const shown = stats(inPeriod(list, period));
+    const capital = serviceCapital(name, chosen);
+    const rated = inPeriod(list, period).filter((t) => t.rMultiple !== undefined);
+    return {
+      name,
+      capital,
+      today: stats(inPeriod(list, 'TODAY')).netPnl,
+      week: stats(inPeriod(list, '7D')).netPnl,
+      shown,
+      roi: capital.amount > 0 ? (shown.netPnl / capital.amount) * 100 : 0,
+      averageR: rated.length ? rated.reduce((total, t) => total + t.rMultiple!, 0) / rated.length : null,
+    };
+  });
   const trades = inPeriod(mine, period);
   const s = stats(trades);
   const today = stats(inPeriod(mine, 'TODAY'));
   const week = stats(inPeriod(mine, '7D'));
   // The strategy table always shows every strategy, so one can be picked from it.
-  const matrix = groupTrades(inPeriod(all, period), 'strategy');
+  const matrix = groupTrades(inPeriod(ofService, period), 'strategy');
   const withR = trades.filter((t) => t.rMultiple !== undefined);
   const averageR = withR.length ? withR.reduce((total, t) => total + t.rMultiple!, 0) / withR.length : null;
   const ranked = [...trades].sort((a, b) => b.netPnl - a.netPnl);
@@ -171,7 +189,7 @@ export default function PerformancePage() {
           </button>
         ))}
         {accounts.length > 0 && (
-          <select aria-label="Portfolio" value={selected} onChange={(e) => { setStrategy(ALL); void load(e.target.value); }} style={{ ...chip(false), marginLeft: 'auto', backgroundColor: 'var(--bg-elevated)' }}>
+          <select aria-label="Portfolio" value={selected} onChange={(e) => { setStrategy(ALL); setService(null); void load(e.target.value); }} style={{ ...chip(false), marginLeft: 'auto', backgroundColor: 'var(--bg-elevated)' }}>
             {accounts.length > 1 && <option value={ALL}>All portfolios</option>}
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
@@ -199,6 +217,37 @@ export default function PerformancePage() {
             <Tile label="Average R" value={averageR === null ? '—' : `${averageR.toFixed(2)}R`} color={averageR === null ? undefined : tone(averageR)} note={`${withR.length} of ${tradeCount(trades.length)} had a stop at entry`} />
             <Tile label="Winners held" value={held(s.holdWinMinutes)} note={`Losers held ${held(s.holdLossMinutes)}`} />
           </div>
+
+          <Card title="By service" subtitle="Return is on the desk's capital cap where one is set, else on starting cash. Pick a service to filter the page.">
+            <div style={{ overflowX: 'auto' }}>
+              <table style={table} className="tabular-nums">
+                <thead>
+                  <tr style={headRow}>
+                    <th style={th(false)}>Service</th><th style={th()}>Capital</th><th style={th()}>Today</th><th style={th()}>7 days</th>
+                    <th style={th()}>Net P&L</th><th style={th()}>Return</th><th style={th()}>W / L</th><th style={th()}>Win %</th><th style={th()}>Profit factor</th><th style={th()}>Average R</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {services.map((g) => (
+                    <tr key={g.name} style={{ ...bodyRow, backgroundColor: service === g.name ? 'var(--bg-elevated)' : 'transparent' }}>
+                      <td style={td(false)}>
+                        <button type="button" aria-pressed={service === g.name} onClick={() => { setStrategy(ALL); setService(service === g.name ? null : g.name); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-primary)', fontWeight: 500, cursor: 'pointer' }}>{g.name}</button>
+                      </td>
+                      <td style={td()}>{money(g.capital.amount)}{g.capital.capped && <span style={{ color: 'var(--text-muted)' }}> cap</span>}</td>
+                      <td style={{ ...td(), color: tone(g.today) }}>{signed(g.today)}</td>
+                      <td style={{ ...td(), color: tone(g.week) }}>{signed(g.week)}</td>
+                      <td style={{ ...td(), color: tone(g.shown.netPnl), fontWeight: 500 }}>{signed(g.shown.netPnl)}</td>
+                      <td style={{ ...td(), color: tone(g.shown.netPnl) }}>{g.roi.toFixed(2)}%</td>
+                      <td style={td()}>{g.shown.wins} / {g.shown.losses}</td>
+                      <td style={td()}>{g.shown.trades ? `${g.shown.winRate.toFixed(1)}%` : '—'}</td>
+                      <td style={td()}>{g.shown.profitFactor === null ? '—' : g.shown.profitFactor.toFixed(2)}</td>
+                      <td style={td()}>{g.averageR === null ? '—' : `${g.averageR.toFixed(2)}R`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
 
           {trades.length === 0 ? (
             <Card title="Closed trades">{none}</Card>

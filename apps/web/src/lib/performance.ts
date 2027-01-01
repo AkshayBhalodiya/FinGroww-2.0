@@ -1,4 +1,4 @@
-import type { PaperClosedTradeDto } from '@atp/types';
+import type { PaperAccountDto, PaperClosedTradeDto } from '@atp/types';
 
 export type Period = 'TODAY' | '7D' | '30D' | 'ALL';
 
@@ -104,6 +104,29 @@ export function byWeek(trades: PaperClosedTradeDto[]) {
     weeks.set(week, entry);
   }
   return [...weeks.values()];
+}
+
+/** The part of the app a trade was bought by. */
+export const SERVICES = ['AI - Radar', 'AI - ZTH', 'AI - Wealth', 'ComeBack', 'Pasted tip', 'Manual'] as const;
+export type Service = (typeof SERVICES)[number];
+
+export function serviceOf(trade: Pick<PaperClosedTradeDto, 'strategy'>): Service {
+  const { strategy } = trade;
+  if (strategy === 'AI - ZTH' || strategy === 'AI - Wealth' || strategy === 'Pasted tip') return strategy;
+  if (strategy.startsWith('ComeBack')) return 'ComeBack';
+  // A trade with no strategy of its own is named Manual or Auto-trade; every other name comes from the scanner or the lab.
+  return strategy === 'Manual' ? 'Manual' : 'AI - Radar';
+}
+
+/** The money a service is measured against: the desk's own cap where one is set, else the starting cash. */
+export function serviceCapital(service: Service, accounts: PaperAccountDto[]): { amount: number; capped: boolean } {
+  let capped = false;
+  const amount = accounts.reduce((total, a) => {
+    const cap = service === 'AI - ZTH' ? a.indexDesk?.capitalCap : service === 'ComeBack' ? a.comeBackDesk?.capitalCap : 0;
+    if (cap) capped = true;
+    return total + (cap || a.initialBalance);
+  }, 0);
+  return { amount, capped };
 }
 
 export function groupTrades(trades: PaperClosedTradeDto[], key: 'strategy' | 'exit' | 'instrument') {
