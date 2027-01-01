@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BrokerOrderDto, InstrumentItem, LiveHoldingsDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
+import { BrokerOrderDto, InstrumentItem, LiveHoldingsDto, LiveOrderCheckDto, LiveStatusDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
+import { LiveControls } from '../../components/LiveControls';
 import { apiClient } from '../../lib/api';
 
 const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -16,17 +17,10 @@ const field = { height: 34, padding: '0 10px', borderRadius: 6, border: '1px sol
 const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
 const line = { borderBottom: '1px solid var(--border-subtle)' } as const;
 
-const LIMITS: Array<[keyof Omit<LiveSafetySettingsDto, 'killSwitch'>, string, string]> = [
-  ['maxOrderValue', 'Max value of one order (₹)', 'Larger orders are refused.'],
-  ['maxOrdersPerDay', 'Max live orders per day', 'Counts orders placed since midnight IST.'],
-  ['dailyLossLimit', 'Daily loss limit (₹)', "No new orders once today's P&L in Upstox is down this much. Checked only while Upstox is connected."],
-];
-
 export default function LivePage() {
   const [status, setStatus] = useState<LiveStatusDto | null>(null);
   const [orders, setOrders] = useState<BrokerOrderDto[]>([]);
   const [held, setHeld] = useState<LiveHoldingsDto | null>(null);
-  const [limits, setLimits] = useState<LiveSafetySettingsDto | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
   const [quantity, setQuantity] = useState(1);
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY');
@@ -35,14 +29,12 @@ export default function LivePage() {
   const [price, setPrice] = useState('');
   const [result, setResult] = useState<LiveOrderCheckDto | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const [state, placed] = await Promise.all([apiClient.getLiveStatus(), apiClient.listLiveOrders()]);
       setStatus(state.data);
-      setLimits((current) => current ?? state.data.settings);
       setOrders(placed.data);
       setError(null);
     } catch (err) {
@@ -73,7 +65,6 @@ export default function LivePage() {
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
-    setNote(null);
     try {
       await action();
       await load();
@@ -84,8 +75,7 @@ export default function LivePage() {
     }
   }
 
-  if (!status || !limits) return error ? <ErrorState message={error} /> : <LoadingState label="Loading live trading" />;
-  const killed = status.settings.killSwitch;
+  if (!status) return error ? <ErrorState message={error} /> : <LoadingState label="Loading live trading" />;
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 20 }}>
@@ -118,43 +108,7 @@ export default function LivePage() {
           </div>
         </Card>
 
-        <Card title="Kill switch" subtitle="Refuses every new live order until you turn it off">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.875rem', fontWeight: 500, color: killed ? 'var(--bearish)' : 'var(--text-secondary)' }}>{killed ? 'On: live orders are stopped' : 'Off'}</span>
-            <button
-              type="button"
-              disabled={busy}
-              style={{ ...button, color: killed ? 'var(--text-primary)' : 'var(--bearish)' }}
-              onClick={() => void run(() => apiClient.updateLiveSafety({ killSwitch: !killed }))}
-            >
-              {killed ? 'Turn kill switch off' : 'Stop all live trading'}
-            </button>
-          </div>
-        </Card>
-
-        <Card title="Your limits">
-          <form
-            style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              const { maxOrderValue, maxOrdersPerDay, dailyLossLimit } = limits;
-              void run(async () => {
-                await apiClient.updateLiveSafety({ maxOrderValue, maxOrdersPerDay, dailyLossLimit });
-                setNote('Limits saved.');
-              });
-            }}
-          >
-            {LIMITS.map(([key, label, help]) => (
-              <label key={key} style={{ display: 'grid', gap: 4 }}>
-                {label}
-                <input type="number" required min={1} step={1} value={limits[key] || ''} onChange={(e) => setLimits({ ...limits, [key]: Number(e.target.value) })} style={field} />
-                <span style={{ ...muted, fontSize: '0.75rem' }}>{help}</span>
-              </label>
-            ))}
-            <button type="submit" disabled={busy} style={{ ...button, justifySelf: 'start' }}>Save limits</button>
-            {note && <div style={{ color: 'var(--text-secondary)' }}>{note}</div>}
-          </form>
-        </Card>
+        <LiveControls onChange={() => void load()} />
 
         <Card title="Check an order" subtitle="Runs your limits. Nothing is saved or sent.">
           <form

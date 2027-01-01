@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Card } from '../../components/ui/Primitives';
-import { AlertChannels } from '../../components/AlertChannels';
+import { AlertSettings } from '../../components/AlertSettings';
+import { LiveControls } from '../../components/LiveControls';
 import { apiClient } from '../../lib/api';
 
 type SettingsTab = 'CONNECTIONS' | 'TRADING' | 'TIPS' | 'ALERTS' | 'LIVE' | 'ACCOUNT';
@@ -12,7 +13,6 @@ export default function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('CONNECTIONS');
   const [defaultProduct, setDefaultProduct] = useState<'NRML' | 'MIS'>('NRML');
   const [confirmBeforePlace, setConfirmBeforePlace] = useState(true);
-  const [soundChime, setSoundChime] = useState(true);
   const [afterHours, setAfterHours] = useState(false);
   const [maxOrder, setMaxOrder] = useState('');
   const [chargesModel, setChargesModel] = useState<'FLAT' | 'ITEMISED'>('FLAT');
@@ -43,7 +43,6 @@ export default function SettingsPage() {
       .then(({ data }) => {
         setDefaultProduct(data.defaultProduct);
         setConfirmBeforePlace(data.confirmBeforeOrder);
-        setSoundChime(data.soundEnabled);
         setAfterHours(data.afterHoursOrders);
         setCloseOnShortfall(Boolean(data.closeOnShortfall));
         setMaxOrder(data.maxOrderValue?.toString() ?? '');
@@ -64,6 +63,16 @@ export default function SettingsPage() {
       .catch(() => setPrefsError('Could not load your preferences. Sign in and reload the page.'));
   }, []);
 
+  /** Puts the charges, limits and margin fields back to the built-in values. Nothing is saved until Save. */
+  function resetToDefaults() {
+    setAfterHours(false);
+    setCloseOnShortfall(false);
+    setChargesModel('FLAT');
+    setSquareOff('');
+    for (const set of [setBrokerage, setIntradayBrokerage, setDeliveryPct, setIntradayPct, setSlippage, setOptionSlippage, setVolumeShare, setDpCharge, setMaxOrder, setFutureMargin, setStartingCash]) set('');
+    setSavedNote('Defaults filled in. Press Save Preferences to keep them.');
+  }
+
   async function onSavePrefs() {
     setSavedNote(null);
     setPrefsError(null);
@@ -71,7 +80,6 @@ export default function SettingsPage() {
       await apiClient.updatePreferences({
         defaultProduct,
         confirmBeforeOrder: confirmBeforePlace,
-        soundEnabled: soundChime,
         afterHoursOrders: afterHours,
         closeOnShortfall,
         maxOrderValue: maxOrder.trim() === '' ? null : Number(maxOrder),
@@ -143,8 +151,6 @@ export default function SettingsPage() {
               <Link href="/brokers" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Open Brokers &amp; Tax</Link>
             </div>
           </Card>
-
-          <AlertChannels />
         </div>
       )}
 
@@ -214,6 +220,9 @@ export default function SettingsPage() {
             <button type="button" onClick={onSavePrefs} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
               Save Preferences
             </button>
+            <button type="button" onClick={resetToDefaults} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'transparent', color: 'var(--text-primary)', justifySelf: 'start' }}>
+              Reset to defaults
+            </button>
           </div>
         </Card>
       )}
@@ -227,30 +236,29 @@ export default function SettingsPage() {
       )}
 
       {tab === 'ALERTS' && (
-        <Card title="Alert Channels & Sound" subtitle="Telegram, push and chime">
-          <div style={{ display: 'grid', gap: 12, maxWidth: 420, fontSize: '0.8125rem' }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Notification Sound Chime</span>
-              <input type="checkbox" checked={soundChime} onChange={(e) => setSoundChime(e.target.checked)} />
-            </label>
-            <button type="button" onClick={onSavePrefs} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
-              Save Preferences
-            </button>
-            <Link href="/alerts" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
-              Open Price Alerts &amp; Channels
-            </Link>
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 16 }}>
+            <AlertSettings />
           </div>
-        </Card>
+          <Link href="/alerts" style={{ color: 'var(--text-primary)', textDecoration: 'underline', fontSize: '0.875rem' }}>
+            Open price alerts and recent alerts
+          </Link>
+        </div>
       )}
 
       {tab === 'LIVE' && (
-        <Card title="Live Safety & Kill Switch" subtitle="Daily limits, kill switch, and broker connections">
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 16, alignItems: 'start' }}>
+            <LiveControls />
+          </div>
           <div style={{ display: 'flex', gap: 16 }}>
             <Link href="/live" style={{ color: 'var(--text-primary)', fontSize: '0.875rem', textDecoration: 'underline' }}>Open Live &amp; Safety</Link>
             <Link href="/brokers" style={{ color: 'var(--text-primary)', fontSize: '0.875rem', textDecoration: 'underline' }}>Open Brokers &amp; Tax</Link>
           </div>
-        </Card>
+        </div>
       )}
+
+      {tab === 'ACCOUNT' && <ProfileName />}
 
       {tab === 'ACCOUNT' && (
         <Card title="Account & 2FA" subtitle="Security, 2FA TOTP, and multi-portfolio management">
@@ -261,5 +269,31 @@ export default function SettingsPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+function ProfileName() {
+  const [name, setName] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiClient.getMe().then((r) => setName(r.data.displayName ?? ''), () => setNote('Could not load your profile.'));
+  }, []);
+
+  return (
+    <Card title="Your name" subtitle="Shown in the app">
+      <form
+        style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem' }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          setNote(null);
+          apiClient.updateMe({ displayName: (name ?? '').trim() }).then(() => setNote('Saved.'), () => setNote('Could not save your name.'));
+        }}
+      >
+        <input aria-label="Your name" required maxLength={60} disabled={name === null} value={name ?? ''} onChange={(e) => setName(e.target.value)} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+        <button type="submit" disabled={name === null} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Save name</button>
+        {note && <span style={{ color: 'var(--text-secondary)' }}>{note}</span>}
+      </form>
+    </Card>
   );
 }
