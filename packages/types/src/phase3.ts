@@ -211,6 +211,29 @@ export function isLiveChain(source: string | undefined): boolean {
   return source === 'NSE_LIVE_OPTION_CHAIN' || source === 'UPSTOX_LIVE_OPTION_CHAIN';
 }
 
+export interface SentimentFactorDto {
+  key: 'average' | 'ema' | 'day' | 'pcr' | 'breadth';
+  weight: number;
+  /** The reading itself: a percentage, except the PCR ratio. Null when not known. */
+  value: number | null;
+  /** Between -weight and +weight. */
+  score: number | null;
+}
+
+export interface SentimentIndexDto {
+  underlying: string;
+  score: number;
+  label: string;
+  factors: SentimentFactorDto[];
+  /** The last 5-minute bar read. */
+  barTime: string | null;
+}
+
+export interface SentimentDto {
+  evaluatedAt: string;
+  indices: SentimentIndexDto[];
+}
+
 /** One 5-minute bar of one index as the index option desk saw it. */
 export interface ZthScanRowDto {
   underlying: string;

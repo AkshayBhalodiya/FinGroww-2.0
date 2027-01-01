@@ -7,6 +7,7 @@ import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { createClientOrderId } from '@atp/api-client';
 import { apiClient } from '../../lib/api';
+import { MarketSentimentCompass } from '../../components/MarketSentimentCompass';
 import { dayPnl } from '../../lib/day-pnl';
 import { exposureBySource, holdingRows } from '../../lib/holdings';
 import { Period, inPeriod } from '../../lib/performance';
@@ -248,6 +249,8 @@ export default function HoldingsPage() {
         <Tile label="Total P&L" value={signed(totalPnl)} color={tone(totalPnl)} note={`${account.initialBalance > 0 ? ((totalPnl / account.initialBalance) * 100).toFixed(2) : '0.00'}% overall · booked ${signed(totalPnl - openPnl)}`} />
         <Tile label="Today's P&L" value={signed(today.amount)} color={tone(today.amount)} note={`Open ${signed(openPnl)} (not booked)${today.approximate ? ' · includes earlier days for some' : ''}`} />
       </div>
+
+      <MarketSentimentCompass />
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {tabs.map(([key, label]) => (

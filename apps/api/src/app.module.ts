@@ -25,6 +25,7 @@ import { AccountDeletionModule } from './account-deletion/account-deletion.modul
 import { FeatureFlagsModule } from './feature-flags/feature-flags.module';
 import { ScannersModule } from './scanners/scanners.module';
 import { OptionsModule } from './options/options.module';
+import { SentimentModule } from './sentiment/sentiment.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { NewsModule } from './news/news.module';
 import { PortfolioModule } from './portfolio/portfolio.module';
@@ -97,6 +98,7 @@ import { PushModule } from './push/push.module';
     FeatureFlagsModule,
     ScannersModule,
     OptionsModule,
+    SentimentModule,
     AssistantModule,
     NewsModule,
     PortfolioModule,

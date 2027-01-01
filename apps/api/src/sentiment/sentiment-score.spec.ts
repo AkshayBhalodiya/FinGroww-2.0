@@ -1,0 +1,42 @@
+import { scoreSentiment, SentimentInput } from './sentiment-score';
+
+/** Bars on one IST morning, each closing `step` above the one before. */
+function bars(step: number, count = 30) {
+  return Array.from({ length: count }, (_, i) => {
+    const close = 25_000 + i * step;
+    return { time: new Date(Date.UTC(2027, 0, 4, 4, i * 5)), high: close + 5, low: close - 5, close };
+  });
+}
+
+const input = (over: Partial<SentimentInput> = {}): SentimentInput => ({
+  underlying: 'NIFTY', bars: bars(10), dayChangePct: 1.2, pcr: 1.4, advances: 40, declines: 0, ...over,
+});
+
+describe('scoreSentiment', () => {
+  it('reaches +100 when every reading is strongly up', () => {
+    const result = scoreSentiment(input());
+    expect(result.score).toBe(100);
+    expect(result.label).toBe('STRONGLY BULLISH');
+    expect(result.factors.map((f) => f.score)).toEqual([25, 20, 20, 15, 20]);
+    expect(result.factors[3].value).toBe(1.4);
+  });
+
+  it('turns negative when every reading is down', () => {
+    const result = scoreSentiment(input({ bars: bars(-10), dayChangePct: -1.5, pcr: 0.6, advances: 0, declines: 40 }));
+    expect(result.score).toBe(-100);
+    expect(result.label).toBe('STRONGLY BEARISH');
+  });
+
+  it('leaves out what it does not know instead of guessing', () => {
+    const result = scoreSentiment(input({ bars: [], pcr: null, advances: 0, declines: 0 }));
+    expect(result.factors.map((f) => f.score)).toEqual([null, null, 20, null, null]);
+    expect(result.label).toBe('NOT ENOUGH DATA');
+    expect(result.barTime).toBeNull();
+  });
+
+  it('averages only the latest session', () => {
+    const earlier = bars(0).map((b) => ({ ...b, time: new Date(b.time.getTime() - 3 * 86_400_000), close: 10, high: 10, low: 10 }));
+    const result = scoreSentiment(input({ bars: [...earlier, ...bars(0)] }));
+    expect(result.factors[0].value).toBe(0);
+  });
+});
