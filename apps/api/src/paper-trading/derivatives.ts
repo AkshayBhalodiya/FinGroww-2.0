@@ -160,8 +160,10 @@ export function planDerivative(input: {
   availableCash: number;
   riskPercent: number;
   sizing?: 'BALANCE' | 'RISK';
+  /** The user's futures margin rate; unset uses the built-in one. */
+  marginRate?: number;
 }): DerivativePlan {
-  const { symbol, price, stopLoss, target, equity, availableCash, riskPercent, sizing = 'RISK' } = input;
+  const { symbol, price, stopLoss, target, equity, availableCash, riskPercent, sizing = 'RISK', marginRate } = input;
   const contract = parseContract(symbol);
   if (!contract) return { ok: false, reason: 'Not a derivative contract' };
   if (!(stopLoss > 0 && stopLoss < price && target > price)) return { ok: false, reason: 'Stop or target is already crossed' };
@@ -169,7 +171,7 @@ export function planDerivative(input: {
   const { lotSize } = INDEX_CONTRACTS[contract.underlying];
   const { slippage, charge } = costRates(symbol);
   const lossPerLot = lotSize * (price - stopLoss + 2 * price * (slippage + charge));
-  const capitalPerLot = investedValue(symbol, lotSize, price * (1 + slippage)) + lotSize * price * charge;
+  const capitalPerLot = investedValue(symbol, lotSize, price * (1 + slippage), marginRate) + lotSize * price * charge;
   const budget = (equity * riskPercent) / 100;
   const byCash = Math.floor((availableCash - 20) / capitalPerLot);
   const byCap = Math.floor((equity * MAX_CAPITAL_FRACTION) / capitalPerLot);

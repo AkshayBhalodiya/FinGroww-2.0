@@ -2345,6 +2345,7 @@ export class PaperTradingService {
           availableCash: account.cashBalance - (account.reservedCash ?? 0),
           riskPercent: riskSettings.riskPerTradePercent || 1,
           sizing: account.autoSizing ?? 'BALANCE',
+          marginRate: (await this.userCosts(userId)).marginRate,
         });
         if (!plan.ok) {
           skip(plan.reason);

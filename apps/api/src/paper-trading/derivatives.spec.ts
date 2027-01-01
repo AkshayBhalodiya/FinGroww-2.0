@@ -89,6 +89,14 @@ describe('planDerivative', () => {
     expect(planDerivative({ ...base, availableCash: 5_000, sizing: 'BALANCE' })).toMatchObject({ ok: false });
   });
 
+  it("sizes a future with the user's margin rate", () => {
+    const future = { symbol: 'NIFTY-20270125-FUT', price: 1000, stopLoss: 990, target: 1020, equity: 100_000, availableCash: 100_000, riskPercent: 5, sizing: 'BALANCE' as const };
+
+    // One lot of 65 needs about ₹9,770 at 15%, ₹19,520 at 30%, so 25% of the money buys 2 lots or 1.
+    expect(planDerivative(future)).toMatchObject({ ok: true, quantity: 130 });
+    expect(planDerivative({ ...future, marginRate: 0.3 })).toMatchObject({ ok: true, quantity: 65 });
+  });
+
   it('blocks only margin for a future', () => {
     expect(investedValue('NIFTY-20270125-FUT', 65, 24000)).toBe(234000);
     expect(investedValue('RELIANCE', 10, 1000)).toBe(10000);
