@@ -3,20 +3,15 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LineChart } from 'lucide-react';
-import { contractIndices, PAPER_INDICES, PaperIndex, searchContracts, SetupDirection } from '@atp/types';
+import { contractIndices, PAPER_INDICES, PaperIndex, searchContracts } from '@atp/types';
 import { Card, ErrorState, LoadingState } from './ui/Primitives';
-import { apiClient, submitOrderWithConfirm } from '../lib/api';
+import { apiClient } from '../lib/api';
 import { ContractPrice, ContractRow, ContractSet, ContractType, chainPrices, contractRows } from '../lib/contracts';
-import { tradingAccount } from '../lib/trading-account';
+import { ContractTicket, contractName as name, fmt2, shortDate, chip, field } from './ContractTicket';
 
 const TYPES: Array<[ContractType, string]> = [['ALL', 'Everything'], ['FUT', 'Futures'], ['CE', 'Calls'], ['PE', 'Puts']];
 
-const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const shortDate = (iso: string) => new Date(`${iso}T00:00:00+05:30`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' });
-const name = (r: ContractRow) => `${r.underlying} ${r.strike ? `${r.strike} ${r.type}` : 'future'}`;
 
-const field = { height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
-const chip = (on: boolean) => ({ height: 32, padding: '0 12px', borderRadius: 8, border: `1px solid ${on ? 'var(--border-strong)' : 'var(--border-subtle)'}`, backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.8125rem' });
 
 /** A search over every expiry can match many contracts; only this many are listed and priced. */
 const MAX_FOUND = 24;
@@ -30,12 +25,6 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
   const [type, setType] = useState<ContractType>('ALL');
   const [strike, setStrike] = useState('');
   const [picked, setPicked] = useState<ContractRow | null>(null);
-  const [price, setPrice] = useState<number | null>(null);
-  const [lots, setLots] = useState(1);
-  const [stop, setStop] = useState('');
-  const [target, setTarget] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
-  const [placing, setPlacing] = useState(false);
   const [prices, setPrices] = useState<Record<string, ContractPrice>>({});
   const [found, setFound] = useState<ContractSet[] | null>(null);
   const wanted = contractIndices(query).join(',');
@@ -90,17 +79,6 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
     return () => { alive = false; };
   }, [underlying]);
 
-  useEffect(() => {
-    let alive = true;
-    setPrice(null);
-    if (!picked) return;
-    const load = () =>
-      apiClient.getPaperQuote(picked.symbol).then((r) => alive && setPrice(r.data.price)).catch(() => alive && setPrice(null));
-    void load();
-    const timer = setInterval(() => void load(), 5000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [picked]);
-
   // Option prices and day change come from the exchange chain; a future has only the engine's model price.
   useEffect(() => {
     let alive = true;
@@ -121,34 +99,6 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
     return () => { alive = false; clearInterval(timer); };
   }, [set, underlying, expiry, wanted]);
 
-  async function place(side: SetupDirection) {
-    if (!picked || price === null) return;
-    setPlacing(true);
-    setMessage(null);
-    try {
-      const account = await tradingAccount();
-      const buying = side === SetupDirection.BUY;
-      const res = await submitOrderWithConfirm({
-        accountId: account.id,
-        symbol: picked.symbol,
-        side,
-        orderType: 'MARKET',
-        quantity: lots * picked.lotSize,
-        requestedPrice: price,
-        stopLoss: buying && Number(stop) > 0 ? Number(stop) : undefined,
-        targetPrice: buying && Number(target) > 0 ? Number(target) : undefined,
-        trailingSl: buying && Number(stop) > 0,
-        product,
-        clientOrderId: `fno-${picked.symbol}-${Date.now()}`,
-      });
-      setMessage(`${side} ${name(picked)} x${res.data.quantity} ${res.data.status} at ₹${fmt2(res.data.fillPrice ?? price)} in ${account.name}.`);
-    } catch (err) {
-      setMessage(`Error: ${(err as Error).message}`);
-    } finally {
-      setPlacing(false);
-    }
-  }
-
   const rows = wanted ? shown : set ? contractRows(set, expiry, type, strike) : [];
   const ready = wanted ? found !== null : set !== null;
 
@@ -166,8 +116,6 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
         ))}
         {!wanted && <input aria-label="Strike" inputMode="numeric" placeholder="Strike" value={strike} onChange={(e) => setStrike(e.target.value)} style={{ ...field, width: 110 }} />}
       </div>
-
-      {message && <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: '0.8125rem' }}>{message}</div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 16, alignItems: 'start' }}>
         <Card
@@ -195,7 +143,7 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
                 {rows.map((r) => (
                   <tr key={r.symbol} style={{ borderBottom: '1px solid var(--border-subtle)', backgroundColor: picked?.symbol === r.symbol ? 'var(--bg-elevated)' : 'transparent' }}>
                     <td style={{ padding: 8 }}>
-                      <button type="button" onClick={() => { setPicked(r); setLots(1); setStop(''); setTarget(''); setMessage(null); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-primary)', fontWeight: 500, cursor: 'pointer' }}>
+                      <button type="button" onClick={() => { setPicked(r); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-primary)', fontWeight: 500, cursor: 'pointer' }}>
                         {name(r)}
                       </button>
                       {r.strike === (wanted ? found?.find((s) => s.underlying === r.underlying) : set)?.atmStrike && <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>at the money</span>}
@@ -206,7 +154,7 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
                       {prices[r.symbol] ? `₹${fmt2(prices[r.symbol].price)}` : '—'}
                       {r.type === 'FUT' && prices[r.symbol] && <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>model</span>}
                       {r.type !== 'FUT' && prices[r.symbol] && (
-                        <Link href={`/chart/option?contract=${r.symbol}`} aria-label={`Chart of ${name(r)}`} title="Premium chart" style={{ marginLeft: 6, color: 'var(--text-secondary)', verticalAlign: 'middle' }}>
+                        <Link href={`/chart/option?contract=${r.symbol}`} aria-label={`Details of ${name(r)}`} title="Chart and details" style={{ marginLeft: 6, color: 'var(--text-secondary)', verticalAlign: 'middle' }}>
                           <LineChart size={13} />
                         </Link>
                       )}
@@ -221,36 +169,7 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
           )}
         </Card>
 
-        <Card title={picked ? name(picked) : 'Contract ticket'} subtitle={picked ? `Expires ${shortDate(picked.expiry)}` : 'Nothing picked yet'}>
-          {!picked ? (
-            <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>Pick a contract from the list.</div>
-          ) : (
-            <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }} className="tabular-nums">
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Estimated price</span>
-                <span style={{ fontWeight: 500 }}>{price === null ? '—' : `₹${fmt2(price)}`}</span>
-              </div>
-              <label style={{ display: 'grid', gap: 4 }}>
-                <span>Lots ({lots * picked.lotSize} units)</span>
-                <input type="number" min={1} value={lots} onChange={(e) => setLots(Math.max(1, Math.floor(Number(e.target.value)) || 1))} style={field} />
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                <label style={{ display: 'grid', gap: 4 }}>
-                  <span>Stop-loss</span>
-                  <input type="number" value={stop} onChange={(e) => setStop(e.target.value)} style={field} />
-                </label>
-                <label style={{ display: 'grid', gap: 4 }}>
-                  <span>Target</span>
-                  <input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={field} />
-                </label>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                <button type="button" disabled={placing || price === null} onClick={() => void place(SetupDirection.BUY)} style={{ ...chip(true), height: 36, color: 'var(--bullish)' }}>Buy</button>
-                <button type="button" disabled={placing || price === null} onClick={() => void place(SetupDirection.SELL)} style={{ ...chip(true), height: 36, color: 'var(--bearish)' }}>Sell held</button>
-              </div>
-            </div>
-          )}
-        </Card>
+        <ContractTicket key={picked?.symbol ?? 'none'} contract={picked} product={product} />
       </div>
     </div>
   );

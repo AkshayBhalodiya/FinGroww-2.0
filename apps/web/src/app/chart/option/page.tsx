@@ -4,9 +4,11 @@ import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
-import { CandleInterval, OptionChartDto, paperSymbolLabel } from '@atp/types';
+import { CandleInterval, OptionChartDto, PAPER_INDICES, paperSymbolLabel, parseOptionSymbol } from '@atp/types';
 import { Card } from '../../../components/ui/Primitives';
 import { CandlestickChart } from '../../../components/ui/CandlestickChart';
+import { ContractOverview } from '../../../components/ContractOverview';
+import { ContractTicket, chip } from '../../../components/ContractTicket';
 import { apiClient } from '../../../lib/api';
 
 const NO_CANDLES: OptionChartDto['candles'] = [];
@@ -17,6 +19,22 @@ function OptionChart() {
   const [interval, setChartInterval] = useState<CandleInterval>(CandleInterval.M5);
   const [chart, setChart] = useState<OptionChartDto | null>(null);
   const [note, setNote] = useState('Loading prices...');
+
+  const parts = parseOptionSymbol(contract);
+  const tradable = parts && (PAPER_INDICES as readonly string[]).includes(parts.underlying) ? parts.underlying : null;
+  const [lotSize, setLotSize] = useState<number | null>(null);
+  const [product, setProduct] = useState<'NRML' | 'MIS'>('NRML');
+
+  useEffect(() => {
+    apiClient.getPreferences().then((r) => setProduct(r.data.defaultProduct)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    setLotSize(null);
+    if (tradable) apiClient.getPaperContracts(tradable).then((r) => alive && setLotSize(r.data.lotSize)).catch(() => {});
+    return () => { alive = false; };
+  }, [tradable]);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,9 +70,9 @@ function OptionChart() {
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div style={{ display: 'grid', gap: 4 }}>
-          <Link href="/options" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#60a5fa', textDecoration: 'none', fontSize: '0.84rem', fontWeight: 600 }}>
+          <Link href={parts ? `/options?symbol=${parts.underlying}` : '/options'} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#60a5fa', textDecoration: 'none', fontSize: '0.84rem', fontWeight: 600 }}>
             <ArrowLeft size={14} />
-            Back to Options
+            Option chain
           </Link>
           <h1 style={{ margin: 0, fontSize: '1.4rem' }}>{paperSymbolLabel(contract)}</h1>
         </div>
@@ -70,6 +88,8 @@ function OptionChart() {
         )}
       </div>
 
+      <div style={{ display: 'grid', gridTemplateColumns: tradable ? 'minmax(0, 1fr) 320px' : 'minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16 }}>
       <Card title="Premium" subtitle={chart && last ? `${day} · ${chart.candles.length} bars · NSE sampled prices, no volume` : note}>
         <div style={{ display: 'flex', gap: 6, marginBottom: 12 }} role="group" aria-label="Candle interval">
           {INTERVALS.map((tf) => (
@@ -95,6 +115,21 @@ function OptionChart() {
         {/* Mounted before the prices arrive: a chart created with them fits the view before it knows its own width. */}
         <CandlestickChart candles={candles} symbol={contract} viewKey={`${contract}-${interval}`} height={460} />
       </Card>
+        {parts && <ContractOverview contract={parts} candles={chart?.candles ?? []} previousClose={chart?.previousClose ?? null} lotSize={lotSize} />}
+      </div>
+        {tradable && parts && (
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8 }} role="group" aria-label="Product">
+              {(['NRML', 'MIS'] as const).map((p) => (
+                <button key={p} type="button" aria-pressed={product === p} onClick={() => setProduct(p)} style={chip(product === p)}>
+                  {p === 'NRML' ? 'Carry forward' : 'Intraday (MIS)'}
+                </button>
+              ))}
+            </div>
+            {lotSize && <ContractTicket key={contract} contract={{ symbol: contract, ...parts, lotSize }} product={product} />}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
