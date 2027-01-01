@@ -42,6 +42,17 @@ export default function PortfoliosPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The amount saved in Settings, when there is one, is what the form starts with.
+  useEffect(() => {
+    apiClient
+      .getPreferences()
+      .then((r) => {
+        const saved = r.data.startingCash;
+        if (saved) setCash((current) => (current === 1_000_000 ? Math.min(saved, 100_000_000) : current));
+      })
+      .catch(() => {});
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const accounts = (await apiClient.listPaperAccounts()).data;

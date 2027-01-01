@@ -106,13 +106,13 @@ export default function SettingsPage() {
         <div style={{ display: 'grid', gap: 16 }}>
           <Card title="Market prices" subtitle="Where the numbers in this app come from">
             <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-              Public NSE and Yahoo Finance feeds, the same for everyone. They can be delayed, and there is nothing to log in to.
+              Public NSE and Yahoo Finance feeds, which can be delayed. The owner can also log in to Upstox on Brokers &amp; Tax for live NIFTY and BANKNIFTY option chains.
             </div>
           </Card>
 
           <Card title="Broker account" subtitle="Upstox, Angel One and others">
             <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-              <div>Broker login is not built yet, so no account is linked and no key or password is asked for.</div>
+              <div>Only Upstox market data has a login, and it reads prices only. No order is sent to any broker.</div>
               <Link href="/brokers" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Open Brokers &amp; Tax</Link>
             </div>
           </Card>

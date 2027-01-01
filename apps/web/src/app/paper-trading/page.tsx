@@ -58,6 +58,16 @@ export default function PaperTradingPage() {
   const [showNewAccount, setShowNewAccount] = useState(false);
   const [newAccName, setNewAccName] = useState('Intraday Desk');
   const [newAccCapital, setNewAccCapital] = useState('100000');
+  // The amount saved in Settings, when there is one, is what the form starts with.
+  useEffect(() => {
+    apiClient
+      .getPreferences()
+      .then((r) => {
+        const saved = r.data.startingCash;
+        if (saved) setNewAccCapital((current) => (current === '100000' ? String(saved) : current));
+      })
+      .catch(() => {});
+  }, []);
   const [marketStatus, setMarketStatus] = useState<{ open: boolean; sessionLabel: string; reason: string; istDate: string; istTime: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
@@ -260,7 +270,7 @@ export default function PaperTradingPage() {
     };
   }, [account?.id, loadAccountData]);
 
-  async function onCreateAccount(name = 'Virtual Desk', balance = 100000) {
+  async function onCreateAccount(name = 'Virtual Desk', balance?: number) {
     setWorking(true);
     setError(null);
     try {
