@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, Use
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ValidateNested, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ValidateNested, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, MaxLength, Matches } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { PaperTradingService } from './paper-trading.service';
@@ -99,6 +99,9 @@ class IndexDeskDto {
   @IsOptional() @IsNumber() @Min(0) capitalFloor?: number;
 }
 
+/** 09:30 to 15:15 IST. */
+const DESK_TIME = /^(09:[3-5]\d|1[0-4]:[0-5]\d|15:(0\d|1[0-5]))$/;
+
 class ComeBackDeskDto {
   @IsOptional() @IsIn(['MANUAL', 'ASK', 'AUTO']) mode?: 'MANUAL' | 'ASK' | 'AUTO';
   @IsOptional() @IsNumber() @Min(1000) @Max(10_000_000) budget?: number;
@@ -111,6 +114,11 @@ class ComeBackDeskDto {
   @IsOptional() @IsNumber() @Min(5) @Max(50) stopPct?: number;
   @IsOptional() @IsNumber() @Min(0.5) @Max(10) targetR?: number;
   @IsOptional() @IsBoolean() expiryDayTrades?: boolean;
+  @IsOptional() @Matches(DESK_TIME) entryCutoff?: string;
+  @IsOptional() @Matches(DESK_TIME) squareOff?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(240) reentryMinutes?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(240) flipMinutes?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(30) maxOpenLegs?: number;
   @IsOptional() @IsArray() @IsIn(['NIFTY', 'BANKNIFTY'], { each: true }) indices?: string[];
 }
 

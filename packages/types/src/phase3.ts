@@ -217,6 +217,16 @@ export interface ComeBackDeskSettings {
   targetR: number;
   /** False stops automatic buying of a contract on the day it expires. */
   expiryDayTrades: boolean;
+  /** No automatic buying from this IST time (HH:MM). */
+  entryCutoff: string;
+  /** What the desk holds is sold from this IST time (HH:MM, 15:15 at the latest). */
+  squareOff: string;
+  /** Minutes to wait after an exit before buying the same side of that index again; 0 is no wait. */
+  reentryMinutes: number;
+  /** The same for the opposite side. */
+  flipMinutes: number;
+  /** Most legs held at once; 0 is no limit. */
+  maxOpenLegs: number;
 }
 
 export interface LiveHoldingDto {

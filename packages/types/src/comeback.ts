@@ -25,3 +25,15 @@ export function comeBackLegLevels(ltp: number, desk: Pick<ComeBackDeskSettings, 
   const stopLoss = tick(ltp * (1 - desk.stopPct / 100));
   return { stopLoss, target: tick(ltp + desk.targetR * (ltp - stopLoss)) };
 }
+
+/** True while the desk still waits after its last exit on an index: one wait for the same side, one for the opposite. */
+export function comeBackCooling(
+  exit: { side: ComeBackSide; at: Date } | null,
+  side: ComeBackSide,
+  now: Date,
+  desk: Pick<ComeBackDeskSettings, 'reentryMinutes' | 'flipMinutes'>,
+): boolean {
+  if (!exit) return false;
+  const minutes = exit.side === side ? desk.reentryMinutes : desk.flipMinutes;
+  return now.getTime() - exit.at.getTime() < minutes * 60_000;
+}

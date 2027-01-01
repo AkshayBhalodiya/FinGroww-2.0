@@ -20,12 +20,12 @@ export function istDayStart(now: Date): Date {
 }
 
 /** The ComeBack desk is intraday: what it bought is sold from 15:15 IST, and nothing new is bought after. */
-const DAY_END_MS = (15 * 60 + 15) * 60_000;
+export const DESK_SQUARE_OFF_DEFAULT = '15:15';
 export const isDeskOrder = (clientOrderId?: string): boolean => clientOrderId?.startsWith('cb-') ?? false;
-export const pastDayEnd = (now: Date): boolean => now.getTime() - istDayStart(now).getTime() >= DAY_END_MS;
+export const pastDayEnd = (now: Date, time: string = DESK_SQUARE_OFF_DEFAULT): boolean => pastSquareOff(now, time);
 /** A desk buy from an earlier day is overdue at any time, for instance when the server was down at the close. */
-export const dueForDayEndExit = (buy: { clientOrderId?: string; createdAt: Date }, now: Date): boolean =>
-  isDeskOrder(buy.clientOrderId) && (pastDayEnd(now) || buy.createdAt < istDayStart(now));
+export const dueForDayEndExit = (buy: { clientOrderId?: string; createdAt: Date }, now: Date, time?: string): boolean =>
+  isDeskOrder(buy.clientOrderId) && (pastDayEnd(now, time) || buy.createdAt < istDayStart(now));
 
 /** Intraday (MIS) positions are sold from this IST time, unless the user chose an earlier one. */
 export const SQUARE_OFF_DEFAULT = '15:20';

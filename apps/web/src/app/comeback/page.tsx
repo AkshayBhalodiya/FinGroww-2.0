@@ -147,6 +147,18 @@ function DeskSettings({ saved, busy, onSave }: { saved: ComeBackDeskSettings; bu
             <input type="number" min={0.5} max={10} step="any" required style={field} value={draft.targetR} onChange={(e) => setDraft({ ...draft, targetR: Number(e.target.value) })} />
           </label>
         </div>
+        <div style={row}>
+          {([['entryCutoff', 'No automatic buying from (IST)'], ['squareOff', 'Sell everything from (IST)']] as const).map(([key, label]) => (
+            <label key={key} style={{ display: 'grid', gap: 4 }}>{label}
+              <input type="time" min="09:30" max="15:15" required style={field} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+            </label>
+          ))}
+          {([['reentryMinutes', 'Wait after an exit, same side (min)', 240], ['flipMinutes', 'Wait after an exit, opposite side (min)', 240], ['maxOpenLegs', 'Most open legs (0 = no limit)', 30]] as const).map(([key, label, max]) => (
+            <label key={key} style={{ display: 'grid', gap: 4 }}>{label}
+              <input type="number" min={0} max={max} step={1} required style={field} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} />
+            </label>
+          ))}
+        </div>
         <div style={muted}>Move to cost: when one leg is sold at its target, the stop-loss of the other legs that are in profit moves up to their buy price. It also covers buys you place yourself here.</div>
         <div><button type="submit" style={button} disabled={busy}>Save settings</button></div>
         <div style={muted}>Automatic and ask-first buying check for signals every 3 minutes, on live NSE prices only and within 10 minutes of the bar closing. The daily loss limit counts trades already closed, not open ones. &ldquo;Stop all auto buying&rdquo; on AI Radar stops them too.</div>

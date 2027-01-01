@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, comeBackLegLevels, comeBackSignal, PaperOrderDto, PaperLimitUseDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, comeBackCooling, comeBackLegLevels, comeBackSignal, PaperOrderDto, PaperLimitUseDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -213,6 +213,7 @@ function tipSteps(
 const COMEBACK_DESK_DEFAULTS: ComeBackDeskSettings = {
   mode: 'MANUAL', budget: 50_000, capitalCap: 0, maxSignalsPerDay: 2, dailyLossLimit: 0, moveToCost: false, indices: ['NIFTY', 'BANKNIFTY'],
   strategies: ['orb', 'range'], confirmation: 'TIERED', stopPct: 15, targetR: 2, expiryDayTrades: true,
+  entryCutoff: '15:15', squareOff: '15:15', reentryMinutes: 0, flipMinutes: 0, maxOpenLegs: 0,
 };
 const comeBackDeskOf = (account: { comeBackDesk?: unknown }): ComeBackDeskSettings => ({ ...COMEBACK_DESK_DEFAULTS, ...((account.comeBackDesk ?? {}) as Partial<ComeBackDeskSettings>) });
 /** One signal of the breakout desk: its strategy, index and side, however many legs were bought. */
@@ -551,6 +552,7 @@ export class PaperTradingService {
     const accountId = account._id.toString();
     const desk = comeBackDeskOf(account);
     const today = istDayStart(new Date());
+    if (pastSquareOff(new Date(), desk.entryCutoff) || pastDayEnd(new Date(), desk.squareOff)) return;
     for (const index of indices) {
       const signal = comeBackSignal(index.signals, desk);
       // A model price, or a bar that closed a while ago, is good enough to look at but not to buy on.
@@ -574,6 +576,15 @@ export class PaperTradingService {
       const deskSymbols = new Set(orders.filter((o) => isDeskOrder(o.clientOrderId)).map((o) => o.symbol));
       const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && deskSymbols.has(p.symbol));
       if (held.some((p) => parseContract(p.symbol)?.underlying === index.underlying)) continue;
+      const sold = (await this.orderModel.find({ accountId: account._id, status: 'FILLED', side: SetupDirection.SELL }))
+        .filter((o) => deskSymbols.has(o.symbol) && parseContract(o.symbol)?.underlying === index.underlying)
+        .map((o) => ({ side: (o.symbol.endsWith('-CE') ? 'CE' : 'PE') as 'CE' | 'PE', at: o.filledAt ?? o.createdAt }))
+        .filter((exit) => exit.at >= today)
+        .sort((a, b) => b.at.getTime() - a.at.getTime());
+      // The latest exit of each side decides its own wait.
+      const cooling = (['CE', 'PE'] as const).some((side) => comeBackCooling(sold.find((e) => e.side === side) ?? null, signal.side, new Date(), desk));
+      if (cooling) continue;
+      let openLegs = held.length;
 
       let invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
       const bought: string[] = [];
@@ -583,6 +594,7 @@ export class PaperTradingService {
         if (quantity < 1) continue;
         const cost = investedValue(symbol, quantity, leg.ltp);
         if (desk.capitalCap > 0 && invested + cost > desk.capitalCap) continue;
+        if (desk.maxOpenLegs > 0 && openLegs >= desk.maxOpenLegs) break;
         const levels = comeBackLegLevels(leg.ltp, desk);
         try {
           const order = await this.autoBuy(
@@ -602,6 +614,7 @@ export class PaperTradingService {
             desk.mode === 'ASK',
           );
           invested += cost;
+          openLegs++;
           bought.push(`${paperSymbolLabel(symbol)} qty ${order.quantity} at ₹${order.fillPrice ?? leg.ltp}`);
         } catch (err) {
           this.logger.log(`breakout desk did not buy ${symbol}: ${(err as Error).message}`);
@@ -1136,8 +1149,9 @@ export class PaperTradingService {
       clientOrderId: payload.clientOrderId,
     });
     if (existing) return this.resolveIdempotentOrder(existing, payload);
-    if (payload.side === SetupDirection.BUY && isDeskOrder(payload.clientOrderId) && pastDayEnd(new Date())) {
-      throw new BadRequestException({ code: 'DESK_CLOSED', message: 'ComeBack takes no new buys from 15:15 IST; its positions are being sold for the day' });
+    const deskSquareOff = comeBackDeskOf(account).squareOff;
+    if (payload.side === SetupDirection.BUY && isDeskOrder(payload.clientOrderId) && pastDayEnd(new Date(), deskSquareOff)) {
+      throw new BadRequestException({ code: 'DESK_CLOSED', message: `ComeBack takes no new buys from ${deskSquareOff} IST; its positions are being sold for the day` });
     }
 
     if (payload.side === SetupDirection.BUY && payload.product === 'MIS') {
@@ -1944,6 +1958,7 @@ export class PaperTradingService {
     const open = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0);
     const result: ExitEvaluation = { checked: open.length, updatedStops: [], closed: [], errors: [] };
     const squareOff = await this.squareOffTime(userId);
+    const deskSquareOff = comeBackDeskOf(await this.getOwnedAccount(userId, accountId)).squareOff;
     const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
     const watchMargin = Boolean(pref?.closeOnShortfall);
     const marginRate = pref?.futureMarginPct ? pref.futureMarginPct / 100 : FUTURE_MARGIN_RATE;
@@ -1988,7 +2003,7 @@ export class PaperTradingService {
           continue;
         }
 
-        if (protector && dueForDayEndExit(protector, new Date())) {
+        if (protector && dueForDayEndExit(protector, new Date(), deskSquareOff)) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `day-end-${Date.now()}`, 'DAY_END_EXIT');
           result.closed.push({ symbol: pos.symbol, reason: 'DAY_END_EXIT', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;

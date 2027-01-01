@@ -975,6 +975,68 @@ describe('PaperTradingService ledger (replica set)', () => {
     jest.useRealTimers();
   });
 
+  it('keeps the breakout desk to its entry time, open legs, cool-downs and square-off time', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const signal = (signals: Record<string, unknown>, barTime = '2026-12-31T09:50:00+05:30') => ({
+      underlying: 'NIFTY', expiry, lotSize: 65, live: true, barTime, signals,
+      legs: {
+        CE: [25250, 25300, 25350].map((strike) => ({ strike, optionType: 'CE', ltp: 100, stopLoss: 85, target: 130 })),
+        PE: [{ strike: 25300, optionType: 'PE', ltp: 100, stopLoss: 85, target: 130 }],
+      },
+    });
+    const callBreakout = { orb: { side: 'CE', tier: 'A' }, range: null };
+    let indices = [signal(callBreakout)];
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 25300, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 10 }) } as never,
+      undefined,
+      { scanComeBack: async () => ({ indices }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: 100, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Timed', 500000);
+    const buys = () => orderModel.countDocuments({ side: 'BUY', status: 'FILLED' });
+    const held = async () => (await bot.listPositions(userId, account.id)).filter((p) => p.quantity > 0);
+
+    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', budget: 30000, maxSignalsPerDay: 5, entryCutoff: '09:45' });
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(0);
+
+    await bot.setComeBackDesk(userId, account.id, { entryCutoff: '15:15', maxOpenLegs: 2, reentryMinutes: 15, flipMinutes: 30 });
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(2);
+    for (const [i, p] of (await held()).entries()) await bot.closePosition(userId, account.id, p.symbol, `cool-${i}-000`);
+
+    indices = [signal({ orb: { side: 'PE', tier: 'A' }, range: null })];
+    await bot.sweepComeBackDesk(true);
+    indices = [signal({ orb: null, range: { side: 'CE' } })];
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(2);
+
+    jest.setSystemTime(new Date('2026-12-31T10:16:00+05:30'));
+    indices = [signal({ orb: null, range: { side: 'CE' } }, '2026-12-31T10:10:00+05:30')];
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(4);
+
+    await bot.setComeBackDesk(userId, account.id, { squareOff: '10:20' });
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect((await held()).length).toBe(2);
+    jest.setSystemTime(new Date('2026-12-31T10:21:00+05:30'));
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toEqual([]);
+    await expect(
+      bot.submitOrder(userId, { accountId: account.id, symbol: `NIFTY-${expiry.replace(/-/g, '')}-25250-CE`, side: SetupDirection.BUY, orderType: 'MARKET', quantity: 65, requestedPrice: 100, clientOrderId: 'cb-manual-late-1' }),
+    ).rejects.toThrow('10:20');
+    jest.useRealTimers();
+  });
+
   it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {
     const limits = { dailyLossLimit: 3000, maxOpenPositions: 5, autoPaused: true, autoCapital: 0 };
     const bot = new PaperTradingService(
