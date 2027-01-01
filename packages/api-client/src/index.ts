@@ -661,6 +661,7 @@ export class AtpApiClient {
     targetPrice?: number;
     trailingSl?: boolean;
     product?: 'NRML' | 'MIS';
+    bookAt?: Array<{ price: number; pct: number }>;
   }): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request('/api/v1/paper/orders', { method: 'POST', body: JSON.stringify(payload) });
   }

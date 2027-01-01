@@ -48,3 +48,15 @@ export function parseTip(raw: string): ParsedTip | null {
 export function sizeTip(amount: number, price: number, lotSize: number): number {
   return price > 0 && lotSize > 0 ? Math.floor(amount / (price * lotSize)) * lotSize : 0;
 }
+
+/** "50, 25": sell half at the first target and a quarter at the second; the rest waits for the last. */
+export function bookAtOf(percents: string, targets: number[]): Array<{ price: number; pct: number }> {
+  const pcts = percents.split(',').map((p) => Number(p.trim()));
+  let left = 100;
+  return [...targets].sort((a, b) => a - b).slice(0, -1).slice(0, 3).flatMap((price, i) => {
+    const pct = Math.min(left, pcts[i] > 0 ? pcts[i] : 0);
+    if (!pct) return [];
+    left -= pct;
+    return [{ price, pct }];
+  });
+}

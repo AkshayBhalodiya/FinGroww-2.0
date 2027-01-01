@@ -632,6 +632,42 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(spy.mock.calls[0][1].quantity).toBe(65);
   });
 
+  it('books part of a tip buy at its earlier targets, moving the stop up behind it', async () => {
+    let premium = 100;
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: premium, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Tip steps', 200000);
+    await bot.submitOrder(userId, {
+      accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 100, requestedPrice: 100,
+      stopLoss: 90, targetPrice: 130, clientOrderId: 'tip-steps-000001',
+      // Out of order, and one past the final target, which is left out.
+      bookAt: [{ price: 120, pct: 25 }, { price: 110, pct: 50 }, { price: 140, pct: 25 }],
+    });
+    const held = async () => (await bot.listPositions(userId, account.id)).find((p) => p.symbol === 'INFY')?.quantity ?? 0;
+    const stop = async () => (await orderModel.findOne({ clientOrderId: 'tip-steps-000001' }))?.stopLoss;
+
+    premium = 111;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(50);
+    expect(await stop()).toBeGreaterThanOrEqual(100);
+
+    premium = 121;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(25);
+    expect(await stop()).toBeGreaterThanOrEqual(110);
+
+    premium = 131;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(0);
+  });
+
   it('books part of an index desk position at T1 and T2, then the rest at the target', async () => {
     const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
     const symbol = `NIFTY-${expiry.replace(/-/g, '')}-25300-CE`;

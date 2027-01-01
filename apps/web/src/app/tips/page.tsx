@@ -6,7 +6,7 @@ import { OptionType, SetupDirection } from '@atp/types';
 import type { PaperClosedTradeDto } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
-import { ParsedTip, parseTip, sizeTip } from '../../lib/tips';
+import { ParsedTip, bookAtOf, parseTip, sizeTip } from '../../lib/tips';
 import { tradingAccount } from '../../lib/trading-account';
 
 interface InboxItem {
@@ -21,6 +21,29 @@ type Lookup = { symbol: string; price: number; lotSize: number; held: number; ac
 
 const INBOX_KEY = 'atp_tip_history';
 const SETTINGS_KEY = 'atp_tip_settings';
+
+/** How one portfolio acts on a pasted tip. */
+interface TipSettings {
+  amount: number;
+  trail: boolean;
+  sizing: 'AMOUNT' | 'FIXED';
+  /** Lots of a contract, or shares, when sizing is FIXED. */
+  fixed: number;
+  requireStop: boolean;
+  /** Percent sold at each target before the last, e.g. "50, 25". */
+  book: string;
+}
+const DEFAULTS: TipSettings = { amount: 25000, trail: true, sizing: 'AMOUNT', fixed: 1, requireStop: false, book: '' };
+
+/** A portfolio without settings of its own starts from the ones saved before they were split. */
+function readSettings(accountId: string): TipSettings {
+  try {
+    const saved = localStorage.getItem(`${SETTINGS_KEY}:${accountId}`) ?? localStorage.getItem(SETTINGS_KEY);
+    return { ...DEFAULTS, ...(JSON.parse(saved ?? '{}') as Partial<TipSettings>) };
+  } catch {
+    return DEFAULTS;
+  }
+}
 
 const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const field = { height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
@@ -51,8 +74,8 @@ async function lookUp(tip: ParsedTip): Promise<Lookup> {
 export default function TipsPage() {
   const [text, setText] = useState('');
   const [inbox, setInbox] = useState<InboxItem[]>([]);
-  const [amount, setAmount] = useState(25000);
-  const [trail, setTrail] = useState(true);
+  const [settings, setSettings] = useState<TipSettings>(DEFAULTS);
+  const [book, setBook] = useState<{ id: string; name: string } | null>(null);
   const [stop, setStop] = useState('');
   const [target, setTarget] = useState('');
   const [atTipPrice, setAtTipPrice] = useState(false);
@@ -76,22 +99,23 @@ export default function TipsPage() {
       // The first two entries of older versions were built-in examples, not tips anyone sent.
       const saved = JSON.parse(localStorage.getItem(INBOX_KEY) ?? '[]') as InboxItem[];
       setInbox(saved.filter((item) => item.id !== 't1' && item.id !== 't2'));
-      const settings = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as { amount?: number; trail?: boolean };
-      if (settings.amount) setAmount(settings.amount);
-      if (settings.trail !== undefined) setTrail(settings.trail);
     } catch {
       // A damaged saved value leaves the defaults.
     }
     void loadResults().catch(() => {});
   }, []);
 
+  // With part sales the final order target is the tip's last one, else its first.
+  const splits = Boolean(tip && bookAtOf(settings.book, tip.targets).length);
+
   useEffect(() => {
     setStop(tip?.stopLoss !== undefined ? String(tip.stopLoss) : '');
-    setTarget(tip?.targets[0] !== undefined ? String(tip.targets[0]) : '');
+    const final = splits ? Math.max(...(tip?.targets ?? [])) : tip?.targets[0];
+    setTarget(final !== undefined ? String(final) : '');
     setAtTipPrice(false);
     setMessage(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text]);
+  }, [text, splits]);
 
   // Bumped when the header switches portfolio, so holdings and the order follow it.
   const [portfolio, setPortfolio] = useState(0);
@@ -100,6 +124,17 @@ export default function TipsPage() {
     window.addEventListener('atp:accounts-changed', changed);
     return () => window.removeEventListener('atp:accounts-changed', changed);
   }, []);
+
+  useEffect(() => {
+    apiClient
+      .listPaperAccounts()
+      .then((res) => {
+        const chosen = res.data.find((a) => a.id === localStorage.getItem('atp_active_paper_account')) ?? res.data[0];
+        setBook(chosen ? { id: chosen.id, name: chosen.name } : null);
+        setSettings(readSettings(chosen?.id ?? ''));
+      })
+      .catch(() => {});
+  }, [portfolio]);
 
   useEffect(() => {
     let alive = true;
@@ -115,10 +150,10 @@ export default function TipsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, portfolio]);
 
-  function saveSettings(next: { amount: number; trail: boolean }) {
-    setAmount(next.amount);
-    setTrail(next.trail);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  function saveSettings(change: Partial<TipSettings>) {
+    const next = { ...settings, ...change };
+    setSettings(next);
+    localStorage.setItem(book ? `${SETTINGS_KEY}:${book.id}` : SETTINGS_KEY, JSON.stringify(next));
   }
 
   function remember(outcome: string) {
@@ -139,10 +174,14 @@ export default function TipsPage() {
   const limitAllowed = Boolean(tip && found && buying && !tip.trigger && tip.entry !== undefined && tip.entry < found.price && (!tip.strike || /^(NIFTY|BANKNIFTY)$/.test(tip.symbol)));
   const useLimit = limitAllowed && atTipPrice;
   const price = found ? (useLimit ? tip!.entry! : found.price) : 0;
-  const quantity = !found ? 0 : buying ? sizeTip(amount, price, found.lotSize) : found.held;
-  const blocker = !found ? null : quantity > 0 ? null : buying
-    ? `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
+  const noStop = buying && settings.requireStop && !(Number(stop) > 0);
+  const wanted = !found ? 0 : !buying ? found.held : settings.sizing === 'FIXED' ? Math.floor(settings.fixed) * found.lotSize : sizeTip(settings.amount, price, found.lotSize);
+  const quantity = noStop ? 0 : wanted;
+  const blocker = !found ? null : noStop ? 'This tip has no stop-loss. Enter one, or turn the rule off in the settings.' : quantity > 0 ? null : buying
+    ? settings.sizing === 'FIXED' ? 'Set how many to buy in the settings.' : `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
     : 'Nothing held in this symbol to sell.';
+  // Part sales work on a market buy; a waiting limit order is sold whole.
+  const bookAt = buying && !useLimit && tip ? bookAtOf(settings.book, tip.targets).filter((s) => s.price < Number(target)) : [];
 
   async function place() {
     if (!tip || !found || quantity <= 0) return;
@@ -158,7 +197,8 @@ export default function TipsPage() {
         requestedPrice: price,
         stopLoss: buying && Number(stop) > 0 ? Number(stop) : undefined,
         targetPrice: buying && Number(target) > 0 ? Number(target) : undefined,
-        trailingSl: buying && trail && Number(stop) > 0,
+        trailingSl: buying && settings.trail && Number(stop) > 0,
+        bookAt: bookAt.length ? bookAt : undefined,
         clientOrderId: `tip-${found.symbol}-${Date.now()}`,
       });
       const summary = `${res.data.side} ${found.symbol} x${res.data.quantity} ${res.data.status} at ₹${fmt2(res.data.fillPrice ?? price)}`;
@@ -223,6 +263,9 @@ export default function TipsPage() {
                         <label style={{ display: 'grid', gap: 4 }}><span>Target</span><input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={field} /></label>
                       </div>
                     )}
+                    {bookAt.length > 0 && (
+                      <div style={muted}>Sells {bookAt.map((s) => `${s.pct}% at ₹${fmt2(s.price)}`).join(', ')} (in whole lots), the rest at the target.</div>
+                    )}
                     {blocker && <div style={{ color: 'var(--bearish)' }}>{blocker}</div>}
                   </>
                 )}
@@ -245,15 +288,38 @@ export default function TipsPage() {
         </Card>
 
         <div style={{ display: 'grid', gap: 16 }}>
-          <Card title="Settings for tips" subtitle="Saved on this browser">
+          <Card title="Settings for tips" subtitle={`${book ? `For ${book.name}; ` : ''}saved on this browser`}>
             <div style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }}>
               <label style={{ display: 'grid', gap: 4 }}>
-                <span>Amount per trade (₹)</span>
-                <input type="number" min={1000} step={1000} value={amount} onChange={(e) => saveSettings({ amount: Math.max(0, Number(e.target.value)), trail })} style={field} />
+                <span>How many to buy</span>
+                <select value={settings.sizing} onChange={(e) => saveSettings({ sizing: e.target.value as TipSettings['sizing'] })} style={field}>
+                  <option value="AMOUNT">As many as the amount buys</option>
+                  <option value="FIXED">A fixed number each time</option>
+                </select>
+              </label>
+              {settings.sizing === 'AMOUNT' ? (
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span>Amount per trade (₹)</span>
+                  <input type="number" min={1000} step={1000} value={settings.amount} onChange={(e) => saveSettings({ amount: Math.max(0, Number(e.target.value)) })} style={field} />
+                </label>
+              ) : (
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span>Lots (contracts) or shares per trade</span>
+                  <input type="number" min={1} step={1} value={settings.fixed} onChange={(e) => saveSettings({ fixed: Math.max(0, Math.floor(Number(e.target.value))) })} style={field} />
+                </label>
+              )}
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="checkbox" checked={settings.requireStop} onChange={(e) => saveSettings({ requireStop: e.target.checked })} />
+                Do not buy a tip without a stop-loss
               </label>
               <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input type="checkbox" checked={trail} onChange={(e) => saveSettings({ amount, trail: e.target.checked })} />
+                <input type="checkbox" checked={settings.trail} onChange={(e) => saveSettings({ trail: e.target.checked })} />
                 Trail the stop-loss as the price rises
+              </label>
+              <label style={{ display: 'grid', gap: 4 }}>
+                <span>Sell part at earlier targets (%)</span>
+                <input placeholder="e.g. 50 or 50, 25" value={settings.book} onChange={(e) => saveSettings({ book: e.target.value.replace(/[^0-9, ]/g, '') })} style={field} />
+                <span style={muted}>Shares and NIFTY / BANKNIFTY options, on market buys. Empty sells nothing early.</span>
               </label>
             </div>
           </Card>

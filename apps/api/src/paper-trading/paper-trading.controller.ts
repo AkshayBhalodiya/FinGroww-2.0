@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ValidateNested, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, MaxLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { PaperTradingService } from './paper-trading.service';
@@ -22,6 +23,11 @@ class AddFundsDto {
   amount!: number;
 }
 
+class BookAtDto {
+  @IsNumber() @Min(0.05) price!: number;
+  @IsNumber() @Min(1) @Max(100) pct!: number;
+}
+
 class SubmitPaperOrderDto {
   @IsString() accountId!: string;
   @IsString() symbol!: string;
@@ -34,6 +40,7 @@ class SubmitPaperOrderDto {
   @IsOptional() @IsNumber() @Min(0.05) targetPrice?: number;
   @IsOptional() @IsBoolean() trailingSl?: boolean;
   @IsOptional() @IsEnum(['NRML', 'MIS']) product?: 'NRML' | 'MIS';
+  @IsOptional() @IsArray() @ArrayMaxSize(3) @ValidateNested({ each: true }) @Type(() => BookAtDto) bookAt?: BookAtDto[];
 }
 
 class ClosePaperPositionDto {

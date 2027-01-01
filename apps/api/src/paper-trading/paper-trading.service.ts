@@ -150,11 +150,12 @@ const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ 
 /** The part sales an index desk buy starts with: in whole lots, a third and two thirds of the way to the target. */
 function bookingSteps(
   account: { indexDesk?: unknown },
-  buy: { side: string; clientOrderId: string; quantity: number; targetPrice?: number },
+  buy: { side: string; clientOrderId: string; quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }> },
   symbol: string,
   price: number,
 ): Array<{ price: number; quantity: number; stop: number; done: boolean }> | undefined {
   const contract = parseContract(symbol);
+  if (buy.side === SetupDirection.BUY && buy.clientOrderId.startsWith('tip-')) return tipSteps(buy, contract ? INDEX_CONTRACTS[contract.underlying]?.lotSize : 1, price);
   if (buy.side !== SetupDirection.BUY || !buy.clientOrderId.startsWith('zth-') || !contract || !buy.targetPrice || buy.targetPrice <= price) return undefined;
   const desk = indexDeskOf(account);
   const lot = INDEX_CONTRACTS[contract.underlying].lotSize;
@@ -166,6 +167,28 @@ function bookingSteps(
   ].flatMap((step) => {
     const quantity = Math.floor(((buy.quantity / lot) * step.pct) / 100) * lot;
     return quantity > 0 ? [{ price: step.price, quantity, stop: step.stop, done: false }] : [];
+  });
+  return steps.length ? steps : undefined;
+}
+
+/**
+ * The part sales of a tip buy, at the targets before its last one. The stop moves to the cost after
+ * the first, then to the target before. Contracts whose lot size is not known here are left whole.
+ */
+function tipSteps(
+  buy: { quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }> },
+  lot: number | undefined,
+  price: number,
+): Array<{ price: number; quantity: number; stop: number; done: boolean }> | undefined {
+  const last = buy.targetPrice;
+  if (!lot || !last || !buy.bookAt?.length) return undefined;
+  const early = buy.bookAt.filter((s) => s.price > price && s.price < last).sort((a, b) => a.price - b.price);
+  let left = buy.quantity;
+  const steps = early.flatMap((step, i) => {
+    const quantity = Math.min(left, Math.floor(((buy.quantity / lot) * step.pct) / 100) * lot);
+    if (quantity <= 0) return [];
+    left -= quantity;
+    return [{ price: step.price, quantity, stop: i === 0 ? price : early[i - 1].price, done: false }];
   });
   return steps.length ? steps : undefined;
 }
@@ -978,6 +1001,8 @@ export class PaperTradingService {
       exitReason?: string;
       labStrategy?: string;
       entryReason?: PaperEntryReason;
+      /** Tip buys only: targets before the final one, and the percent of the position sold at each. */
+      bookAt?: Array<{ price: number; pct: number }>;
     },
   ): Promise<PaperOrderDto> {
     this.assertMarketOpen();
