@@ -42,6 +42,7 @@ const EXIT_LABELS: Record<string, string> = {
   AI_STOP_LOSS_HIT: 'Stop loss',
   STRATEGY_EXIT: 'Strategy exit',
   EXPIRY_SQUARE_OFF: 'Expiry square-off',
+  INTRADAY_SQUARE_OFF: 'Intraday square-off',
   MANUAL_CLOSE: 'Closed by you',
 };
 

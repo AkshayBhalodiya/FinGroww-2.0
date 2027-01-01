@@ -1104,6 +1104,28 @@ describe('PaperTradingService', () => {
       expect(res.closed).toEqual([expect.objectContaining({ reason: 'DAY_END_EXIT' })]);
     });
 
+    it('squares off an intraday position from 15:20 IST, and only that one', async () => {
+      const intraday = { ...bought('mkt-mis', ist('2026-12-31', '10:00')), product: 'MIS' as const };
+
+      expect((await sweepAt(ist('2026-12-31', '15:19'), intraday)).closed).toEqual([]);
+      const res = await sweepAt(ist('2026-12-31', '15:21'), intraday);
+
+      expect(res.closed).toEqual([expect.objectContaining({ symbol: 'RELIANCE', reason: 'INTRADAY_SQUARE_OFF' })]);
+      // Recorded as intraday, so the next check does not count it as still held.
+      expect(mockOrderModel.create.mock.calls.at(-1)![0][0]).toMatchObject({ side: SetupDirection.SELL, product: 'MIS', quantity: 10 });
+    });
+
+    it('takes no new intraday buys from 15:20 IST', async () => {
+      jest.useFakeTimers().setSystemTime(ist('2026-12-31', '15:21'));
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(0));
+
+      await expect(
+        service.submitOrder(userId.toString(), { accountId: accountId.toString(), symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 1, requestedPrice: 1000, clientOrderId: 'late-mis-1', product: 'MIS' }),
+      ).rejects.toMatchObject({ response: { code: 'INTRADAY_CLOSED' } });
+    });
+
     it('leaves positions bought elsewhere alone', async () => {
       const res = await sweepAt(ist('2026-12-31', '15:20'), bought('mkt-x', ist('2026-12-30', '11:00')));
 

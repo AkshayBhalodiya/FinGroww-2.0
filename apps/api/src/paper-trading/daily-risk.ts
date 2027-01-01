@@ -27,6 +27,43 @@ export const pastDayEnd = (now: Date): boolean => now.getTime() - istDayStart(no
 export const dueForDayEndExit = (buy: { clientOrderId?: string; createdAt: Date }, now: Date): boolean =>
   isDeskOrder(buy.clientOrderId) && (pastDayEnd(now) || buy.createdAt < istDayStart(now));
 
+/** Intraday (MIS) positions are sold from 15:20 IST. */
+const SQUARE_OFF_MS = (15 * 60 + 20) * 60_000;
+export const pastSquareOff = (now: Date): boolean => now.getTime() - istDayStart(now).getTime() >= SQUARE_OFF_MS;
+
+/**
+ * How much of one symbol must be squared off now: everything still held intraday from 15:20 IST, and
+ * before that only what an earlier day left over. A sale not marked intraday takes delivery shares first.
+ */
+export function intradayDue(
+  fills: Array<{ side: string; quantity: number; product?: 'NRML' | 'MIS'; createdAt: Date; filledAt?: Date }>,
+  now: Date,
+): number {
+  const today = istDayStart(now).getTime();
+  const at = (f: { createdAt: Date; filledAt?: Date }) => (f.filledAt ?? f.createdAt).getTime();
+  let total = 0;
+  let intraday = 0;
+  let earlier = 0;
+  for (const f of [...fills].sort((a, b) => at(a) - at(b))) {
+    if (f.side === SetupDirection.BUY) {
+      total += f.quantity;
+      if (f.product === 'MIS') {
+        intraday += f.quantity;
+        if (at(f) < today) earlier += f.quantity;
+      }
+      continue;
+    }
+    total = Math.max(0, total - f.quantity);
+    if (f.product === 'MIS') {
+      intraday = Math.max(0, intraday - f.quantity);
+      earlier = Math.max(0, earlier - f.quantity);
+    }
+    intraday = Math.min(intraday, total);
+    earlier = Math.min(earlier, intraday);
+  }
+  return pastSquareOff(now) ? intraday : earlier;
+}
+
 /** Realised loss on SELL fills since IST midnight, measured against average cost of the fills before them. */
 export function realisedLossToday(fills: RiskFill[], now: Date): number {
   const start = istDayStart(now).getTime();

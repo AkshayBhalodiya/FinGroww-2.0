@@ -25,7 +25,7 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
-import { istDayStart, realisedLossToday, dueForDayEndExit, isDeskOrder, pastDayEnd } from './daily-risk';
+import { istDayStart, realisedLossToday, dueForDayEndExit, isDeskOrder, pastDayEnd, intradayDue, pastSquareOff } from './daily-risk';
 import {
   MIN_TREND_ADX,
   SHORT_TREND_SMA_DAYS,
@@ -1052,6 +1052,10 @@ export class PaperTradingService {
       throw new BadRequestException({ code: 'DESK_CLOSED', message: 'ComeBack takes no new buys from 15:15 IST; its positions are being sold for the day' });
     }
 
+    if (payload.side === SetupDirection.BUY && payload.product === 'MIS' && pastSquareOff(new Date())) {
+      throw new BadRequestException({ code: 'INTRADAY_CLOSED', message: 'Intraday (MIS) buys stop at 15:20 IST; positions are being squared off' });
+    }
+
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
     await this.assertContractAllowed(normalizedSymbol, payload);
     // Only the filled part is traded; the rest of the request is dropped.
@@ -1715,7 +1719,7 @@ export class PaperTradingService {
     idempotencyKey: string,
     exitReason = 'MANUAL_CLOSE',
     quantity?: number,
-    options: { manual?: boolean } = {},
+    options: { manual?: boolean; product?: 'NRML' | 'MIS' } = {},
   ): Promise<PaperOrderDto> {
     const normalizedSymbol = symbol.toUpperCase().trim();
     const positions = await this.listPositions(userId, accountId);
@@ -1736,7 +1740,8 @@ export class PaperTradingService {
       requestedPrice: quote?.price ?? 0,
       clientOrderId: `close-${normalizedSymbol}-${idempotencyKey}`,
       exitReason,
-    }, options);
+      product: options.product,
+    }, { manual: options.manual });
   }
 
   /** Part of a position may be sold in whole units, and a contract's part in whole lots. */
@@ -1813,7 +1818,8 @@ export class PaperTradingService {
         const protector = protectiveOrder(orders);
         const contract = parseContract(pos.symbol);
         const expiring = contract !== null && dueForExpiryExit(contract, new Date());
-        if (!protector && !expiring) continue;
+        const intraday = Math.min(intradayDue(orders, new Date()), pos.quantity);
+        if (!protector && !expiring && !intraday) continue;
 
         const ruleExit = protector?.labStrategy
           ? Boolean(await this.lab?.exitDue(protector.labStrategy, pos.symbol, protector.createdAt))
@@ -1845,6 +1851,13 @@ export class PaperTradingService {
         if (protector && dueForDayEndExit(protector, new Date())) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `day-end-${Date.now()}`, 'DAY_END_EXIT');
           result.closed.push({ symbol: pos.symbol, reason: 'DAY_END_EXIT', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+          continue;
+        }
+
+        if (intraday) {
+          const part = intraday < pos.quantity ? intraday : undefined;
+          const order = await this.closePosition(userId, accountId, pos.symbol, `square-off-${Date.now()}`, 'INTRADAY_SQUARE_OFF', part, { product: 'MIS' });
+          result.closed.push({ symbol: pos.symbol, reason: 'INTRADAY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 
@@ -1927,7 +1940,7 @@ export class PaperTradingService {
       side: SetupDirection.BUY,
       status: 'FILLED',
       // Option and future holders are included even without a stop, so expiry is always settled.
-      $or: [{ stopLoss: { $gt: 0 } }, { targetPrice: { $gt: 0 } }, { symbol: /-(CE|PE|FUT)$/ }],
+      $or: [{ stopLoss: { $gt: 0 } }, { targetPrice: { $gt: 0 } }, { symbol: /-(CE|PE|FUT)$/ }, { product: 'MIS' }],
     });
     for (const id of accountIds) {
       const account = await this.accountModel.findById(id);
