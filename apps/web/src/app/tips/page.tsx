@@ -7,6 +7,7 @@ import type { PaperClosedTradeDto } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { ParsedTip, parseTip, sizeTip } from '../../lib/tips';
+import { tradingAccount } from '../../lib/trading-account';
 
 interface InboxItem {
   id: string;
@@ -16,7 +17,7 @@ interface InboxItem {
 }
 
 /** What the tip would trade right now, or why it cannot. */
-type Lookup = { symbol: string; price: number; lotSize: number; held: number; accountId: string } | { problem: string };
+type Lookup = { symbol: string; price: number; lotSize: number; held: number; accountId: string; accountName: string } | { problem: string };
 
 const INBOX_KEY = 'atp_tip_history';
 const SETTINGS_KEY = 'atp_tip_settings';
@@ -27,8 +28,7 @@ const button = { height: 34, padding: '0 14px', borderRadius: 8, border: '1px so
 const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
 
 async function lookUp(tip: ParsedTip): Promise<Lookup> {
-  let account = (await apiClient.listPaperAccounts()).data[0];
-  if (!account) account = (await apiClient.createPaperAccount('Virtual Desk')).data;
+  const account = await tradingAccount();
   let symbol = tip.symbol;
   let price: number;
   let lotSize = 1;
@@ -45,7 +45,7 @@ async function lookUp(tip: ParsedTip): Promise<Lookup> {
     price = (await apiClient.getPaperQuote(symbol)).data.price;
   }
   const held = (await apiClient.listPaperPositions(account.id)).data.find((p) => p.symbol === symbol)?.quantity ?? 0;
-  return { symbol, price, lotSize, held, accountId: account.id };
+  return { symbol, price, lotSize, held, accountId: account.id, accountName: account.name };
 }
 
 export default function TipsPage() {
@@ -93,6 +93,14 @@ export default function TipsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
 
+  // Bumped when the header switches portfolio, so holdings and the order follow it.
+  const [portfolio, setPortfolio] = useState(0);
+  useEffect(() => {
+    const changed = () => setPortfolio((n) => n + 1);
+    window.addEventListener('atp:accounts-changed', changed);
+    return () => window.removeEventListener('atp:accounts-changed', changed);
+  }, []);
+
   useEffect(() => {
     let alive = true;
     setLookup(null);
@@ -105,7 +113,7 @@ export default function TipsPage() {
     }, 500);
     return () => { alive = false; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, portfolio]);
 
   function saveSettings(next: { amount: number; trail: boolean }) {
     setAmount(next.amount);
@@ -198,7 +206,7 @@ export default function TipsPage() {
                   <>
                     <div>
                       Price now <strong>₹{fmt2(found.price)}</strong>
-                      {buying ? ` · ${quantity} units, about ₹${fmt2(quantity * price)}` : ` · you hold ${found.held}`}
+                      {buying ? ` · ${quantity} units, about ₹${fmt2(quantity * price)}` : ` · you hold ${found.held}`} · in {found.accountName}
                     </div>
                     {tip.trigger && tip.entry !== undefined && found.price < tip.entry && (
                       <div style={{ color: 'var(--bearish)' }}>The price has not reached ₹{fmt2(tip.entry)} yet. Placing now buys before the tip says to.</div>

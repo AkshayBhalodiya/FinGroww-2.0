@@ -8,6 +8,7 @@ import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { ContractFinder } from '../../components/ContractFinder';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
+import { tradingAccount } from '../../lib/trading-account';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -53,9 +54,7 @@ export default function MarketsPage() {
     setPlacing(true);
     setStatusMsg(null);
     try {
-      const accRes = await apiClient.listPaperAccounts();
-      let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk')).data;
+      const acc = await tradingAccount();
       const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol: activeRow.symbol,
@@ -69,7 +68,7 @@ export default function MarketsPage() {
         product,
         clientOrderId: `mkt-${activeRow.symbol}-${Date.now()}`,
       });
-      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${res.data.quantity} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)}`);
+      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${res.data.quantity} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)} in ${acc.name}.`);
     } catch (err) {
       setStatusMsg(`Error: ${(err as Error).message}`);
     } finally {

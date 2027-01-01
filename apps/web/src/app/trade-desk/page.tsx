@@ -18,6 +18,7 @@ import { TradePlan } from '../../components/ui/Charts';
 import { SetupHistory } from '../../components/SetupHistory';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
+import { tradingAccount } from '../../lib/trading-account';
 
 const categories: Array<{ label: string; value?: SetupCategory; saved?: boolean; performance?: boolean; history?: boolean }> = [
   { label: 'All setups', value: undefined },
@@ -372,12 +373,7 @@ export default function TradeDeskPage() {
       let paperMsg = '';
       if (mode === TradeMode.PAPER) {
         try {
-          const accountsRes = await apiClient.listPaperAccounts();
-          let account = accountsRes.data[0];
-          if (!account) {
-            const created = await apiClient.createPaperAccount('Virtual Desk');
-            account = created.data;
-          }
+          const account = await tradingAccount();
           const orderRes = await apiClient.submitPaperOrder({
             accountId: account.id,
             symbol: details.orderSymbol,

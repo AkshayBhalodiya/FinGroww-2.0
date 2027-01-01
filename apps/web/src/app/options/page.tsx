@@ -9,6 +9,7 @@ import { OiChart } from '../../components/ui/Charts';
 import { apiClient } from '../../lib/api';
 import { parseChainFilter } from '../../lib/contracts';
 import { StrategyBuilder } from '../../components/StrategyBuilder';
+import { tradingAccount } from '../../lib/trading-account';
 
 /** Shown until the full list arrives from the server. */
 const INDEX_UNDERLYINGS = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY'];
@@ -121,12 +122,7 @@ export default function OptionsPage() {
     setOrderError(null);
     setOrderStatus(null);
     try {
-      const accountsRes = await apiClient.listPaperAccounts();
-      let account = accountsRes.data[0];
-      if (!account) {
-        const created = await apiClient.createPaperAccount('Virtual Desk');
-        account = created.data;
-      }
+      const account = await tradingAccount();
       const expiryCompact = chain.expiry.replace(/-/g, '');
       const contractSym = `${chain.underlying}-${expiryCompact}-${tradeModal.strike}-${tradeModal.optionType}`;
       const qty = Math.max(1, lots) * lotSize;

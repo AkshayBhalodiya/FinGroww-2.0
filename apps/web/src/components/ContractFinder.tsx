@@ -7,6 +7,7 @@ import { SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from './ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../lib/api';
 import { ContractPrice, ContractRow, ContractSet, ContractType, chainPrices, contractRows } from '../lib/contracts';
+import { tradingAccount } from '../lib/trading-account';
 
 const UNDERLYINGS = ['NIFTY', 'BANKNIFTY'] as const;
 const TYPES: Array<[ContractType, string]> = [['ALL', 'Everything'], ['FUT', 'Futures'], ['CE', 'Calls'], ['PE', 'Puts']];
@@ -86,8 +87,7 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
     setPlacing(true);
     setMessage(null);
     try {
-      let account = (await apiClient.listPaperAccounts()).data[0];
-      if (!account) account = (await apiClient.createPaperAccount('Virtual Desk')).data;
+      const account = await tradingAccount();
       const buying = side === SetupDirection.BUY;
       const res = await submitOrderWithConfirm({
         accountId: account.id,
