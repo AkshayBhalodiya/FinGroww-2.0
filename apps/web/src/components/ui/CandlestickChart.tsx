@@ -7,6 +7,7 @@ import {
 } from 'lightweight-charts';
 import { ChartAnchor, MarketCandleDto, ema, fibRetracements, macd, rsi, sessionLevels, supertrend, trendPoints, vwap } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
+import { Shape, screenPoint, shapePrimitive } from './chartShapes';
 
 export interface ChartSetupOverlay {
   direction: 'BUY' | 'SELL';
@@ -34,16 +35,17 @@ const pill = (on: boolean) => ({
 }) as const;
 
 interface Drawing {
-  kind: 'TREND' | 'FIB';
+  kind: 'TREND' | 'FIB' | Shape['kind'];
   a: ChartAnchor;
   b: ChartAnchor;
+  text?: string;
 }
 
 type Tool = 'LEVEL' | Drawing['kind'];
 
 const isDrawing = (d: unknown): d is Drawing => {
   const { kind, a, b } = (d ?? {}) as Partial<Drawing>;
-  return (kind === 'TREND' || kind === 'FIB') && [a?.time, a?.price, b?.time, b?.price].every((n) => typeof n === 'number');
+  return ['TREND', 'FIB', 'RECT', 'MEASURE', 'TEXT'].includes(kind ?? '') && [a?.time, a?.price, b?.time, b?.price].every((n) => typeof n === 'number');
 };
 
 /** What the user drew, kept in this browser per symbol. */
@@ -82,6 +84,8 @@ export function CandlestickChart({
   const [tool, setTool] = useState<Tool | null>(null);
   /** First end of a two-click drawing. */
   const [pending, setPending] = useState<ChartAnchor | null>(null);
+  /** What the next note will say; a ref so typing does not rebuild the chart. */
+  const note = useRef('');
   const storageKey = `atp_chart_levels_${symbol}`;
   const [drawn, setDrawn] = useState<{ key: string; prices: number[] }>({ key: '', prices: [] });
   const levels = drawn.key === storageKey ? drawn.prices : [];
@@ -249,6 +253,24 @@ export function CandlestickChart({
         }
         return;
       }
+      if (d.kind === 'RECT' || d.kind === 'MEASURE' || d.kind === 'TEXT') {
+        const kind = d.kind;
+        const shape = shapePrimitive(chart, main, () => ({ ...next, kind }), barTimes, IST_SECONDS);
+        main.attachPrimitive(shape.primitive);
+        for (const end of kind === 'TEXT' ? (['a'] as const) : (['a', 'b'] as const)) {
+          handles.unshift({
+            at: () => screenPoint(chart, main, next[end], barTimes, IST_SECONDS),
+            move: (price, time) => {
+              const moved = { time: time ?? next[end].time, price };
+              if (kind === 'TEXT') next.a = next.b = moved;
+              else next[end] = trendPoints(moved, next[end === 'a' ? 'b' : 'a'], barTimes) ? moved : { ...next[end], price };
+              shape.repaint();
+            },
+            save,
+          });
+        }
+        return;
+      }
       if (!trendPoints(d.a, d.b, barTimes)) return;
       const series = chart.addSeries(LineSeries, { color: '#eab308', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
       const plot = () => {
@@ -289,11 +311,18 @@ export function CandlestickChart({
       // Past the last bar there is no time to anchor to.
       if (typeof event.time !== 'number') return;
       const point = { time: event.time - IST_SECONDS, price };
+      if (tool === 'TEXT') {
+        const text = note.current.trim();
+        if (!text) return;
+        saveDrawings([...drawings, { kind: 'TEXT', a: point, b: point, text }]);
+        setTool(null);
+        return;
+      }
       if (!pending) {
         setPending(point);
         return;
       }
-      if (tool === 'TREND' && point.time === pending.time) return;
+      if (tool !== 'FIB' && point.time === pending.time) return;
       saveDrawings([...drawings, { kind: tool, a: pending, b: point }]);
       setPending(null);
       setTool(null);
@@ -390,7 +419,7 @@ export function CandlestickChart({
         })}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} role="group" aria-label="Chart tools">
-        {([['LEVEL', 'Draw level'], ['TREND', 'Trend line'], ['FIB', 'Fibonacci']] as const).map(([key, label]) => (
+        {([['LEVEL', 'Draw level'], ['TREND', 'Trend line'], ['FIB', 'Fibonacci'], ['RECT', 'Rectangle'], ['MEASURE', 'Measure'], ['TEXT', 'Text']] as const).map(([key, label]) => (
           <button key={key} type="button" aria-pressed={tool === key} style={pill(tool === key)} onClick={() => pickTool(key)}>{label}</button>
         ))}
         {levels.length > 0 && <button type="button" style={pill(false)} onClick={() => saveLevels(levels.slice(0, -1))}>Undo level</button>}
@@ -400,10 +429,22 @@ export function CandlestickChart({
         <button type="button" style={pill(false)} onClick={() => chartRef.current?.timeScale().fitContent()}>Fit</button>
         <button type="button" style={pill(false)} onClick={fullScreen}>Full screen</button>
         <button type="button" style={pill(false)} onClick={savePng}>Save PNG</button>
+        {tool === 'TEXT' && (
+            <input
+              aria-label="Note text"
+              placeholder="Note text"
+              maxLength={60}
+              defaultValue={note.current}
+              onChange={(e) => { note.current = e.target.value; }}
+              style={{ ...pill(false), width: 180 }}
+            />
+        )}
         {tool && (
           <span style={{ fontSize: '0.75rem', color: colors.textSecondary }}>
             {tool === 'LEVEL'
               ? 'Click the chart at the price to mark.'
+              : tool === 'TEXT'
+              ? 'Type the note, then click where it goes.'
               : `Click the ${pending ? 'second' : 'first'} point${tool === 'FIB' ? ' (from the start of the move to its end)' : ''}.`}
           </span>
         )}
