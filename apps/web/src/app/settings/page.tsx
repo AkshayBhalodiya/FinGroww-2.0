@@ -13,6 +13,7 @@ export default function SettingsPage() {
   const [defaultProduct, setDefaultProduct] = useState<'NRML' | 'MIS'>('NRML');
   const [confirmBeforePlace, setConfirmBeforePlace] = useState(true);
   const [soundChime, setSoundChime] = useState(true);
+  const [afterHours, setAfterHours] = useState(false);
   // Empty string means "use the built-in rate".
   const [brokerage, setBrokerage] = useState('');
   const [slippage, setSlippage] = useState('');
@@ -35,6 +36,7 @@ export default function SettingsPage() {
         setDefaultProduct(data.defaultProduct);
         setConfirmBeforePlace(data.confirmBeforeOrder);
         setSoundChime(data.soundEnabled);
+        setAfterHours(data.afterHoursOrders);
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
         setDpCharge(data.dpCharge?.toString() ?? '');
@@ -54,6 +56,7 @@ export default function SettingsPage() {
         defaultProduct,
         confirmBeforeOrder: confirmBeforePlace,
         soundEnabled: soundChime,
+        afterHoursOrders: afterHours,
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
         dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
@@ -134,6 +137,13 @@ export default function SettingsPage() {
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>Confirm before placing paper order</span>
               <input type="checkbox" checked={confirmBeforePlace} onChange={(e) => setConfirmBeforePlace(e.target.checked)} />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>
+                Paper orders while the market is closed
+                <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Your own market orders fill at the last price. Limit orders and automatic trades still wait for market hours.</span>
+              </span>
+              <input type="checkbox" checked={afterHours} onChange={(e) => setAfterHours(e.target.checked)} />
             </label>
             {([
               ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],

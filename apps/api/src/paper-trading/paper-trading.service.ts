@@ -312,9 +312,9 @@ export class PaperTradingService {
   }
 
   /** MARKET orders need a fresh quote from the server. */
-  private async assertFreshQuote(symbol: string): Promise<{ price: number; source: string }> {
+  private async assertFreshQuote(symbol: string, allowOld = false): Promise<{ price: number; source: string }> {
     const quote = await this.quote(symbol.toUpperCase().trim());
-    if (!quote || this.isStale(quote)) {
+    if (!quote || (!allowOld && this.isStale(quote))) {
       throw new ServiceUnavailableException({
         code: 'STALE_FEED',
         message: 'Paper order rejected because market feed is stale',
@@ -949,6 +949,12 @@ export class PaperTradingService {
     return Math.min(order.quantity, limit);
   }
 
+  /** True when the market is closed and this user lets such an order fill at the last price. */
+  private async allowedAfterHours(userId: string, eligible: boolean): Promise<boolean> {
+    if (!eligible || getNseMarketSession().open) return false;
+    return (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.afterHoursOrders ?? false;
+  }
+
   private async userCosts(userId: string, product?: 'NRML' | 'MIS'): Promise<OrderCosts> {
     const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
     return {
@@ -1012,12 +1018,15 @@ export class PaperTradingService {
       /** The stop follows the best price seen, this many percent below it. */
       trailPct?: number;
     },
+    /** `manual` marks an order the user placed from the app, as opposed to one a rule or bot placed. */
+    { manual = false }: { manual?: boolean } = {},
   ): Promise<PaperOrderDto> {
-    this.assertMarketOpen();
+    const afterHours = await this.allowedAfterHours(userId, manual && payload.orderType === 'MARKET');
+    if (!afterHours) this.assertMarketOpen();
     // The client's feedFreshness is ignored (D4); only the server's quote check counts.
     let executionRefPrice = payload.requestedPrice;
     if (payload.orderType === 'MARKET') {
-      const liveQuote = await this.assertFreshQuote(payload.symbol);
+      const liveQuote = await this.assertFreshQuote(payload.symbol, afterHours);
       // Always execute MARKET orders at the live server price (keep requestedPrice in unit test mocks where source==='TEST')
       if (liveQuote.source !== 'TEST' && liveQuote.price > 0) {
         executionRefPrice = round2(liveQuote.price);
@@ -1694,6 +1703,7 @@ export class PaperTradingService {
     idempotencyKey: string,
     exitReason = 'MANUAL_CLOSE',
     quantity?: number,
+    options: { manual?: boolean } = {},
   ): Promise<PaperOrderDto> {
     const normalizedSymbol = symbol.toUpperCase().trim();
     const positions = await this.listPositions(userId, accountId);
@@ -1714,7 +1724,7 @@ export class PaperTradingService {
       requestedPrice: quote?.price ?? 0,
       clientOrderId: `close-${normalizedSymbol}-${idempotencyKey}`,
       exitReason,
-    });
+    }, options);
   }
 
   /** Part of a position may be sold in whole units, and a contract's part in whole lots. */

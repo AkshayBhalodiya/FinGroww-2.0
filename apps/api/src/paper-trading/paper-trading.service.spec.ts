@@ -575,6 +575,64 @@ describe('PaperTradingService', () => {
     });
   });
 
+  describe('orders while the market is closed', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+
+    const place = (manual: boolean, orderType: 'MARKET' | 'LIMIT' = 'MARKET') =>
+      service.submitOrder(
+        userId.toString(),
+        { accountId: accountId.toString(), symbol: 'RELIANCE', side: SetupDirection.BUY, orderType, quantity: 1, requestedPrice: 1000, clientOrderId: `closed-${orderType}-${manual}` },
+        { manual },
+      );
+    const allow = (afterHoursOrders: boolean) => {
+      (service as unknown as { prefModel: unknown }).prefModel = { findOne: jest.fn().mockResolvedValue({ afterHoursOrders }) };
+    };
+
+    beforeEach(() => {
+      process.env.ENFORCE_MARKET_HOURS_IN_TEST = 'true';
+      // A Sunday.
+      jest.useFakeTimers({ now: new Date('2027-01-03T12:00:00+05:30') });
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.create.mockResolvedValue([{ _id: new Types.ObjectId(), accountId, userId, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 1, requestedPrice: 1000, status: 'FILLED', createdAt: new Date() }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+      // Friday's closing price, two days old.
+      mockMarketData.getQuote.mockResolvedValue({ ...quoteAt(2 * 86_400), price: 1234, source: 'NSE' });
+    });
+    afterEach(() => {
+      delete process.env.ENFORCE_MARKET_HOURS_IN_TEST;
+      jest.useRealTimers();
+    });
+
+    it('fills your own market order at the last price when you have allowed it', async () => {
+      allow(true);
+
+      await place(true);
+
+      expect(mockOrderModel.create.mock.calls[0][0][0]).toMatchObject({ fillPrice: 1234.62 });
+    });
+
+    it('still refuses when not allowed, for automatic orders and for limit orders', async () => {
+      allow(false);
+      await expect(place(true)).rejects.toMatchObject({ response: { code: 'MARKET_CLOSED' } });
+
+      allow(true);
+      await expect(place(false)).rejects.toMatchObject({ response: { code: 'MARKET_CLOSED' } });
+      await expect(place(true, 'LIMIT')).rejects.toMatchObject({ response: { code: 'MARKET_CLOSED' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('treats closing a position yourself as your own order', async () => {
+      jest.spyOn(service, 'listPositions').mockResolvedValue([{ symbol: 'RELIANCE', quantity: 3 }] as never);
+      const submit = jest.spyOn(service, 'submitOrder').mockResolvedValue({} as never);
+
+      await service.closePosition(userId.toString(), accountId.toString(), 'RELIANCE', 'k1', undefined, undefined, { manual: true });
+
+      expect(submit).toHaveBeenCalledWith(userId.toString(), expect.objectContaining({ side: SetupDirection.SELL }), { manual: true });
+    });
+  });
+
   it('rejects cancelling a FILLED order', async () => {
     const userId = new Types.ObjectId();
     const orderId = new Types.ObjectId();

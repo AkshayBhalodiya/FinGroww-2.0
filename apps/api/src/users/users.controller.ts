@@ -19,6 +19,7 @@ class UpdatePreferencesDto {
   @IsOptional() @IsIn(['NRML', 'MIS']) defaultProduct?: 'NRML' | 'MIS';
   @IsOptional() @IsBoolean() confirmBeforeOrder?: boolean;
   @IsOptional() @IsBoolean() soundEnabled?: boolean;
+  @IsOptional() @IsBoolean() afterHoursOrders?: boolean;
   @IsOptional() @IsNumber() @Min(0) @Max(500) brokeragePerOrder?: number | null;
   @IsOptional() @IsNumber() @Min(0) @Max(5) slippagePct?: number | null;
   @IsOptional() @IsArray() @IsIn(['TRADES', 'FILLS', 'SIGNALS'], { each: true }) mutedAlerts?: string[];

@@ -32,6 +32,10 @@ export class UserPreference {
   @Prop({ default: true })
   soundEnabled!: boolean;
 
+  /** Lets the user's own market orders fill at the last price while NSE is closed. */
+  @Prop({ default: false })
+  afterHoursOrders!: boolean;
+
   /** Paper-fill overrides; unset keeps the built-in rate for the instrument. */
   @Prop({ min: 0, max: 500 })
   brokeragePerOrder?: number;

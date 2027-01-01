@@ -97,6 +97,8 @@ export interface UserPreferencesDto {
   defaultProduct: 'NRML' | 'MIS';
   confirmBeforeOrder: boolean;
   soundEnabled: boolean;
+  /** Your own market orders fill at the last price while NSE is closed. */
+  afterHoursOrders: boolean;
   mutedAlerts: string[];
   /** null or absent: the built-in rate applies. */
   brokeragePerOrder?: number | null;

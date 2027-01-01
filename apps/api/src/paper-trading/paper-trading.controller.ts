@@ -198,7 +198,7 @@ export class PaperTradingController {
   @Post('orders')
   @ApiOperation({ summary: 'Submit simulated paper order with slippage and charges' })
   submitOrder(@Req() req: { user: AuthenticatedUser }, @Body() dto: SubmitPaperOrderDto) {
-    return this.paperService.submitOrder(req.user.sub, dto);
+    return this.paperService.submitOrder(req.user.sub, dto, { manual: true });
   }
 
   @Patch('orders/:id')
@@ -237,7 +237,7 @@ export class PaperTradingController {
   @Post('positions/:symbol/close')
   @ApiOperation({ summary: 'Close an open simulated long at market (paper only)' })
   closePosition(@Req() req: { user: AuthenticatedUser }, @Param('symbol') symbol: string, @Body() dto: ClosePaperPositionDto) {
-    return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey, dto.exitReason, dto.quantity);
+    return this.paperService.closePosition(req.user.sub, dto.accountId, symbol, dto.idempotencyKey, dto.exitReason, dto.quantity, { manual: true });
   }
 
   @Patch('positions/:symbol/levels')
