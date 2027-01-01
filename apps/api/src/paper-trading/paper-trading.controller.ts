@@ -47,6 +47,13 @@ class SubmitPaperOrderDto {
   @IsOptional() @IsNumber() @Min(0.5) @Max(50) trailPct?: number;
 }
 
+class EstimateOrderDto {
+  @IsString() symbol!: string;
+  @Type(() => Number) @IsInt() @Min(1) quantity!: number;
+  @Type(() => Number) @IsNumber() @Min(0.05) price!: number;
+  @IsOptional() @IsEnum(['NRML', 'MIS']) product?: 'NRML' | 'MIS';
+}
+
 class AmendPaperOrderDto {
   @IsInt() @Min(1) quantity!: number;
   @IsNumber() @Min(0.05) requestedPrice!: number;
@@ -140,6 +147,12 @@ export class PaperTradingController {
   @ApiOperation({ summary: 'Choose what auto-trade may buy on this account' })
   setInstruments(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string, @Body() dto: SetInstrumentsDto) {
     return this.paperService.setAutoInstruments(req.user.sub, id, dto.instruments, dto.sizing);
+  }
+
+  @Get('estimate')
+  @ApiOperation({ summary: 'Charges and cash a simulated order would take' })
+  estimateOrder(@Req() req: { user: AuthenticatedUser }, @Query() query: EstimateOrderDto) {
+    return this.paperService.estimateOrder(req.user.sub, query);
   }
 
   @Post('accounts')

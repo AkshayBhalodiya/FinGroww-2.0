@@ -337,7 +337,7 @@ function Movers({ overview }: { overview: MarketOverviewData }) {
 
   const share = (s: MarketOverviewData['gainers'][number]) => ({ key: s.symbol, label: s.symbol, href: `/markets?symbol=${encodeURIComponent(s.symbol)}`, price: s.lastPrice, change: s.changePercent });
   const contract = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: `/chart/option?contract=${encodeURIComponent(m.symbol)}`, price: m.lastPrice, change: m.changePercent });
-  const future = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: `/chart/${m.underlying}`, price: m.lastPrice, change: m.changePercent });
+  const future = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: `/chart/future?contract=${encodeURIComponent(m.symbol)}`, price: m.lastPrice, change: m.changePercent });
   const rows = (side: 'gainers' | 'losers') =>
     kind === 'SHARES' ? overview[side].slice(0, 5).map(share) : kind === 'OPTIONS' ? (options?.[side] ?? []).map(contract) : (futures?.[side] ?? []).map(future);
   const gainers = rows('gainers');

@@ -1,4 +1,4 @@
-import { contractStats, dayRange, parseOptionSymbol } from '@atp/types';
+import { daysToExpiry, parseFutureSymbol, contractStats, dayRange, parseOptionSymbol } from '@atp/types';
 
 const leg = { ltp: 127.7, bid: 125.7, ask: 125.9, oi: 15_000_000, changeInOi: 8_300_000, volume: 298_000_000, iv: 10.31, greeks: { delta: 0.5464, gamma: 0.001, theta: -12, vega: 8, source: 'x', calculatedAt: '' } };
 const chain = { underlying: 'NIFTY', spotPrice: 25310.65, expiry: '2027-01-05', source: 'NSE_LIVE_OPTION_CHAIN', strikes: [{ strike: 25300, ce: leg }] } as never;
@@ -40,5 +40,21 @@ describe('dayRange', () => {
 
   it('is unknown without bars', () => {
     expect(dayRange([])).toBeNull();
+  });
+});
+
+describe('future contract', () => {
+  it('splits a future symbol into its parts', () => {
+    expect(parseFutureSymbol('NIFTY-20270125-FUT')).toEqual({ underlying: 'NIFTY', expiry: '2027-01-25' });
+  });
+
+  it.each(['NIFTY-20270105-25300-CE', 'RELIANCE', ''])('gives nothing for %s', (symbol) => {
+    expect(parseFutureSymbol(symbol)).toBeNull();
+  });
+
+  it('counts the days left from the IST date', () => {
+    // 20:00 UTC on 1 January is already 2 January in India.
+    expect(daysToExpiry('2027-01-05', new Date('2027-01-01T20:00:00Z'))).toBe(3);
+    expect(daysToExpiry('2027-01-05', new Date('2027-01-06T10:00:00+05:30'))).toBe(0);
   });
 });

@@ -153,8 +153,8 @@ export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS
                     <td style={{ padding: 8, textAlign: 'right', whiteSpace: 'nowrap' }}>
                       {prices[r.symbol] ? `₹${fmt2(prices[r.symbol].price)}` : '—'}
                       {r.type === 'FUT' && prices[r.symbol] && <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>model</span>}
-                      {r.type !== 'FUT' && prices[r.symbol] && (
-                        <Link href={`/chart/option?contract=${r.symbol}`} aria-label={`Details of ${name(r)}`} title="Chart and details" style={{ marginLeft: 6, color: 'var(--text-secondary)', verticalAlign: 'middle' }}>
+                      {prices[r.symbol] && (
+                        <Link href={`/chart/${r.type === 'FUT' ? 'future' : 'option'}?contract=${r.symbol}`} aria-label={`Details of ${name(r)}`} title={r.type === 'FUT' ? 'Details' : 'Chart and details'} style={{ marginLeft: 6, color: 'var(--text-secondary)', verticalAlign: 'middle' }}>
                           <LineChart size={13} />
                         </Link>
                       )}

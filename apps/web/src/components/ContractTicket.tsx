@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { SetupDirection } from '@atp/types';
 import { Card } from './ui/Primitives';
 import { marketOrder, orderPrices, OrderTypeFields } from './OrderType';
+import { OrderCost } from './OrderCost';
 import { apiClient, submitOrderWithConfirm } from '../lib/api';
 import { ContractRow } from '../lib/contracts';
 import { tradingAccount } from '../lib/trading-account';
@@ -84,6 +85,7 @@ export function ContractTicket({ contract, product }: { contract: ContractRow | 
             <span style={{ color: 'var(--text-secondary)' }}>Estimated value</span>
             <span>{!prices ? '—' : `₹${fmt2(prices.requestedPrice * lots * contract.lotSize)}`}</span>
           </div>
+          {prices && <OrderCost symbol={contract.symbol} quantity={lots * contract.lotSize} price={prices.requestedPrice} product={product} />}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
             <label style={{ display: 'grid', gap: 4 }}>
               <span>Stop-loss</span>

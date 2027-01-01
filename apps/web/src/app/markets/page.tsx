@@ -9,6 +9,7 @@ import { useLiveMarket } from '../../components/AppShell';
 import { ContractFinder } from '../../components/ContractFinder';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { marketOrder, orderPrices, OrderTypeFields } from '../../components/OrderType';
+import { OrderCost } from '../../components/OrderCost';
 import { tradingAccount } from '../../lib/trading-account';
 
 function fmt2(n: number): string {
@@ -341,6 +342,7 @@ export default function MarketsPage() {
                 <span>Est. value</span>
                 <span>{prices ? `₹${fmt2(prices.requestedPrice * qty)}` : '—'}</span>
               </div>
+              {prices && <OrderCost symbol={activeRow.symbol} quantity={qty} price={prices.requestedPrice} product={product} />}
               <button
                 type="button"
                 disabled={placing || !prices}

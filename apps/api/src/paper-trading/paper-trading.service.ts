@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -997,6 +997,17 @@ export class PaperTradingService {
       marginRate: pref?.futureMarginPct ? pref.futureMarginPct / 100 : undefined,
       product: product ?? pref?.defaultProduct,
     };
+  }
+
+  /** Charges and cash of a buy and of a sell, with the user's own brokerage, slippage and margin settings. */
+  async estimateOrder(userId: string, order: { symbol: string; quantity: number; price: number; product?: 'NRML' | 'MIS' }): Promise<OrderEstimateDto> {
+    const symbol = order.symbol.toUpperCase().trim();
+    const costs = await this.userCosts(userId, order.product);
+    const side = (direction: SetupDirection) => {
+      const { charges, cashDelta } = this.computeOrderFill(direction, order.price, order.quantity, symbol, costs);
+      return { charges, cash: Math.abs(cashDelta) };
+    };
+    return { margin: parseContract(symbol)?.kind === 'FUTURE', buy: side(SetupDirection.BUY), sell: side(SetupDirection.SELL) };
   }
 
   computeOrderFill(

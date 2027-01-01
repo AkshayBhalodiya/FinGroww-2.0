@@ -73,6 +73,7 @@ import {
   OptionType,
   OrderPreviewRequest,
   OrderPreviewResponse,
+  OrderEstimateDto,
   PaperAccountDto,
   PaperInstrument,
   PaperOrderDto,
@@ -711,6 +712,11 @@ export class AtpApiClient {
   }
   getPaperContracts(underlying: string): Promise<ApiSuccessResponse<{ underlying: string; spot: number; atmStrike: number; strikeStep: number; lotSize: number; optionExpiries: string[]; futureExpiries: string[] }>> {
     return this.request(`/api/v1/paper/contracts?underlying=${encodeURIComponent(underlying)}`);
+  }
+  estimatePaperOrder(order: { symbol: string; quantity: number; price: number; product?: 'NRML' | 'MIS' }): Promise<ApiSuccessResponse<OrderEstimateDto>> {
+    const qs = new URLSearchParams({ symbol: order.symbol, quantity: String(order.quantity), price: String(order.price) });
+    if (order.product) qs.set('product', order.product);
+    return this.request(`/api/v1/paper/estimate?${qs.toString()}`);
   }
   getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean; changePercent?: number }>> {
     return this.request(`/api/v1/paper/quote?symbol=${encodeURIComponent(symbol)}`);

@@ -27,3 +27,15 @@ export function dayRange(bars: Array<{ high: number; low: number }>): { high: nu
   if (!bars.length) return null;
   return { high: Math.max(...bars.map((b) => b.high)), low: Math.min(...bars.map((b) => b.low)) };
 }
+
+/** `NIFTY-20270125-FUT` into its parts; null for anything else. */
+export function parseFutureSymbol(symbol: string): { underlying: string; expiry: string } | null {
+  const m = /^([A-Z0-9&-]+)-(\d{4})(\d{2})(\d{2})-FUT$/.exec(symbol);
+  return m ? { underlying: m[1]!, expiry: `${m[2]}-${m[3]}-${m[4]}` } : null;
+}
+
+/** Whole days from today's date in India to the expiry date; 0 on and after it. */
+export function daysToExpiry(expiry: string, now: Date): number {
+  const today = new Date(now.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  return Math.max(0, Math.round((Date.parse(expiry) - Date.parse(today)) / 86_400_000));
+}

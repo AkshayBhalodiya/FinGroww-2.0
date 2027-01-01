@@ -317,3 +317,11 @@ export interface PaperProposalDto {
   targetPrice?: number;
   createdAt: string;
 }
+
+/** What an order of a given size and price would take, by the same maths that charges it. */
+export interface OrderEstimateDto {
+  /** True when a buy blocks margin instead of paying the full value. */
+  margin: boolean;
+  buy: { charges: number; cash: number };
+  sell: { charges: number; cash: number };
+}
