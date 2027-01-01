@@ -1,3 +1,5 @@
+import { pickMovers } from './movers';
+import { ticksToCandles } from './tick-candles';
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
   DataFreshness,
@@ -11,10 +13,10 @@ import {
   OptionType,
   PayoffLegInput,
   SetupDirection,
-  StrategyPayoffResponse,
-} from '@atp/types';
+  StrategyPayoffResponse, OptionMoversDto, CandleInterval, OptionChartDto } from '@atp/types';
 import { getNseMarketSession } from '../market-data/nse-market-hours';
 import { NseLiveChainResult, NseOptionChainProvider, nseDateToIso } from './nse-option-chain.provider';
+import { UpstoxService } from '../upstox/upstox.service';
 
 function round4(n: number): number {
   return Math.round((n + Number.EPSILON) * 10000) / 10000;
@@ -44,7 +46,10 @@ function normCdf(x: number): number {
 
 @Injectable()
 export class OptionsService {
-  constructor(@Optional() private readonly nseOptionChain?: NseOptionChainProvider) {}
+  constructor(
+    @Optional() private readonly nseOptionChain?: NseOptionChainProvider,
+    @Optional() private readonly upstox?: UpstoxService,
+  ) {}
 
   calculateGreeks(params: {
     spot: number;
@@ -89,6 +94,10 @@ export class OptionsService {
   async getLiveOrSimulatedChain(underlying = 'NIFTY', expiry?: string, strikeCount = 10): Promise<OptionChainSnapshotDto> {
     const clean = underlying.toUpperCase().trim() || 'NIFTY';
     const count = Math.min(20, Math.max(5, Math.floor(strikeCount) || 10));
+    const broker = await this.upstox?.fetchLiveChain(clean, expiry).catch(() => null);
+    if (broker) {
+      return { ...(await this.buildChainFromNseLive(broker, count)), source: 'UPSTOX_LIVE_OPTION_CHAIN' };
+    }
     const live = await this.nseOptionChain?.fetchLiveChain(clean, expiry).catch(() => null);
     if (live) {
       return this.buildChainFromNseLive(live, count);
@@ -100,6 +109,30 @@ export class OptionsService {
       return this.buildChainForSpot(clean, targetExpiry, spot, vix ?? 14, 'YAHOO_SPOT_VIX_BS');
     }
     return this.getChain(clean, targetExpiry);
+  }
+
+  /** Index option gainers and losers near the money, nearest expiry. */
+  async getMovers(): Promise<OptionMoversDto> {
+    const chains = await Promise.all(['NIFTY', 'BANKNIFTY'].map((u) => this.getLiveOrSimulatedChain(u)));
+    return pickMovers(chains);
+  }
+
+  /** Premium candles for a paper contract symbol; null when NSE has no trades to show for it. */
+  async getContractChart(symbol: string, interval: CandleInterval): Promise<OptionChartDto | null> {
+    const m = /^([A-Z0-9&-]+)-(\d{4})(\d{2})(\d{2})-(\d+(?:\.\d+)?)-(CE|PE)$/.exec(symbol.toUpperCase().trim());
+    if (!m) return null;
+    const [clean, underlying, year, month, day, strike, type] = m;
+    const data = await this.nseOptionChain
+      ?.fetchContractTicks(underlying, Number(strike), type as OptionType, `${year}-${month}-${day}`)
+      .catch(() => null);
+    if (!data) return null;
+    return {
+      symbol: clean,
+      underlying,
+      previousClose: data.previousClose,
+      candles: ticksToCandles(data.ticks, clean, interval),
+      source: 'NSE_SAMPLED_PRICES',
+    };
   }
 
   async getLiveQuote(
@@ -181,6 +214,7 @@ export class OptionsService {
               ltp: ceLtp,
               bid: round2(r.ce.buyPrice1 ?? ceLtp),
               ask: round2(r.ce.sellPrice1 ?? ceLtp),
+              changePercent: round2(r.ce.pChange ?? 0),
               oi: Math.round(r.ce.openInterest ?? 0),
               changeInOi: Math.round(r.ce.changeinOpenInterest ?? 0),
               iv: round2(r.ce.impliedVolatility ?? 0),
@@ -193,6 +227,7 @@ export class OptionsService {
               ltp: peLtp,
               bid: round2(r.pe.buyPrice1 ?? peLtp),
               ask: round2(r.pe.sellPrice1 ?? peLtp),
+              changePercent: round2(r.pe.pChange ?? 0),
               oi: Math.round(r.pe.openInterest ?? 0),
               changeInOi: Math.round(r.pe.changeinOpenInterest ?? 0),
               iv: round2(r.pe.impliedVolatility ?? 0),

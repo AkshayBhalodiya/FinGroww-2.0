@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Types } from 'mongoose';
+import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
 
 export type PaperAccountDocument = HydratedDocument<PaperAccount>;
 
@@ -36,6 +36,34 @@ export class PaperAccount {
   /** BALANCE: size by available cash (25% per trade). RISK: also limit by the risk-per-trade setting. */
   @Prop({ type: String, enum: ['BALANCE', 'RISK'], default: 'BALANCE' })
   autoSizing?: 'BALANCE' | 'RISK';
+
+  /** Run auto-trade from the server, with no browser open. */
+  @Prop({ default: false })
+  autoTrade?: boolean;
+
+  /** Watch a setup that fails only on price: a band around its entry, or the entry itself. */
+  @Prop({ type: String, enum: ['OFF', 'RANGE', 'FIXED'], default: 'OFF' })
+  priceWait?: 'OFF' | 'RANGE' | 'FIXED';
+
+  /** Width of the RANGE band, in percent either side of the entry. */
+  @Prop({ default: 0.5 })
+  priceWaitBand?: number;
+
+  /** Index option desk settings; unset fields take the defaults. */
+  @Prop({ type: SchemaTypes.Mixed })
+  indexDesk?: Record<string, unknown>;
+
+  /** Breakout desk settings; unset fields take the defaults. */
+  @Prop({ type: SchemaTypes.Mixed })
+  comeBackDesk?: Record<string, unknown>;
+
+  /** Auto buys wait for the owner's approval. */
+  @Prop({ default: false })
+  approvalRequired?: boolean;
+
+  /** Set when the owner removes the portfolio; its orders and ledger are kept. */
+  @Prop()
+  deletedAt?: Date;
 }
 
 export const PaperAccountSchema = SchemaFactory.createForClass(PaperAccount);

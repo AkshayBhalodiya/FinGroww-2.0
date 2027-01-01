@@ -34,6 +34,12 @@ export class MessagingController {
     return this.messaging.status(req.user.sub);
   }
 
+  @Post('messaging/test')
+  @ApiOperation({ summary: 'Send yourself a test alert on every connected channel' })
+  testAlert(@Req() req: { user: AuthenticatedUser }) {
+    return this.messaging.testAlert(req.user.sub);
+  }
+
   @Post('messaging/telegram/link')
   @ApiOperation({ summary: 'Create a short-lived link that connects the user to the Telegram bot' })
   linkTelegram(@Req() req: { user: AuthenticatedUser }) {

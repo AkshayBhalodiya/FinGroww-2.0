@@ -65,9 +65,9 @@ export class SetupsController {
 
   @Get('setups/rejection-backtrack')
   @UseGuards(OptionalJwtAuthGuard)
-  @ApiOperation({ summary: 'Backtrack rejected AI signals against subsequent market bars' })
-  getRejectionBacktrack() {
-    return this.setupsService.backtrackRejections();
+  @ApiOperation({ summary: 'Replay the setups the scanner refused against the daily bars that followed' })
+  getRejectionBacktrack(@Query('days') days?: string) {
+    return this.setupsService.rejectionReport(Number(days ?? 30));
   }
 
   @Get('setups/zth/scan')
@@ -75,6 +75,13 @@ export class SetupsController {
   @ApiOperation({ summary: 'Run AI-ZTH (Zero-to-Hero) NIFTY & BANKNIFTY VWAP/PCR/OI squeeze scan' })
   scanZth() {
     return this.setupsService.scanZth();
+  }
+
+  @Get('setups/zth/history')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'What the index desk saw bar by bar, newest first' })
+  zthHistory() {
+    return this.setupsService.zthHistory();
   }
 
   @Get('setups/comeback/scan')

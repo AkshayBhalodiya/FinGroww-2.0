@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import * as webpush from 'web-push';
-import { onNotificationSaved } from '../database/schemas/notification.schema';
+import { AlertCategory, onNotificationSaved } from '../database/schemas/notification.schema';
+import { UserPreference, UserPreferenceDocument } from '../database/schemas/user-preference.schema';
 import { PushSubscription, PushSubscriptionDocument } from '../database/schemas/push-subscription.schema';
 
 /** Only the browsers' own push services, so a made-up address cannot make the server call elsewhere. */
@@ -22,7 +23,10 @@ export function isPushEndpoint(value: string): boolean {
 export class PushService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PushService.name);
 
-  constructor(@InjectModel(PushSubscription.name) private readonly subscriptions: Model<PushSubscriptionDocument>) {}
+  constructor(
+    @InjectModel(PushSubscription.name) private readonly subscriptions: Model<PushSubscriptionDocument>,
+    @Optional() @InjectModel(UserPreference.name) private readonly preferences?: Model<UserPreferenceDocument>,
+  ) {}
 
   private keys(): { publicKey: string; privateKey: string } | null {
     const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
@@ -32,11 +36,21 @@ export class PushService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     if (!this.keys()) return;
-    onNotificationSaved((n) => void this.sendToUser(n.userId, { title: n.title, body: n.message }));
+    onNotificationSaved((n) => void this.sendUnlessMuted(n));
   }
 
   onModuleDestroy(): void {
     onNotificationSaved(undefined);
+  }
+
+  private async sendUnlessMuted(n: { userId: Types.ObjectId; title: string; message: string; category?: AlertCategory }): Promise<void> {
+    try {
+      if (n.category && (await this.preferences?.findOne({ userId: n.userId }))?.mutedAlerts?.includes(n.category)) return;
+    } catch (err) {
+      // An unreadable preference must not lose the alert.
+      this.logger.warn(`push preference read failed: ${(err as Error).message}`);
+    }
+    await this.sendToUser(n.userId, { title: n.title, body: n.message });
   }
 
   /** null when the server has no push keys, so the app can hide the switch. */

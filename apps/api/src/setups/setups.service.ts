@@ -1,4 +1,4 @@
-import { reportCard, ReportCardRow } from '@atp/types';
+import { isLiveChain, ComeBackScanDto, reportCard, ReportCardRow, ZthScanRowDto } from '@atp/types';
 import {
   BadRequestException,
   ConflictException,
@@ -16,6 +16,8 @@ import { BreakoutStrategyService } from '../strategy/breakout-strategy.service';
 import { computeAtr, computeEma, round2 } from '../strategy/indicators';
 import { computeMacd, computeRsi } from '../strategy/indicators-extended';
 import { evaluateRadarGates } from '../strategy/radar-gates';
+import { RadarRejection, RadarRejectionDocument } from '../database/schemas/radar-rejection.schema';
+import { buildRejectionReport, istDay, RejectionRecord, RejectionService, ReplayBar, replayRejection } from './rejection-replay';
 import { CandidateCheck, PrecomputedSetup, ScanBar, ScanMode, verifyCandidate } from './verify-candidate';
 import { detectMarketRegime, TrendRegime } from '../strategy/market-regime.engine';
 import { OhlcvBar } from '../strategy/indicators';
@@ -43,6 +45,10 @@ import {
   TradeStatus,
 } from '@atp/types';
 import { evaluateSetup, Lifecycle } from './setup-lifecycle';
+import { evaluateComeBack } from './comeback';
+import { afternoonBreakout, wallReversal } from './zth-modules';
+import { ZthScan, ZthScanDocument } from '../database/schemas/zth-scan.schema';
+import { ScanRun, ScanRunDocument } from '../database/schemas/scan-run.schema';
 import { Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import { MessagingService } from '../messaging/messaging.service';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
@@ -58,6 +64,10 @@ const SCANNER_SOURCE = 'LIVE_STRATEGY_SCANNER';
 const OPEN_STATUSES = [SetupStatus.ACTIVE, SetupStatus.TRIGGERED];
 const NOT_CONFIRMED = 'A newer scan no longer confirms this setup';
 const DAY_MS = 86_400_000;
+const COMEBACK_INDICES = [
+  { underlying: 'NIFTY', step: 50, minRange: 50, lotSize: 65 },
+  { underlying: 'BANKNIFTY', step: 100, minRange: 100, lotSize: 30 },
+];
 /** Rationale lines that quote a calculated option price. */
 const OPTION_PRICE_LINE = /^(Estimated Option Reference|Option Contract \(|Option Risk Plan)/;
 const REPORT_CARD_DAYS = 183;
@@ -79,9 +89,18 @@ export class SetupsService implements OnModuleInit {
     @Optional() private readonly riskService?: RiskService,
     @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
     @Optional() private readonly messaging?: MessagingService,
+    @Optional() @InjectModel(RadarRejection.name) private readonly rejectionModel?: Model<RadarRejectionDocument>,
+    @Optional() @InjectModel(ZthScan.name) private readonly zthScanModel?: Model<ZthScanDocument>,
+    @Optional() @InjectModel(ScanRun.name) private readonly scanRunModel?: Model<ScanRunDocument>,
   ) {}
 
   private readonly logger = new Logger(SetupsService.name);
+
+  /** The last thirty scans, newest last. */
+  async recentScans(): Promise<Array<{ at: Date; scanned: number; found: number; rejected: number }>> {
+    const rows = (await this.scanRunModel?.find().sort({ at: -1 }).limit(30)) ?? [];
+    return rows.reverse().map(({ at, scanned, found, rejected }) => ({ at, scanned, found, rejected }));
+  }
 
   private readonly signalAuditLog: Array<{
     signalKey: string | null;
@@ -117,71 +136,62 @@ export class SetupsService implements OnModuleInit {
     };
   }
 
-  async backtrackRejections() {
-    const rejected = this.signalAuditLog.filter((l) => l.action === 'REJECTED').slice(-40);
-    const results: Array<{
-      symbol: string;
-      gate: string;
-      reason: string;
-      at: string;
-      verdict: 'VALID_SAVED_LOSS' | 'FALSE_MISSED_WINNER' | 'NEUTRAL';
-      simulatedR: number;
-    }> = [];
+  /** Replays the setups the scanner refused over the last `days` days. */
+  async rejectionReport(days = 30, now = new Date()) {
+    const span = Math.min(180, Math.max(1, Math.floor(days) || 30));
+    const since = new Date(now.getTime() - span * 86_400_000);
+    const stored = this.rejectionModel
+      ? await this.rejectionModel.find({ rejectedAt: { $gte: since } }).sort({ rejectedAt: -1 }).limit(500)
+      : [];
 
-    if (this.marketData) {
-      const now = new Date();
-      const from = new Date(now.getTime() - 10 * 86_400_000);
-      for (const item of rejected.slice(0, 20)) {
-        const gate = item.reason.split(':')[0].trim() || 'OTHER';
-        const bars = await this.marketData.getCandles(item.symbol, '1d', from, now).catch(() => null);
-        if (!bars || bars.length < 2) {
-          results.push({ symbol: item.symbol, gate, reason: item.reason, at: item.timestamp, verdict: 'NEUTRAL', simulatedR: 0 });
-          continue;
-        }
-        const prev = bars[bars.length - 2];
-        const last = bars[bars.length - 1];
-        const range = Math.max(0.01, prev.high - prev.low);
-        const moveR = round2((last.close - prev.close) / range);
-        const verdict = moveR <= -0.25 ? 'VALID_SAVED_LOSS' : moveR >= 0.5 ? 'FALSE_MISSED_WINNER' : 'NEUTRAL';
-        results.push({ symbol: item.symbol, gate, reason: item.reason, at: item.timestamp, verdict, simulatedR: moveR });
-      }
+    const symbols = [...new Set(stored.map((r) => r.symbol))];
+    const barsBySymbol = new Map<string, ReplayBar[]>();
+    for (let i = 0; i < symbols.length && this.marketData; i += 20) {
+      await Promise.all(
+        symbols.slice(i, i + 20).map(async (symbol) => {
+          const bars = await this.marketData!.getCandles(symbol, '1d', since, now).catch(() => null);
+          barsBySymbol.set(symbol, (bars ?? []).filter((b) => this.isBarClosed(b.time, '1d', now.getTime())));
+        }),
+      );
     }
 
-    const saved = results.filter((r) => r.verdict === 'VALID_SAVED_LOSS');
-    const missed = results.filter((r) => r.verdict === 'FALSE_MISSED_WINNER');
-    const denom = saved.length + missed.length;
-    const filterAccuracyPercent = denom > 0 ? round2((saved.length / denom) * 100) : 0;
-    const savedR = round2(saved.reduce((a, b) => a + Math.abs(b.simulatedR), 0));
-    const missedR = round2(missed.reduce((a, b) => a + Math.abs(b.simulatedR), 0));
-    const netIfTakenR = round2(missedR - savedR);
-
-    const byGateMap = new Map<string, { total: number; saved: number; missed: number; netR: number }>();
-    for (const r of results) {
-      const cur = byGateMap.get(r.gate) ?? { total: 0, saved: 0, missed: 0, netR: 0 };
-      cur.total += 1;
-      if (r.verdict === 'VALID_SAVED_LOSS') cur.saved += 1;
-      if (r.verdict === 'FALSE_MISSED_WINNER') cur.missed += 1;
-      cur.netR = round2(cur.netR + r.simulatedR);
-      byGateMap.set(r.gate, cur);
-    }
+    const rows = stored.map((r) => {
+      const record: RejectionRecord = {
+        symbol: r.symbol,
+        service: r.service,
+        gate: r.gate,
+        reason: r.reason,
+        direction: r.direction,
+        entry: r.entry,
+        stop: r.stop,
+        target: r.target,
+        rejectedAt: r.rejectedAt,
+      };
+      return { ...record, ...replayRejection(record, barsBySymbol.get(r.symbol) ?? []) };
+    });
 
     return {
-      totalEvaluated: results.length,
-      savedCount: saved.length,
-      missedCount: missed.length,
-      filterAccuracyPercent,
-      savedR,
-      missedR,
-      netIfTakenR,
-      verdict: netIfTakenR <= 0 ? 'NET_SAVED' : 'NEEDS_TUNING',
-      byGate: [...byGateMap.entries()].map(([gate, s]) => ({
-        gate,
-        ...s,
-        accuracyPercent: s.saved + s.missed > 0 ? round2((s.saved / (s.saved + s.missed)) * 100) : 0,
+      days: span,
+      ...buildRejectionReport(rows),
+      items: rows.map(({ rejectedAt, exitAt, ...row }) => ({
+        ...row,
+        at: rejectedAt.toISOString(),
+        exitAt: exitAt?.toISOString() ?? null,
       })),
-      items: results,
-      timestamp: new Date().toISOString(),
+      timestamp: now.toISOString(),
     };
+  }
+
+  private async saveRejections(rejections: RejectionRecord[]) {
+    if (!this.rejectionModel || !rejections.length) return;
+    await this.rejectionModel
+      .bulkWrite(
+        rejections.map((r) => {
+          const key = `${r.symbol}|${r.service}|${istDay(r.rejectedAt)}`;
+          return { updateOne: { filter: { key }, update: { $setOnInsert: { key, ...r } }, upsert: true } };
+        }),
+      )
+      .catch((error) => this.logger.warn(`Could not store scanner rejections: ${error}`));
   }
 
   private recordAudit(entry: {
@@ -682,8 +692,8 @@ export class SetupsService implements OnModuleInit {
     try {
       const savers = await this.prefModel.find({ setupId: doc._id, state: 'SAVED' });
       for (const { userId } of savers) {
-        await this.notifications.create({ userId, title, message, read: false });
-        await this.messaging?.notify(String(userId), title, message);
+        await this.notifications.create({ userId, title, message, read: false, category: 'SIGNALS' });
+        await this.messaging?.notify(String(userId), title, message, 'SIGNALS');
       }
     } catch (err) {
       this.logger.warn(`Setup alert failed: ${(err as Error).message}`);
@@ -760,6 +770,32 @@ export class SetupsService implements OnModuleInit {
     let scanned = 0;
     let candidatesFound = 0;
     let rejectedLowProb = 0;
+    const refused: RejectionRecord[] = [];
+    const keepRefused = (
+      symbol: string,
+      service: RejectionService,
+      gate: string,
+      reason: string,
+      setup: {
+        direction: string;
+        entryZone: { min: number; max: number };
+        stopLoss: number;
+        targets: number[];
+        explanation?: { entryPrice?: number | null };
+      },
+    ) => {
+      refused.push({
+        symbol,
+        service,
+        gate,
+        reason,
+        direction: setup.direction === 'SELL' ? 'SELL' : 'BUY',
+        entry: setup.explanation?.entryPrice ?? (setup.entryZone.min + setup.entryZone.max) / 2,
+        stop: setup.stopLoss,
+        target: setup.targets[0],
+        rejectedAt: to,
+      });
+    };
 
     for (let i = 0; i < FNO_UNIVERSE.length; i += 20) {
       const batch = FNO_UNIVERSE.slice(i, i + 20);
@@ -824,6 +860,7 @@ export class SetupsService implements OnModuleInit {
               action: 'REJECTED',
               reason: `${gateRes.gate}: ${gateRes.reason}`,
             });
+            keepRefused(stock.symbol, 'DIRECTIONAL', String(gateRes.gate), String(gateRes.reason), evalResult);
           } else {
             candidatesFound += 1;
             const check = this.verifyCandidateHistory(mappedBars, stock.symbol, 'DIRECTIONAL', evalResult);
@@ -843,6 +880,7 @@ export class SetupsService implements OnModuleInit {
                 action: 'REJECTED',
                 reason: check.report?.reason ?? 'LOW_PROBABILITY_BACKTEST',
               });
+              keepRefused(stock.symbol, 'DIRECTIONAL', 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY_BACKTEST', evalResult);
             }
           }
         }
@@ -868,6 +906,7 @@ export class SetupsService implements OnModuleInit {
               action: 'REJECTED',
               reason: check.report?.reason ?? 'LOW_PROBABILITY_SWING',
             });
+            keepRefused(stock.symbol, 'SWING', 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY_SWING', swingResult);
           }
         }
         const posResult = this.strategy!.evaluatePositionalSetup(mappedBars, stock.symbol, {
@@ -892,10 +931,13 @@ export class SetupsService implements OnModuleInit {
               action: 'REJECTED',
               reason: check.report?.reason ?? 'LOW_PROBABILITY_POSITIONAL',
             });
+            keepRefused(stock.symbol, 'POSITIONAL', 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY_POSITIONAL', posResult);
           }
         }
       });
     }
+
+    await this.saveRejections(refused);
 
     const topStocks = stockCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
     const topSwings = swingCandidates.sort((a, b) => b.score - a.score).slice(0, 30);
@@ -927,6 +969,7 @@ export class SetupsService implements OnModuleInit {
           const check = this.verifyCandidateHistory(mapped, idxSym, idxMode, res);
           if (!check.passed) {
             rejectedLowProb += 1;
+            keepRefused(idxSym, idxMode, 'HISTORY_CHECK', check.report?.reason ?? 'LOW_PROBABILITY', res);
             continue;
           }
           const verifyNote =
@@ -945,6 +988,7 @@ export class SetupsService implements OnModuleInit {
           });
           if (!optAnalysis.accepted || !optAnalysis.optionContractAnalysis) {
             rejectedLowProb += 1;
+            keepRefused(idxSym, idxMode, 'OPTION_CONTRACT', 'No suitable option contract', res);
             continue;
           }
           const opt = optAnalysis.optionContractAnalysis;
@@ -1069,6 +1113,9 @@ export class SetupsService implements OnModuleInit {
 
     const buyCount = combined.filter((c) => c.direction === SetupDirection.BUY).length;
     const sellCount = combined.filter((c) => c.direction === SetupDirection.SELL).length;
+    await this.scanRunModel
+      ?.create({ at: to, scanned, found: combined.length, rejected: rejectedLowProb })
+      .catch((err: Error) => this.logger.warn(`scan not logged: ${err.message}`));
     return { scanned, candidatesFound, rejectedLowProb, found: combined.length, buyCount, sellCount, swingCount: topSwings.length };
   }
 
@@ -1345,6 +1392,8 @@ export class SetupsService implements OnModuleInit {
       barTime: string;
       status: string;
       reason: string;
+      /** The chain is NSE's live one, not a model. */
+      live: boolean;
       candidate: {
         strike: number;
         optionType: OptionType;
@@ -1356,6 +1405,8 @@ export class SetupsService implements OnModuleInit {
         t2: number;
         strategy: string;
       } | null;
+      /** Signals from the other setup modules, each with its own contract. */
+      others: Array<{ module: 'TRAP' | 'GAMMA'; candidate: { strike: number; optionType: OptionType; expiry: string; ltp: number; lotSize: number; sl: number; t1: number; t2: number; strategy: string } }>;
     }> = [];
 
     for (const underlying of ['NIFTY', 'BANKNIFTY']) {
@@ -1385,33 +1436,49 @@ export class SetupsService implements OnModuleInit {
       let reason = windowOpen ? 'NO_SQUEEZE_WALL' : 'OUTSIDE_ZTH_HOURS (09:20-14:40 IST)';
       let status = windowOpen ? 'SCANNING' : 'OUTSIDE WINDOW';
 
+      // The contract one strike out of the money on this side, priced from the chain.
+      const contractFor = (optType: OptionType, strategy: string) => {
+        const step = underlying === 'BANKNIFTY' ? 100 : 50;
+        const targetStrike = Math.round(spot / step) * step + (optType === OptionType.CE ? step : -step);
+        const row = [...(chain?.strikes ?? [])].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
+        const leg = optType === OptionType.CE ? row?.ce : row?.pe;
+        if (!chain || !row || !leg || leg.ltp <= 0) return null;
+        return {
+          strike: row.strike,
+          optionType: optType,
+          expiry: chain.expiry,
+          ltp: leg.ltp,
+          lotSize: chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
+          sl: Math.max(0.5, round2(leg.ltp * 0.65)),
+          t1: round2(leg.ltp * 1.6),
+          t2: round2(leg.ltp * 2.4),
+          strategy,
+        };
+      };
+
       if (chain && chain.strikes.length > 0) {
         const bullishSqueeze = (vwap === null || spot >= vwap) && (pcr === null || pcr >= 1.05);
         const bearishSqueeze = (vwap === null || spot <= vwap) && (pcr === null || pcr <= 0.88);
         const optType = bullishSqueeze ? OptionType.CE : bearishSqueeze ? OptionType.PE : pcr !== null && pcr >= 1 ? OptionType.CE : OptionType.PE;
-        const step = underlying === 'BANKNIFTY' ? 100 : 50;
-        const targetStrike = Math.round(spot / step) * step + (optType === OptionType.CE ? step : -step);
-        const row = [...chain.strikes].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
-        const leg = optType === OptionType.CE ? row?.ce : row?.pe;
-        if (row && leg && leg.ltp > 0) {
-          const strategy = bullishSqueeze || bearishSqueeze ? 'Writer Squeeze Breakout' : 'Expiry Wall Trap';
-          candidate = {
-            strike: row.strike,
-            optionType: optType,
-            expiry: chain.expiry,
-            ltp: leg.ltp,
-            lotSize: chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
-            sl: Math.max(0.5, round2(leg.ltp * 0.65)),
-            t1: round2(leg.ltp * 1.6),
-            t2: round2(leg.ltp * 2.4),
-            strategy,
-          };
-          if (windowOpen && (bullishSqueeze || bearishSqueeze)) {
-            status = 'SQUEEZE_CONFIRMED';
-            reason = `${strategy} (${optType} ${row.strike})`;
-          }
+        candidate = contractFor(optType, 'Writer Squeeze Breakout');
+        if (candidate && windowOpen && (bullishSqueeze || bearishSqueeze)) {
+          status = 'SQUEEZE_CONFIRMED';
+          reason = `${candidate.strategy} (${optType} ${candidate.strike})`;
         }
       }
+
+      // These read finished bars only, and only while the bar is recent.
+      const fresh = windowOpen && latest?.time !== undefined && now.getTime() - latest.time.getTime() <= 15 * 60_000;
+      const signals = fresh
+        ? ([
+            ['TRAP', 'Wall reversal', wallReversal(candles, { now, vwap, maxPain })],
+            ['GAMMA', 'Afternoon breakout', afternoonBreakout(candles, now)],
+          ] as const)
+        : [];
+      const others = signals.flatMap(([module, name, side]) => {
+        const found = side ? contractFor(side === 'CE' ? OptionType.CE : OptionType.PE, name) : null;
+        return found ? [{ module, candidate: found }] : [];
+      });
 
       scans.push({
         symbol: underlying,
@@ -1429,9 +1496,13 @@ export class SetupsService implements OnModuleInit {
         barTime,
         status,
         reason,
+        live: isLiveChain(chain?.source),
         candidate,
+        others,
       });
     }
+
+    if (windowOpen) await this.keepZthScans(indices).catch((err: Error) => this.logger.warn(`scan history not saved: ${err.message}`));
 
     return {
       evaluatedAt: now.toISOString(),
@@ -1442,104 +1513,68 @@ export class SetupsService implements OnModuleInit {
     };
   }
 
-  /**
-   * ComeBack multi-strategy telemetry for NIFTY & BANKNIFTY:
-   * Computes 5D High/Low, 1D High/Low, 15m ORB, MTF alignment (5m/15m/1h),
-   * Directional Efficiency (>= 0.35), and Bar Flips (<= 3).
-   */
-  async scanComeBack() {
+  /** One row a bar and index. A signal seen on a bar stays, whatever later checks of the same bar find. */
+  private async keepZthScans(indices: Array<{ underlying: string; barTime: string; status: string; reason: string; spot: number; pcr: number | null; others: Array<{ candidate: { strategy: string; optionType: string; strike: number } }> }>): Promise<void> {
+    if (!this.zthScanModel) return;
+    for (const index of indices) {
+      if (index.spot <= 0) continue;
+      const found = [
+        ...(index.status === 'SQUEEZE_CONFIRMED' ? [index.reason] : []),
+        ...index.others.map(({ candidate }) => `${candidate.strategy} (${candidate.optionType} ${candidate.strike})`),
+      ];
+      const signal = found.length > 0;
+      const row = { signal, reason: signal ? found.join(', ') : index.reason, spot: index.spot, pcr: index.pcr };
+      await this.zthScanModel.updateOne(
+        { underlying: index.underlying, barTime: new Date(index.barTime) },
+        signal ? { $set: row } : { $setOnInsert: row },
+        { upsert: true },
+      );
+    }
+  }
+
+  /** Newest first; about three sessions of both indices. */
+  async zthHistory(): Promise<ZthScanRowDto[]> {
+    const rows = (await this.zthScanModel?.find().sort({ barTime: -1, underlying: 1 }).limit(400)) ?? [];
+    return rows.map((r) => ({ underlying: r.underlying, barTime: r.barTime.toISOString(), signal: r.signal, reason: r.reason, spot: r.spot, pcr: r.pcr ?? null }));
+  }
+
+  /** NIFTY and BANKNIFTY option buys: opening-range breakout and range-move signals from closed 5-minute bars. */
+  async scanComeBack(): Promise<ComeBackScanDto> {
     const now = new Date();
-    const from7d = new Date(now.getTime() - 7 * DAY_MS);
+    const from = new Date(now.getTime() - 10 * DAY_MS);
 
     const indices = await Promise.all(
-      ['NIFTY', 'BANKNIFTY'].map(async (underlying) => {
-        const [m5, m15, h1, chain] = await Promise.all([
-          this.marketData ? this.marketData.getCandles(underlying, '5m', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
-          this.marketData ? this.marketData.getCandles(underlying, '15m', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
-          this.marketData ? this.marketData.getCandles(underlying, '1h', from7d, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
+      COMEBACK_INDICES.map(async ({ underlying, step, minRange, lotSize }) => {
+        const [bars, chain] = await Promise.all([
+          this.marketData ? this.marketData.getCandles(underlying, '5m', from, now).then((r) => r ?? []).catch(() => []) : Promise.resolve([]),
           this.optionsService ? this.optionsService.getLiveOrSimulatedChain(underlying).catch(() => null) : Promise.resolve(null),
         ]);
-
-        const spot = round2(chain?.spotPrice ?? m5[m5.length - 1]?.close ?? 0);
-        const fiveDayHigh = m15.length > 0 ? round2(Math.max(...m15.map((c) => c.high))) : spot;
-        const fiveDayLow = m15.length > 0 ? round2(Math.min(...m15.map((c) => c.low))) : spot;
-
-        // Latest session day bars
-        const latestDay = m15[m15.length - 1]?.time ? m15[m15.length - 1].time.toISOString().slice(0, 10) : '';
-        const dayM15 = latestDay ? m15.filter((c) => c.time.toISOString().startsWith(latestDay)) : m15.slice(-25);
-        const oneDayHigh = dayM15.length > 0 ? round2(Math.max(...dayM15.map((c) => c.high))) : spot;
-        const oneDayLow = dayM15.length > 0 ? round2(Math.min(...dayM15.map((c) => c.low))) : spot;
-        const orbHigh = dayM15[0] ? round2(dayM15[0].high) : spot;
-        const orbLow = dayM15[0] ? round2(dayM15[0].low) : spot;
-
-        const dirOf = (arr: typeof m5) => {
-          if (arr.length < 2) return 'FLAT' as const;
-          const prev = arr[arr.length - 2].close;
-          const curr = arr[arr.length - 1].close;
-          return curr > prev ? ('UP' as const) : curr < prev ? ('DOWN' as const) : ('FLAT' as const);
+        const result = evaluateComeBack(bars, { now, minRange });
+        const spot = round2(chain?.spotPrice ?? bars[bars.length - 1]?.close ?? 0);
+        const atm = Math.round(spot / step) * step;
+        const tick = (price: number) => Math.round(price * 20) / 20;
+        const legsFor = (optionType: OptionType) => {
+          const inward = optionType === OptionType.CE ? -step : step;
+          return ([['ITM1', atm + inward], ['ATM', atm], ['OTM1', atm - inward]] as const).flatMap(([label, strike]) => {
+            const row = chain?.strikes.find((r) => r.strike === strike);
+            const ltp = (optionType === OptionType.CE ? row?.ce : row?.pe)?.ltp ?? 0;
+            return ltp > 0 ? [{ label, strike, optionType, ltp, stopLoss: tick(ltp * 0.85), target: tick(ltp * 1.3) }] : [];
+          });
         };
-        const mtf = { m5: dirOf(m5), m15: dirOf(m15), h1: dirOf(h1) };
-
-        // Efficiency & Bar Flips on last 12 5m bars
-        const recent = m5.slice(-12);
-        let pathSum = 0;
-        let flips = 0;
-        let lastSign = 0;
-        for (let i = 1; i < recent.length; i += 1) {
-          const d = recent[i].close - recent[i - 1].close;
-          pathSum += Math.abs(d);
-          const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
-          if (sign !== 0 && lastSign !== 0 && sign !== lastSign) flips += 1;
-          if (sign !== 0) lastSign = sign;
-        }
-        const netMove = recent.length >= 2 ? Math.abs(recent[recent.length - 1].close - recent[0].close) : 0;
-        const efficiency = pathSum > 0 ? round2(netMove / pathSum) : 0;
-
-        const orbBreakout = spot > orbHigh ? 'CE' : spot < orbLow ? 'PE' : mtf.m15 === 'UP' ? 'CE' : 'PE';
-        const optionType = orbBreakout === 'CE' ? OptionType.CE : OptionType.PE;
-        const step = underlying === 'BANKNIFTY' ? 100 : 50;
-        const atmStrike = Math.round(spot / step) * step;
-
-        const legs = ([-1, 0, 1] as const).map((off) => {
-          const strike = atmStrike + off * step;
-          const row = chain?.strikes.find((r) => r.strike === strike) ??
-            chain?.strikes.slice().sort((a, b) => Math.abs(a.strike - strike) - Math.abs(b.strike - strike))[0];
-          const leg = optionType === OptionType.CE ? row?.ce : row?.pe;
-          const label = off === 0 ? 'ATM' : off === -1 ? (optionType === OptionType.CE ? 'ITM1' : 'OTM1') : (optionType === OptionType.CE ? 'OTM1' : 'ITM1');
-          return {
-            label,
-            strike: row?.strike ?? strike,
-            optionType,
-            ltp: leg?.ltp ?? 0,
-            expiry: chain?.expiry ?? '',
-            lotSize: chain?.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
-          };
-        });
-
         return {
           underlying,
           spot,
-          fiveDayHigh,
-          fiveDayLow,
-          oneDayHigh,
-          oneDayLow,
-          orbHigh,
-          orbLow,
-          mtf,
-          efficiency,
-          barFlips: flips,
-          efficiencyPass: efficiency >= 0.35 && flips <= 3,
-          dayRangePts: round2(oneDayHigh - oneDayLow),
           pcr: chain?.pcr ?? null,
-          recommendedType: optionType,
-          legs,
+          expiry: chain?.expiry ?? '',
+          lotSize: chain?.lotSize ?? lotSize,
+          minRange,
+          live: isLiveChain(chain?.source),
+          ...result,
+          legs: { CE: legsFor(OptionType.CE), PE: legsFor(OptionType.PE) },
         };
       }),
     );
 
-    return {
-      evaluatedAt: now.toISOString(),
-      indices,
-    };
+    return { evaluatedAt: now.toISOString(), indices };
   }
 }

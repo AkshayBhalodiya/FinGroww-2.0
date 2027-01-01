@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Types } from 'mongoose';
+import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
 import { PaperEntryReason, SetupDirection } from '@atp/types';
 
 export type PaperOrderDocument = HydratedDocument<PaperOrder>;
@@ -42,14 +42,38 @@ export class PaperOrder {
   @Prop()
   stopLoss?: number;
 
+  /** Stop given with the order; trailing and edits change stopLoss only. */
+  @Prop()
+  initialStop?: number;
+
   @Prop()
   targetPrice?: number;
 
   @Prop()
   trailTarget?: number;
 
+  /** Parts to sell on the way to the target, and the stop to hold after each. */
+  @Prop({ type: [SchemaTypes.Mixed], default: undefined })
+  booking?: Array<{ price: number; quantity: number; stop: number; done: boolean }>;
+
   @Prop({ default: false })
   trailingSl?: boolean;
+
+  /** The stop follows the best price seen, this many percent below it. */
+  @Prop()
+  trailPct?: number;
+
+  /** When a waiting limit order traded; a market order trades at createdAt. */
+  @Prop()
+  filledAt?: Date;
+
+  /** Set only on a partial fill: what was asked for. quantity is what traded. */
+  @Prop({ min: 1 })
+  requestedQuantity?: number;
+
+  /** Intraday or carry forward; decides which brokerage was charged. */
+  @Prop({ type: String, enum: ['NRML', 'MIS'] })
+  product?: 'NRML' | 'MIS';
 
   @Prop()
   exitReason?: string;
@@ -71,6 +95,10 @@ export class PaperOrder {
 
   @Prop({ required: true, enum: ['FILLED', 'PENDING', 'CANCELLED', 'REJECTED', 'PARTIALLY_FILLED'] })
   status!: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
+
+  /** Why the server cancelled it; absent when the owner did. */
+  @Prop()
+  cancelReason?: string;
 }
 
 export const PaperOrderSchema = SchemaFactory.createForClass(PaperOrder);

@@ -1,364 +1,481 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { PaperOrderDto, SetupItem } from '@atp/types';
-import { Card, LoadingState } from '../../components/ui/Primitives';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { PaperInstrument, PaperWaitingDto, PriceWaitMode, SetupItem, paperSymbolLabel } from '@atp/types';
+import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
+import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
+import { Approvals } from '../../components/Approvals';
+import { Book, loadBook } from '../../lib/book';
+import { dayPnl } from '../../lib/day-pnl';
+import { inPeriod, stats } from '../../lib/performance';
 
-type RiskPreset = 'CONSERVATIVE' | 'MODERATE' | 'AGGRESSIVE';
+type Tab = 'DESK' | 'MONITOR' | 'COMPARISON' | 'SETTINGS';
+type Monitor = Awaited<ReturnType<typeof apiClient.getRadarMonitor>>['data'];
+type Risk = Awaited<ReturnType<typeof apiClient.getRiskSettings>>['data'];
 
-const PRESETS: Record<RiskPreset, { minOdds: number; slPct: number; riskPct: number; minScore: number }> = {
-  CONSERVATIVE: { minOdds: 70, slPct: 12, riskPct: 0.5, minScore: 80 },
-  MODERATE: { minOdds: 64, slPct: 15, riskPct: 1.0, minScore: 72 },
-  AGGRESSIVE: { minOdds: 58, slPct: 15, riskPct: 2.0, minScore: 65 },
-};
+const TABS: Array<[Tab, string]> = [['DESK', 'AI Desk'], ['MONITOR', 'Radar Monitor'], ['COMPARISON', 'AI vs tips vs manual'], ['SETTINGS', 'Settings']];
+const INSTRUMENTS: Array<[PaperInstrument, string]> = [['STOCKS', 'Shares'], ['INDEX_OPTIONS', 'Index options'], ['INDEX_FUTURES', 'Index futures']];
+const SCORES = [65, 72, 80];
+
+const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (n: number) => `${n < 0 ? '-' : ''}₹${fmt2(Math.abs(n))}`;
+const signed = (n: number) => `${n > 0 ? '+' : ''}${money(n)}`;
+const price = (n: number | undefined) => (n === undefined ? '—' : money(n));
+const tone = (n: number) => (n > 0 ? 'var(--bullish)' : n < 0 ? 'var(--bearish)' : 'var(--text-primary)');
+const byTheScanner = (source?: string) => source !== undefined && !['Manual', 'Pasted tip', 'AI - ZTH', 'AI - Wealth'].includes(source) && !source.startsWith('ComeBack');
+
+const button = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
+const chip = (on: boolean) => ({ ...button, borderColor: on ? 'var(--border-strong)' : 'var(--border-subtle)', backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)' }) as const;
+const table = { width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' } as const;
+const line = { borderBottom: '1px solid var(--border-subtle)' } as const;
+const cell = (right = true) => ({ padding: 8, textAlign: right ? 'right' : 'left' }) as const;
+const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
+const row = { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } as const;
+const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 } as const;
+
+function Tile({ label, value, note, color }: { label: string; value: string; note?: string; color?: string }) {
+  return (
+    <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{label}</div>
+      <div style={{ fontSize: '1.375rem', fontWeight: 500, color }}>{value}</div>
+      {note && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{note}</div>}
+    </div>
+  );
+}
+
+function Table({ columns, empty, children }: { columns: Array<[string, boolean?]>; empty: string | null; children: React.ReactNode }) {
+  if (empty) return <div style={muted}>{empty}</div>;
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={table} className="tabular-nums">
+        <thead>
+          <tr style={{ ...line, color: 'var(--text-secondary)' }}>
+            {columns.map(([label, left]) => <th key={label} style={cell(!left)}>{label}</th>)}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Setups that passed every check but the price. Hidden when waiting is off. */
+function Waiting({ accountId, busy, run }: { accountId: string; busy: boolean; run: (action: () => Promise<string>) => Promise<void> }) {
+  const [rows, setRows] = useState<PaperWaitingDto[]>([]);
+
+  useEffect(() => {
+    const load = () => void apiClient.listPaperWaiting(accountId).then((res) => setRows(res.data)).catch(() => {});
+    load();
+    const timer = setInterval(load, 15_000);
+    return () => clearInterval(timer);
+  }, [accountId, busy]);
+
+  return (
+    <Card title={`Waiting for price (${rows.length})`} subtitle="Bought by the server when the price arrives, even with this page closed. Good for today only.">
+      <Table columns={[['Symbol', true], ['Buys at'], ['Stop-loss'], ['Target'], ['']]} empty={rows.length ? null : 'Nothing is waiting for its price.'}>
+        {rows.map((w) => (
+          <tr key={w.id} style={line}>
+            <td style={{ ...cell(false), fontWeight: 500 }}>{paperSymbolLabel(w.symbol)}</td>
+            <td style={cell()}>{w.low === w.high ? money(w.entry) : `${money(w.low)} to ${money(w.high)}`}</td>
+            <td style={cell()}>{money(w.stopLoss)}</td>
+            <td style={cell()}>{money(w.target)}</td>
+            <td style={cell()}>
+              <button type="button" style={button} disabled={busy} onClick={() => void run(async () => {
+                await apiClient.cancelPaperWaiting(w.id);
+                return `Stopped waiting for ${paperSymbolLabel(w.symbol)}.`;
+              })}>Remove</button>
+            </td>
+          </tr>
+        ))}
+      </Table>
+    </Card>
+  );
+}
 
 export default function AiRadarPage() {
-  const [tab, setTab] = useState<'DESK' | 'MONITOR' | 'COMPARISON' | 'SETTINGS'>('DESK');
-  const [preset, setPreset] = useState<RiskPreset>('MODERATE');
+  const { overview } = useLiveMarket();
+  const [tab, setTab] = useState<Tab>('DESK');
+  const [book, setBook] = useState<Book | null>(null);
   const [setups, setSetups] = useState<SetupItem[]>([]);
-  const [monitor, setMonitor] = useState<Awaited<ReturnType<typeof apiClient.getRadarMonitor>>['data'] | null>(null);
-  const [orders, setOrders] = useState<PaperOrderDto[]>([]);
-  const [accountCash, setAccountCash] = useState<number>(0);
-  const [accountPnl, setAccountPnl] = useState<number>(0);
-  const [accountName, setAccountName] = useState<string>('Main portfolio');
+  const [monitor, setMonitor] = useState<Monitor | null>(null);
+  const [risk, setRisk] = useState<Risk | null>(null);
+  const [minScore, setMinScore] = useState(72);
+  const [maxOpen, setMaxOpen] = useState('');
+  const [lossLimit, setLossLimit] = useState('');
+  const [autoCapital, setAutoCapital] = useState('');
   const [loading, setLoading] = useState(true);
-  const [scanning, setScanning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [selectedSetup, setSelectedSetup] = useState<SetupItem | null>(null);
   const [checkSymbol, setCheckSymbol] = useState('');
 
-  async function loadAll() {
-    setLoading(true);
+  const load = useCallback(async () => {
     try {
-      const [sRes, mRes, accRes] = await Promise.all([
-        apiClient.listSetups(),
-        apiClient.getRadarMonitor(),
-        apiClient.listPaperAccounts().catch(() => ({ data: [] })),
-      ]);
+      const [sRes, mRes, accRes] = await Promise.all([apiClient.listSetups(), apiClient.getRadarMonitor(), apiClient.listPaperAccounts()]);
       setSetups(sRes.data);
       setMonitor(mRes.data);
-      const firstAcc = accRes.data[0];
-      if (firstAcc) {
-        setAccountCash(firstAcc.cashBalance);
-        setAccountPnl(firstAcc.realizedPnl);
-        setAccountName(firstAcc.name);
-        const oRes = await apiClient.listPaperOrders(firstAcc.id).catch(() => ({ data: [] }));
-        setOrders(oRes.data);
-      }
-    } catch {
-      // ignore
+      const saved = window.localStorage.getItem('atp_active_paper_account');
+      const account = accRes.data.find((a) => a.id === saved) ?? accRes.data[0];
+      setBook(account ? await loadBook(account) : null);
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }
-
-  useEffect(() => {
-    void loadAll();
   }, []);
 
-  async function onRunScan() {
-    setScanning(true);
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), 15_000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  // Loaded once, so the 15-second refresh does not overwrite what is being typed.
+  useEffect(() => {
+    apiClient.getRiskSettings().then((r) => {
+      setRisk(r.data);
+      setMaxOpen(String(r.data.maxOpenPositions));
+      setLossLimit(String(r.data.dailyLossLimit));
+      setAutoCapital(r.data.autoCapital ? String(r.data.autoCapital) : '');
+    }).catch(() => undefined);
+  }, []);
+
+  async function run(action: () => Promise<string>) {
+    setBusy(true);
+    setMessage(null);
     try {
-      await apiClient.scanLiveSetups();
-      await loadAll();
+      setMessage(await action());
+      await load();
+    } catch (err) {
+      setMessage(`Error: ${(err as Error).message}`);
     } finally {
-      setScanning(false);
+      setBusy(false);
     }
   }
 
-  const cfg = PRESETS[preset];
-  const qualified = setups.filter((s) => s.score >= cfg.minScore);
+  const scan = () => void run(async () => {
+    const res = await apiClient.scanLiveSetups();
+    return `Scanned ${res.data.scanned} stocks.`;
+  });
+
+  const saveLimits = () => void run(async () => {
+    const res = await apiClient.updateRiskSettings({ maxOpenPositions: Number(maxOpen), dailyLossLimit: Number(lossLimit), autoCapital: Number(autoCapital) || 0 });
+    setRisk(res.data);
+    return 'Limits saved.';
+  });
+
+  function toggleInstrument(current: PaperInstrument[], value: PaperInstrument) {
+    if (!book) return;
+    const next = current.includes(value) ? current.filter((i) => i !== value) : [...current, value];
+    if (next.length === 0) return setMessage('Keep at least one instrument type on.');
+    void run(async () => {
+      await apiClient.setPaperInstruments(book.account.id, next);
+      return 'Saved what auto-trade may buy.';
+    });
+  }
+
+  if (loading) return <LoadingState label="Loading AI Radar" />;
+
+  const orders = book?.orders ?? [];
+  const sourceOf = (symbol: string) => orders.find((o) => o.symbol === symbol && o.side === 'BUY' && o.status === 'FILLED')?.source;
+  const open = (book?.rows ?? []).filter((r) => byTheScanner(sourceOf(r.symbol)));
+  const closed = book?.closed ?? [];
+  const aiClosed = closed.filter((t) => t.origin === 'Auto-trade');
+  const aiToday = inPeriod(aiClosed, 'TODAY');
+  const invested = open.reduce((total, r) => total + r.invested, 0);
+  const openPnl = open.reduce((total, r) => total + r.pnl, 0);
+  const aiSymbols = new Set([...open.map((r) => r.symbol), ...aiClosed.map((t) => t.symbol)]);
+  const today = dayPnl(
+    orders.filter((o) => aiSymbols.has(o.symbol)),
+    (symbol) => open.find((r) => r.symbol === symbol)?.price,
+    (symbol) => {
+      const quote = overview?.stocks?.find((s) => s.symbol.toUpperCase() === symbol);
+      return quote ? quote.lastPrice / (1 + quote.changePercent / 100) : undefined;
+    },
+  );
+  const totalPnl = stats(aiClosed).netPnl + openPnl;
+  const bookedToday = stats(inPeriod(closed, 'TODAY')).netPnl;
+  const qualified = setups.filter((s) => s.score >= minScore);
+  const instruments = book?.account.autoInstruments ?? (['STOCKS'] as PaperInstrument[]);
+  const groups = [
+    { label: 'AI (auto-trade)', list: aiClosed },
+    { label: 'Pasted tips', list: closed.filter((t) => t.strategy === 'Pasted tip') },
+    { label: 'Manual', list: closed.filter((t) => t.origin !== 'Auto-trade' && t.strategy !== 'Pasted tip' && t.strategy !== 'AI - ZTH' && t.strategy !== 'AI - Wealth' && !t.strategy?.startsWith('ComeBack')) },
+    { label: 'AI - ZTH (your clicks)', list: closed.filter((t) => t.strategy === 'AI - ZTH') },
+    { label: 'AI - Wealth (your clicks)', list: closed.filter((t) => t.strategy === 'AI - Wealth') },
+    { label: 'ComeBack (your clicks)', list: closed.filter((t) => t.strategy?.startsWith('ComeBack')) },
+  ].map((g) => ({ label: g.label, ...stats(g.list) }));
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div style={{ ...row, justifyContent: 'space-between', gap: 12 }}>
         <div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; AI Radar</div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>AI Radar</h1>
-          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            F&amp;O scanner with RSI_EXHAUSTED, CLIMAX_EXTENDED, CHART_RESISTANCE_AHEAD, MACD_OPPOSING &amp; R:R gates
-          </div>
         </div>
-        <button
-          type="button"
-          disabled={scanning}
-          onClick={() => void onRunScan()}
-          style={{
-            height: 36,
-            padding: '0 16px',
-            borderRadius: 8,
-            border: 'none',
-            backgroundColor: '#ededed',
-            color: '#141415',
-            fontWeight: 500,
-            fontSize: '0.875rem',
-          }}
-        >
-          {scanning ? 'Scanning...' : 'Run Radar Scan'}
-        </button>
+        <button type="button" style={button} disabled={busy} onClick={scan}>{busy ? 'Working...' : 'Run Radar Scan'}</button>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {(['DESK', 'MONITOR', 'COMPARISON', 'SETTINGS'] as const).map((t) => (
+      {risk && (
+        <div style={{ ...row, justifyContent: 'space-between', fontSize: '0.8125rem' }}>
+          <span style={{ color: risk.autoPaused ? 'var(--bearish)' : 'var(--text-secondary)' }}>
+            {risk.autoPaused ? 'Auto-trade is stopped for all portfolios. Stop-losses and targets still work.' : 'Auto-trade may open new trades where you have switched it on.'}
+          </span>
           <button
-            key={t}
             type="button"
-            onClick={() => setTab(t)}
-            style={{
-              height: 32,
-              padding: '0 12px',
-              borderRadius: 8,
-              border: `1px solid ${tab === t ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-              backgroundColor: tab === t ? 'var(--bg-elevated)' : 'transparent',
-              color: tab === t ? 'var(--text-primary)' : 'var(--text-secondary)',
-              fontSize: '0.8125rem',
-            }}
+            style={{ ...button, color: risk.autoPaused ? 'var(--text-primary)' : 'var(--bearish)' }}
+            disabled={busy}
+            onClick={() => void run(async () => {
+              const res = await apiClient.updateRiskSettings({ autoPaused: !risk.autoPaused });
+              setRisk(res.data);
+              return res.data.autoPaused ? 'Stopped all new auto-trade buys.' : 'Auto-trade may buy again.';
+            })}
           >
-            {t === 'DESK' ? 'AI Desk' : t === 'MONITOR' ? 'Radar Monitor' : t === 'COMPARISON' ? 'AI vs Manual' : 'Risk Settings'}
+            {risk.autoPaused ? 'Resume auto-trade' : 'Stop all auto buying'}
           </button>
+        </div>
+      )}
+
+      {message && <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: '0.8125rem' }}>{message}</div>}
+      {error && <ErrorState message={error} />}
+
+      {book && (
+        <div style={grid} className="tabular-nums">
+          <Tile label="Available balance" value={money(book.account.cashBalance)} note={book.account.name} />
+          <Tile label="Invested by AI" value={money(invested)} note={`${open.length} open AI trades`} />
+          <Tile label="AI total P&L" value={signed(totalPnl)} color={tone(totalPnl)} note="Closed after charges, plus open" />
+          <Tile label="AI today's P&L" value={signed(today.amount)} color={tone(today.amount)} note={today.approximate ? 'Includes earlier days for some' : 'Booked and open'} />
+        </div>
+      )}
+
+      <div style={row}>
+        {TABS.map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={tab === key} style={chip(tab === key)} onClick={() => setTab(key)}>{label}</button>
         ))}
       </div>
 
-      {loading ? (
-        <LoadingState label="Loading AI Radar" />
-      ) : (
+      {tab === 'DESK' && (
         <>
-          {tab === 'DESK' && (
-            <>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }} className="tabular-nums">
-                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>AVAILABLE BALANCE</div>
-                  <div style={{ fontSize: '1.375rem', fontWeight: 500 }}>₹{accountCash.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{accountName}</div>
-                </div>
-                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>TOTAL P&amp;L</div>
-                  <div style={{ fontSize: '1.375rem', fontWeight: 500, color: accountPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
-                    {accountPnl >= 0 ? '+' : ''}₹{accountPnl.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                  </div>
-                </div>
-                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Qualified ({preset})</div>
-                  <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--bullish)' }}>{qualified.length}</div>
-                </div>
-                <div style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Gate Rejections</div>
-                  <div style={{ fontSize: '1.375rem', fontWeight: 500, color: 'var(--bearish)' }}>{monitor?.rejected ?? 0}</div>
-                </div>
+          {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
+          {book && (book.account.priceWait ?? 'OFF') !== 'OFF' && <Waiting accountId={book.account.id} busy={busy} run={run} />}
+          <Card title={`Open AI trades (${open.length})`} subtitle={`Open P&L ${signed(openPnl)} at the latest prices`}>
+            <Table columns={[['Symbol', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No AI trade is open.'}>
+              {open.map((r) => (
+                <tr key={r.symbol} style={line}>
+                  <td style={cell(false)}><div style={{ fontWeight: 500 }}>{r.symbol}</div><div style={muted}>{sourceOf(r.symbol)}</div></td>
+                  <td style={cell()}>{r.quantity}</td>
+                  <td style={cell()}>{money(r.average)}</td>
+                  <td style={cell()}>{price(r.price)}</td>
+                  <td style={cell()}>{price(r.stop)}</td>
+                  <td style={cell()}>{price(r.target)}</td>
+                  <td style={{ ...cell(), color: tone(r.pnl), fontWeight: 500 }}>{r.price === undefined ? '—' : signed(r.pnl)}</td>
+                </tr>
+              ))}
+            </Table>
+          </Card>
+
+          <Card title={`AI trades closed today (${aiToday.length})`} subtitle={`${signed(stats(aiToday).netPnl)} after charges`}>
+            <Table columns={[['Symbol', true], ['Qty'], ['Entry'], ['Exit'], ['Reason', true], ['Net P&L']]} empty={aiToday.length ? null : 'Nothing closed today.'}>
+              {aiToday.map((t, i) => (
+                <tr key={`${t.symbol}-${t.closedAt}-${i}`} style={line}>
+                  <td style={{ ...cell(false), fontWeight: 500 }}>{t.symbol}</td>
+                  <td style={cell()}>{t.quantity}</td>
+                  <td style={cell()}>{money(t.entryPrice)}</td>
+                  <td style={cell()}>{money(t.exitPrice)}</td>
+                  <td style={cell(false)}>{t.exit}</td>
+                  <td style={{ ...cell(), color: tone(t.netPnl) }}>{signed(t.netPnl)}</td>
+                </tr>
+              ))}
+            </Table>
+          </Card>
+
+          <Card title={`What the Radar sees (${qualified.length})`} subtitle="Scanner setups at or above the score you pick. Click one for its analysis.">
+            <div style={{ ...row, marginBottom: 12 }}>
+              <span style={muted}>Show score at least</span>
+              {SCORES.map((s) => <button key={s} type="button" aria-pressed={minScore === s} style={chip(minScore === s)} onClick={() => setMinScore(s)}>{s}</button>)}
+            </div>
+            {qualified.length === 0 && <div style={muted}>No setup at this score right now.</div>}
+            <div style={{ display: 'grid', gap: 10 }} className="tabular-nums">
+              {qualified.slice(0, 12).map((s) => (
+                <button key={s.id} type="button" onClick={() => setSelectedSetup(s)} style={{ ...button, height: 'auto', padding: 12, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, textAlign: 'left' }}>
+                  <span>
+                    <span style={{ fontWeight: 500 }}>{s.symbol}</span> · <span style={{ color: s.direction === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{s.direction}</span> · <span style={{ color: 'var(--text-secondary)' }}>{s.strategyType}</span>
+                  </span>
+                  <span>Score {s.score}/100 · R:R {s.riskReward}:1</span>
+                </button>
+              ))}
+            </div>
+          </Card>
+        </>
+      )}
+
+      {tab === 'MONITOR' && monitor && (
+        <>
+          <div style={grid} className="tabular-nums">
+            <Tile label="Stocks watched" value={String(monitor.universeSize)} />
+            <Tile label="Active setups" value={String(monitor.activeSetups)} />
+            <Tile label="Passed" value={String(monitor.accepted)} note="Of the latest decisions" />
+            <Tile label="Rejected" value={String(monitor.rejected)} note="Of the latest decisions" />
+          </div>
+          <Card title="Why signals were rejected" subtitle="Counted since the server last started">
+            {monitor.gateBreakdown.length === 0 ? (
+              <div style={muted}>Nothing rejected yet. Run a Radar Scan.</div>
+            ) : (
+              <div style={grid} className="tabular-nums">
+                {monitor.gateBreakdown.map((g) => <Tile key={g.gate} label={g.gate} value={String(g.count)} />)}
               </div>
+            )}
+          </Card>
+          <Card title="Check a stock" subtitle={`${monitor.recentAudit.length} recent decisions`}>
+            <input aria-label="Filter by symbol" placeholder="Symbol, e.g. RELIANCE" value={checkSymbol} onChange={(e) => setCheckSymbol(e.target.value)} style={{ ...button, width: 260, marginBottom: 10 }} />
+            <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
+              {monitor.recentAudit
+                .filter((r) => !checkSymbol.trim() || r.symbol.toUpperCase().includes(checkSymbol.trim().toUpperCase()))
+                .slice(0, 25)
+                .map((r, i) => (
+                  <div key={`${r.symbol}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
+                    <span><strong style={{ fontWeight: 500 }}>{r.symbol}</strong> · <span style={{ color: r.action === 'REJECTED' ? 'var(--bearish)' : 'var(--bullish)' }}>{r.action}</span></span>
+                    <span style={{ color: 'var(--text-secondary)' }}>{r.reason}</span>
+                  </div>
+                ))}
+            </div>
+          </Card>
+        </>
+      )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(240px, 1fr)', gap: 16, alignItems: 'start' }}>
-              <div style={{ display: 'grid', gap: 16 }}>
-              {(() => {
-                const todayKey = new Date().toISOString().slice(0, 10);
-                const todayExits = orders.filter((o) => o.status === 'FILLED' && o.side === 'SELL' && o.createdAt.startsWith(todayKey));
-                if (todayExits.length === 0) return null;
-                return (
-                  <Card title={`Closed today (${todayExits.length})`} subtitle="Executed exits from today">
-                    <div style={{ overflowX: 'auto' }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
-                        <thead>
-                          <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
-                            <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>TRADE</th>
-                            <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>QTY</th>
-                            <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>EXIT PRICE</th>
-                            <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>REASON</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {todayExits.slice(0, 6).map((o) => (
-                            <tr key={o.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                              <td style={{ padding: 8, fontWeight: 500 }}>{o.symbol}</td>
-                              <td style={{ padding: 8, textAlign: 'right' }}>{o.quantity}</td>
-                              <td style={{ padding: 8, textAlign: 'right' }}>₹{(o.fillPrice ?? o.requestedPrice).toFixed(2)}</td>
-                              <td style={{ padding: 8, textAlign: 'right', color: 'var(--text-secondary)' }}>{o.exitReason ?? 'EXIT'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Card>
-                );
-              })()}
-              <Card title={`What the Radar Sees (${preset} · Score >= ${cfg.minScore})`} subtitle={`${qualified.length} setups passed all rejection gates · Click any row for Analysis`}>
-                <div style={{ display: 'grid', gap: 10 }} className="tabular-nums">
-                  {qualified.slice(0, 12).map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => setSelectedSetup(s)}
-                      style={{
-                        textAlign: 'left',
-                        padding: 12,
-                        borderRadius: 8,
-                        backgroundColor: 'var(--bg-elevated)',
-                        border: '1px solid var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: 8,
-                        fontSize: '0.8125rem',
-                      }}
-                    >
-                      <div>
-                        <span style={{ fontWeight: 500 }}>{s.symbol}</span> ·{' '}
-                        <span style={{ color: s.direction === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{s.direction}</span> ·{' '}
-                        <span style={{ color: 'var(--text-secondary)' }}>{s.strategyType}</span>
-                      </div>
-                      <div>
-                        Tier {s.score >= 82 ? 'A' : 'B'} · Analysis ({s.score}/100) · R:R {s.riskReward}:1
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </Card>
+      {tab === 'COMPARISON' && (
+        <Card title="Closed trades by who made them" subtitle={`${book?.account.name ?? 'No portfolio'} · after charges`}>
+          <Table columns={[['Source', true], ['Trades'], ['Wins'], ['Win rate'], ['Charges'], ['Average'], ['Net P&L']]} empty={closed.length ? null : 'No closed trades yet.'}>
+            {groups.map((g) => (
+              <tr key={g.label} style={line}>
+                <td style={{ ...cell(false), fontWeight: 500 }}>{g.label}</td>
+                <td style={cell()}>{g.trades}</td>
+                <td style={cell()}>{g.wins}</td>
+                <td style={cell()}>{g.trades ? `${g.winRate.toFixed(1)}%` : '—'}</td>
+                <td style={cell()}>{money(g.charges)}</td>
+                <td style={cell()}>{g.trades ? signed(g.expectancy) : '—'}</td>
+                <td style={{ ...cell(), color: tone(g.netPnl), fontWeight: 500 }}>{signed(g.netPnl)}</td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+      )}
+
+      {tab === 'SETTINGS' && (
+        <>
+          <Card title="Limits" subtitle="Apply to every portfolio. New buys are refused beyond them.">
+            <form style={{ ...row, alignItems: 'end' }} onSubmit={(e) => { e.preventDefault(); saveLimits(); }}>
+              <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem' }}>Most open positions
+                <input type="number" min={1} max={50} required value={maxOpen} onChange={(e) => setMaxOpen(e.target.value)} style={{ ...button, width: 160 }} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem' }}>Daily loss limit (₹)
+                <input type="number" min={100} required value={lossLimit} onChange={(e) => setLossLimit(e.target.value)} style={{ ...button, width: 160 }} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem' }}>Auto-trade capital cap (₹)
+                <input type="number" min={0} placeholder="No cap" value={autoCapital} onChange={(e) => setAutoCapital(e.target.value)} style={{ ...button, width: 180 }} />
+              </label>
+              <button type="submit" style={button} disabled={busy || !risk}>Save limits</button>
+            </form>
+            {risk && book && (
+              <div style={{ ...muted, marginTop: 10 }} className="tabular-nums">
+                {book.account.name}: {book.rows.length} of {risk.maxOpenPositions} positions open, {signed(bookedToday)} booked today.
               </div>
-
-              <Card title="Risk limits today" subtitle={`AI Radar · ${accountName}`}>
-                <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem' }} className="tabular-nums">
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Trades today</span>
-                    <span style={{ fontWeight: 500 }}>{orders.filter((o) => o.createdAt.startsWith(new Date().toISOString().slice(0, 10))).length} / 5</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Preset</span>
-                    <span style={{ fontWeight: 500 }}>{preset}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Min Win Odds</span>
-                    <span>{cfg.minOdds}%</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>SL Cap / Risk</span>
-                    <span>{cfg.slPct}% · {cfg.riskPct}%</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Qualified Now</span>
-                    <span style={{ color: 'var(--bullish)' }}>{qualified.length} setups</span>
-                  </div>
-                </div>
-              </Card>
-              </div>
-            </>
-          )}
-
-          {tab === 'MONITOR' && monitor && (
-            <>
-              <Card title="Rejection Gate Breakdown" subtitle="Why AI-Radar blocked low-probability or exhausted signals">
-                {monitor.gateBreakdown.length === 0 ? (
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Run a Radar Scan to populate rejection gate telemetry.</div>
-                ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }} className="tabular-nums">
-                    {monitor.gateBreakdown.map((g) => (
-                      <div key={g.gate} style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}>
-                        <div style={{ fontWeight: 500 }}>{g.gate}</div>
-                        <div style={{ color: 'var(--bearish)', fontSize: '1.125rem', fontWeight: 500, marginTop: 4 }}>{g.count}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              <Card title="Recent Radar Audit Log & Check Stock" subtitle={`${monitor.recentAudit.length} recent decisions`}>
-                <div style={{ marginBottom: 10 }}>
-                  <input
-                    type="text"
-                    placeholder="Check stock (filter by symbol, e.g. RELIANCE)"
-                    value={checkSymbol}
-                    onChange={(e) => setCheckSymbol(e.target.value)}
-                    style={{ height: 34, width: 260, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', fontSize: '0.8125rem' }}
-                  />
-                </div>
-                <div style={{ display: 'grid', gap: 6 }} className="tabular-nums">
-                  {monitor.recentAudit
-                    .filter((r) => !checkSymbol.trim() || r.symbol.toUpperCase().includes(checkSymbol.trim().toUpperCase()))
-                    .slice(0, 25)
-                    .map((r, i) => (
-                    <div key={`${r.symbol}-${i}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
-                      <span>
-                        <strong style={{ fontWeight: 500 }}>{r.symbol}</strong> ·{' '}
-                        <span style={{ color: r.action === 'REJECTED' ? 'var(--bearish)' : 'var(--bullish)' }}>{r.action}</span>
-                      </span>
-                      <span style={{ color: 'var(--text-secondary)' }}>{r.reason}</span>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            </>
-          )}
-
-          {tab === 'COMPARISON' && (() => {
-            const buckets = [
-              { label: 'AI Engine (Radar / ZTH / ComeBack)', match: (o: PaperOrderDto) => Boolean(o.why) },
-              { label: 'Bracket / Tip Orders (Trailing SL)', match: (o: PaperOrderDto) => !o.why && Boolean(o.trailingSl) },
-              { label: 'Manual Trades (Chart / Markets / Desk)', match: (o: PaperOrderDto) => !o.why && !o.trailingSl },
-            ].map((b) => {
-              const rows = orders.filter(b.match);
-              const executed = rows.filter((o) => o.status === 'FILLED');
-              const notional = executed.reduce((acc, o) => acc + (o.fillPrice ?? o.requestedPrice) * o.quantity, 0);
-              return { ...b, total: rows.length, executed: executed.length, notional };
-            });
-            return (
-              <Card title="AI vs Telegram vs Manual Comparison" subtitle="Execution breakdown across your active Paper Trading account">
-                <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
-                    <thead>
-                      <tr style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}>
-                        <th style={{ padding: 8, textAlign: 'left', fontWeight: 500 }}>SOURCE</th>
-                        <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>ORDERS</th>
-                        <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>EXECUTED</th>
-                        <th style={{ padding: 8, textAlign: 'right', fontWeight: 500 }}>NOTIONAL VOLUME</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {buckets.map((b) => (
-                        <tr key={b.label} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                          <td style={{ padding: 8, fontWeight: 500 }}>{b.label}</td>
-                          <td style={{ padding: 8, textAlign: 'right' }}>{b.total}</td>
-                          <td style={{ padding: 8, textAlign: 'right', color: 'var(--bullish)' }}>{b.executed}</td>
-                          <td style={{ padding: 8, textAlign: 'right' }}>₹{b.notional.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-            );
-          })()}
-
-          {tab === 'SETTINGS' && (
-            <Card title="Risk Guardrail Presets" subtitle="Controls minimum score, win odds & SL cap on AI Desk">
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-                {(Object.keys(PRESETS) as RiskPreset[]).map((k) => {
-                  const p = PRESETS[k];
-                  const active = preset === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setPreset(k)}
-                      style={{
-                        textAlign: 'left',
-                        padding: 16,
-                        borderRadius: 10,
-                        border: `1px solid ${active ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-                        backgroundColor: active ? 'var(--bg-elevated)' : 'var(--bg-surface)',
-                        color: 'var(--text-primary)',
-                        display: 'grid',
-                        gap: 4,
-                      }}
-                    >
-                      <span style={{ fontWeight: 500 }}>{k}</span>
-                      <span style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-                        {p.minOdds}% Min Odds · {p.slPct}% SL · {p.riskPct}% Risk · Score {p.minScore}+
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </Card>
-          )}
+            )}
+          </Card>
+          <Card title="Server auto-trade" subtitle={book?.account.name ?? 'No portfolio'}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem' }}>
+              <input
+                type="checkbox"
+                disabled={busy || !book}
+                checked={Boolean(book?.account.autoTrade)}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  if (!book) return;
+                  void run(async () => {
+                    await apiClient.setPaperAutoTrade(book.account.id, { enabled });
+                    return enabled ? 'Server auto-trade is on.' : 'Server auto-trade is off.';
+                  });
+                }}
+              />
+              Keep buying while this app is closed
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', marginTop: 8 }}>
+              <input
+                type="checkbox"
+                disabled={busy || !book}
+                checked={Boolean(book?.account.approvalRequired)}
+                onChange={(e) => {
+                  const approval = e.target.checked;
+                  if (!book) return;
+                  void run(async () => {
+                    await apiClient.setPaperAutoTrade(book.account.id, { approval });
+                    return approval ? 'Auto-trade will ask before buying.' : 'Auto-trade buys without asking.';
+                  });
+                }}
+              />
+              Ask me before every auto-trade buy
+            </label>
+            <div style={{ ...row, fontSize: '0.8125rem', marginTop: 8 }}>
+              <label htmlFor="price-wait">When only the price is wrong</label>
+              <select
+                id="price-wait"
+                style={button}
+                disabled={busy || !book}
+                value={book?.account.priceWait ?? 'OFF'}
+                onChange={(e) => {
+                  const priceWait = e.target.value as PriceWaitMode;
+                  if (!book) return;
+                  void run(async () => {
+                    await apiClient.setPaperAutoTrade(book.account.id, { priceWait });
+                    return priceWait === 'OFF' ? 'Such setups are skipped.' : 'Such setups now wait for their price.';
+                  });
+                }}
+              >
+                <option value="OFF">Skip the setup</option>
+                <option value="RANGE">Wait for a price range</option>
+                <option value="FIXED">Wait for the exact entry price</option>
+              </select>
+              {book?.account.priceWait === 'RANGE' && (
+                <>
+                  <label htmlFor="price-band">Range ± %</label>
+                  <select
+                    id="price-band"
+                    style={button}
+                    disabled={busy}
+                    value={book.account.priceWaitBand ?? 0.5}
+                    onChange={(e) => {
+                      const priceWaitBand = Number(e.target.value);
+                      void run(async () => {
+                        await apiClient.setPaperAutoTrade(book.account.id, { priceWaitBand });
+                        return `Buys within ${priceWaitBand}% of the entry price.`;
+                      });
+                    }}
+                  >
+                    {[0.25, 0.5, 1, 2].map((v) => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </>
+              )}
+            </div>
+            <div style={{ ...muted, marginTop: 8 }}>
+              Every 3 minutes in market hours the server rescans and may open up to 2 virtual trades, within the limits above. No real orders.
+            </div>
+          </Card>
+          <Card title="What auto-trade may buy" subtitle={book?.account.name ?? 'No portfolio'}>
+            <div style={row}>
+              {INSTRUMENTS.map(([value, label]) => (
+                <button key={value} type="button" disabled={busy || !book} aria-pressed={instruments.includes(value)} style={chip(instruments.includes(value))} onClick={() => toggleInstrument(instruments, value)}>
+                  {instruments.includes(value) ? '✓ ' : ''}{label}
+                </button>
+              ))}
+            </div>
+            <div style={{ ...muted, marginTop: 10 }}>
+              Auto-trade is switched on in <Link href="/paper-trading" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Paper Trading</Link> and runs while that page is open, or from the server with the switch above.
+            </div>
+          </Card>
         </>
       )}
 

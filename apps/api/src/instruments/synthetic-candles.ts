@@ -3,6 +3,7 @@ import { CandleInterval, MarketCandleDto } from '@atp/types';
 export const SYNTHETIC_CANDLE_SOURCE = 'SYNTHETIC_FIXTURE';
 export const CANDLE_INTERVAL_MS: Record<CandleInterval, number> = {
   [CandleInterval.M1]: 60_000,
+  [CandleInterval.M3]: 3 * 60_000,
   [CandleInterval.M5]: 5 * 60_000,
   [CandleInterval.M15]: 15 * 60_000,
   [CandleInterval.H1]: 60 * 60_000,

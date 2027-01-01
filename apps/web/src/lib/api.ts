@@ -43,3 +43,18 @@ export const apiClient = new AtpApiClient({
   getAccessToken: () => read('atp_access_token'),
   onUnauthorized: refreshSession,
 });
+
+/** Places a paper order, asking first unless the user turned confirmation off in Settings. */
+export async function submitOrderWithConfirm(payload: Parameters<AtpApiClient['submitPaperOrder']>[0]) {
+  // If preferences cannot be read, ask: the safe default.
+  const confirm = await apiClient
+    .getPreferences()
+    .then((r) => r.data.confirmBeforeOrder)
+    .catch(() => true);
+  if (confirm) {
+    const price = payload.requestedPrice.toLocaleString('en-IN');
+    const ok = window.confirm(`Place paper order?\n${payload.side} ${payload.quantity} x ${payload.symbol} at about ₹${price}`);
+    if (!ok) throw new Error('Order cancelled. Nothing was placed.');
+  }
+  return apiClient.submitPaperOrder(payload);
+}

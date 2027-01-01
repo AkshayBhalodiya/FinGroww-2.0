@@ -1,12 +1,14 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 import { SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
-import { apiClient } from '../../lib/api';
+import { ContractFinder } from '../../components/ContractFinder';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
+import { tradingAccount } from '../../lib/trading-account';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -15,10 +17,15 @@ function fmt2(n: number): string {
 export default function MarketsPage() {
   const { overview } = useLiveMarket();
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO' | 'INDEX_FNO'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'NIFTY50' | 'BANKNIFTY' | 'SENSEX' | 'FNO'>('ALL');
+  const [view, setView] = useState<'SHARES' | 'CONTRACTS'>('SHARES');
   const [selectedSym, setSelectedSym] = useState<string | null>(null);
   const [side, setSide] = useState<SetupDirection>(SetupDirection.BUY);
   const [product, setProduct] = useState<'NRML' | 'MIS'>('NRML');
+
+  useEffect(() => {
+    apiClient.getPreferences().then((r) => setProduct(r.data.defaultProduct)).catch(() => {});
+  }, []);
   const [qty, setQty] = useState(1);
   const [sl, setSl] = useState('');
   const [target, setTarget] = useState('');
@@ -30,18 +37,12 @@ export default function MarketsPage() {
     const q = search.trim().toUpperCase();
     return stocks
       .filter((s) => {
-        const effectiveFilter = filter === 'INDEX_FNO' ? 'FNO' : filter;
-        if (effectiveFilter !== 'ALL' && !s.indices.includes(effectiveFilter)) return false;
+        if (filter !== 'ALL' && !s.indices.includes(filter)) return false;
         if (q && !s.symbol.toUpperCase().includes(q)) return false;
         return true;
       })
       .slice(0, 60);
   }, [overview, search, filter]);
-
-  const indexQuotes = useMemo(
-    () => (overview?.indices ?? []).filter((idx) => idx.symbol === 'NIFTY' || idx.symbol === 'BANKNIFTY' || idx.symbol === 'FINNIFTY'),
-    [overview],
-  );
 
   const activeRow = useMemo(
     () => (overview?.stocks ?? []).find((s) => s.symbol === selectedSym) ?? null,
@@ -53,10 +54,8 @@ export default function MarketsPage() {
     setPlacing(true);
     setStatusMsg(null);
     try {
-      const accRes = await apiClient.listPaperAccounts();
-      let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
-      const res = await apiClient.submitPaperOrder({
+      const acc = await tradingAccount();
+      const res = await submitOrderWithConfirm({
         accountId: acc.id,
         symbol: activeRow.symbol,
         side,
@@ -66,9 +65,10 @@ export default function MarketsPage() {
         stopLoss: Number(sl) > 0 ? Number(sl) : undefined,
         targetPrice: Number(target) > 0 ? Number(target) : undefined,
         trailingSl: Number(sl) > 0,
+        product,
         clientOrderId: `mkt-${activeRow.symbol}-${Date.now()}`,
       });
-      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${qty} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)}`);
+      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${res.data.quantity} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)} in ${acc.name}.`);
     } catch (err) {
       setStatusMsg(`Error: ${(err as Error).message}`);
     } finally {
@@ -83,7 +83,7 @@ export default function MarketsPage() {
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Markets</div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Markets</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            Live NSE equities &amp; F&amp;O contracts — press Buy or Sell to trade immediately or open Details for charts
+            NSE shares and NIFTY / BANKNIFTY contracts for paper trading
           </div>
         </div>
         <span
@@ -122,6 +122,32 @@ export default function MarketsPage() {
         </div>
       )}
 
+      <div style={{ display: 'flex', gap: 8 }}>
+        {([['SHARES', 'Shares'], ['CONTRACTS', 'Index futures & options']] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setView(key)}
+            style={{
+              height: 36,
+              padding: '0 14px',
+              borderRadius: 8,
+              border: `1px solid ${view === key ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+              backgroundColor: view === key ? 'var(--bg-elevated)' : 'transparent',
+              color: view === key ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '0.8125rem',
+              fontWeight: 500,
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'CONTRACTS' && <ContractFinder product={product} />}
+
+      {view === 'SHARES' && (
+        <>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <input
           type="text"
@@ -139,7 +165,7 @@ export default function MarketsPage() {
             fontSize: '0.875rem',
           }}
         />
-        {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX', 'FNO', 'INDEX_FNO'] as const).map((f) => (
+        {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX', 'FNO'] as const).map((f) => (
           <button
             key={f}
             type="button"
@@ -154,40 +180,10 @@ export default function MarketsPage() {
               fontSize: '0.8125rem',
             }}
           >
-            {f === 'INDEX_FNO' ? 'Index F&O' : f}
+            {f}
           </button>
         ))}
       </div>
-
-      {filter === 'INDEX_FNO' && indexQuotes.length > 0 && (
-        <Card title="Index F&O Quick Chain" subtitle="ATM strike jump for active index derivatives">
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }} className="tabular-nums">
-            {indexQuotes.map((idx) => {
-              const step = idx.symbol === 'BANKNIFTY' ? 100 : 50;
-              const atm = Math.round(idx.lastPrice / step) * step;
-              return (
-                <div key={idx.symbol} style={{ padding: 12, borderRadius: 10, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'grid', gap: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontWeight: 500 }}>{idx.symbol}</span>
-                    <span style={{ color: idx.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontSize: '0.75rem' }}>
-                      {idx.changePercent >= 0 ? '+' : ''}{idx.changePercent.toFixed(2)}%
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.9375rem', fontWeight: 500 }}>Spot ₹{fmt2(idx.lastPrice)} · ATM {atm}</div>
-                  <div style={{ display: 'flex', gap: 8, fontSize: '0.75rem' }}>
-                    <Link href={`/options?symbol=${encodeURIComponent(idx.symbol === 'FINNIFTY' ? 'NIFTY' : idx.symbol)}`} style={{ color: 'var(--bullish)', textDecoration: 'none' }}>
-                      Open {atm} CE/PE →
-                    </Link>
-                    <Link href={`/chart/${encodeURIComponent(idx.symbol)}`} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>
-                      Chart →
-                    </Link>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-      )}
 
       {statusMsg && (
         <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', fontSize: '0.8125rem' }}>
@@ -196,7 +192,7 @@ export default function MarketsPage() {
       )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 16, alignItems: 'start' }}>
-        <Card title={`Markets & F&O contracts (${rows.length})`} subtitle="Live quotes via WebSocket">
+        <Card title={`Shares (${rows.length})`} subtitle="Live quotes via WebSocket">
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
               <thead>
@@ -262,7 +258,7 @@ export default function MarketsPage() {
         {!activeRow && (
           <Card title="Order Ticket" subtitle="Instant Paper Execution">
             <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Press <strong>Buy</strong> or <strong>Sell</strong> on any stock or F&amp;O contract to trade immediately, or open <strong>Details</strong> for charts &amp; Greeks.
+              Press <strong>Buy</strong> or <strong>Sell</strong> on any share to trade it, or open <strong>Details</strong> for charts &amp; Greeks.
             </div>
           </Card>
         )}
@@ -276,7 +272,7 @@ export default function MarketsPage() {
                   Full Chart ↗
                 </Link>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                 {[SetupDirection.BUY, SetupDirection.SELL].map((s) => (
                   <button
                     key={s}
@@ -295,7 +291,7 @@ export default function MarketsPage() {
                   </button>
                 ))}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                 {(['NRML', 'MIS'] as const).map((p) => (
                   <button
                     key={p}
@@ -318,14 +314,14 @@ export default function MarketsPage() {
                 <span>Qty</span>
                 <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value)))} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                 <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
                   <span>SL (opt)</span>
-                  <input type="number" value={sl} onChange={(e) => setSl(e.target.value)} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+                  <input type="number" value={sl} onChange={(e) => setSl(e.target.value)} style={{ width: '100%', minWidth: 0, height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
                 </label>
                 <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
                   <span>Target (opt)</span>
-                  <input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+                  <input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={{ width: '100%', minWidth: 0, height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
                 </label>
               </div>
               <div style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
@@ -344,6 +340,8 @@ export default function MarketsPage() {
           </Card>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

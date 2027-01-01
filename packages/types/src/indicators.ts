@@ -88,3 +88,94 @@ export function supertrend(bars: IndicatorBar[], period = 10, multiplier = 3): A
     return { value: up ? lower : upper, up };
   });
 }
+
+/** MACD 12/26 with a 9-bar signal line. */
+export function macd(closes: number[]): { line: Array<number | null>; signal: Array<number | null>; histogram: Array<number | null> } {
+  const fast = ema(closes, 12);
+  const slow = ema(closes, 26);
+  const line = closes.map((_, i) => (fast[i] === null || slow[i] === null ? null : fast[i]! - slow[i]!));
+  const first = line.findIndex((v) => v !== null);
+  const smoothed = first < 0 ? [] : ema(line.slice(first) as number[], 9);
+  const signal = line.map((_, i) => (first < 0 || i < first ? null : smoothed[i - first]));
+  return { line, signal, histogram: line.map((v, i) => (v === null || signal[i] === null ? null : v - signal[i]!)) };
+}
+
+export interface ChartReading {
+  name: 'Trend' | 'VWAP' | 'Structure' | 'Momentum';
+  /** -100 (bearish) to 100 (bullish). */
+  score: number;
+  note: string;
+}
+
+export interface ChartReadings {
+  readings: ChartReading[];
+  score: number;
+  bias: 'BULL' | 'BEAR' | 'NEUTRAL';
+  /** Readings leaning the same way as the bias. */
+  agree: number;
+  stop: number | null;
+  target: number | null;
+}
+
+const clamp = (n: number) => Math.max(-100, Math.min(100, Math.round(n)));
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/** What the newest bar says on four counts. A description of the bars shown, not a forecast. */
+export function chartReadings(bars: IndicatorBar[]): ChartReadings | null {
+  if (bars.length < 35) return null;
+  const closes = bars.map((b) => b.close);
+  const end = bars.length - 1;
+  const last = closes[end];
+  const recent = bars.slice(-14);
+  const range = recent.reduce((total, b, i) => {
+    const previous = closes[end - recent.length + i];
+    return total + Math.max(b.high - b.low, Math.abs(b.high - previous), Math.abs(b.low - previous));
+  }, 0) / recent.length;
+
+  const fast = ema(closes, 9)[end]!;
+  const slow = ema(closes, 21)[end]!;
+  const lean = Math.sign(fast - slow);
+  const readings: ChartReading[] = [{
+    name: 'Trend',
+    score: lean * ((last - fast) * lean > 0 ? 100 : 50),
+    note: lean === 0 ? 'EMA 9 and 21 are level' : `EMA 9 ${lean > 0 ? 'above' : 'below'} EMA 21`,
+  }];
+
+  const intraday = Date.parse(bars[1].openTime) - Date.parse(bars[0].openTime) < 20 * 3_600_000;
+  const anchor = intraday ? vwap(bars)[end] : null;
+  if (anchor !== null && range > 0) {
+    const away = (last - anchor) / range;
+    readings.push({
+      name: 'VWAP',
+      score: Math.sign(away) * 60,
+      note: `${away >= 0 ? 'Above' : 'Below'} VWAP by ${Math.abs(away).toFixed(1)} ATR${Math.abs(away) > 2 ? ', stretched' : ''}`,
+    });
+  }
+
+  const window = bars.slice(-20);
+  const high = Math.max(...window.map((b) => b.high));
+  const low = Math.min(...window.map((b) => b.low));
+  const position = high > low ? (last - low) / (high - low) : 0.5;
+  readings.push({ name: 'Structure', score: clamp((position - 0.5) * 200), note: `${Math.round(position * 100)}% up the last 20 bars' range` });
+
+  const strength = rsi(closes)[end]!;
+  const histogram = macd(closes).histogram[end] ?? 0;
+  const push = Math.abs(histogram) < 1e-9 ? 0 : Math.sign(histogram);
+  readings.push({
+    name: 'Momentum',
+    score: clamp((strength - 50) * 1.5 + push * 25),
+    note: `RSI ${Math.round(strength)}${strength >= 70 ? ' (overbought)' : strength <= 30 ? ' (oversold)' : ''}`,
+  });
+
+  const score = Math.round(readings.reduce((total, r) => total + r.score, 0) / readings.length);
+  const bias = score >= 20 ? 'BULL' : score <= -20 ? 'BEAR' : 'NEUTRAL';
+  const side = bias === 'BULL' ? 1 : bias === 'BEAR' ? -1 : 0;
+  return {
+    readings,
+    score,
+    bias,
+    agree: side === 0 ? 0 : readings.filter((r) => Math.sign(r.score) === side).length,
+    stop: side === 0 ? null : cents(last - side * 1.5 * range),
+    target: side === 0 ? null : cents(last + side * 3 * range),
+  };
+}

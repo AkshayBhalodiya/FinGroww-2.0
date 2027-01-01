@@ -16,6 +16,7 @@ import { MarketOverviewModule } from './market-overview/market-overview.module';
 import { RiskModule } from './risk/risk.module';
 import { TradesModule } from './trades/trades.module';
 import { SetupsModule } from './setups/setups.module';
+import { ActivityModule } from './activity/activity.module';
 import { WatchlistsModule } from './watchlists/watchlists.module';
 import { AlertsModule } from './alerts/alerts.module';
 import { JournalModule } from './journal/journal.module';
@@ -24,6 +25,7 @@ import { AccountDeletionModule } from './account-deletion/account-deletion.modul
 import { FeatureFlagsModule } from './feature-flags/feature-flags.module';
 import { ScannersModule } from './scanners/scanners.module';
 import { OptionsModule } from './options/options.module';
+import { SentimentModule } from './sentiment/sentiment.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { NewsModule } from './news/news.module';
 import { PortfolioModule } from './portfolio/portfolio.module';
@@ -87,6 +89,7 @@ import { PushModule } from './push/push.module';
     RiskModule,
     TradesModule,
     SetupsModule,
+    ActivityModule,
     WatchlistsModule,
     AlertsModule,
     JournalModule,
@@ -95,6 +98,7 @@ import { PushModule } from './push/push.module';
     FeatureFlagsModule,
     ScannersModule,
     OptionsModule,
+    SentimentModule,
     AssistantModule,
     NewsModule,
     PortfolioModule,

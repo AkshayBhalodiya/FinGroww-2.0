@@ -1,151 +1,257 @@
 'use client';
 
-import { useState } from 'react';
-import { SetupDirection } from '@atp/types';
-import { Card } from '../../components/ui/Primitives';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { BrokerOrderDto, LiveHoldingsDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
+import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 
-export default function LiveSafetyPage() {
-  const [killSwitch, setKillSwitch] = useState(false);
-  const [maxOrderValue, setMaxOrderValue] = useState(100000);
-  const [maxOrdersPerDay, setMaxOrdersPerDay] = useState(10);
-  const [dailyLossLimit, setDailyLossLimit] = useState(5000);
+const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
+const button = { height: 36, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
+const field = { height: 34, padding: '0 10px', borderRadius: 6, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', width: '100%', minWidth: 0 } as const;
+const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
+const line = { borderBottom: '1px solid var(--border-subtle)' } as const;
+
+const LIMITS: Array<[keyof Omit<LiveSafetySettingsDto, 'killSwitch'>, string, string]> = [
+  ['maxOrderValue', 'Max value of one order (₹)', 'Larger orders are refused.'],
+  ['maxOrdersPerDay', 'Max live orders per day', 'Counts orders placed since midnight IST.'],
+  ['dailyLossLimit', 'Daily loss limit (₹)', "No new orders once today's P&L in Upstox is down this much. Checked only while Upstox is connected."],
+];
+
+export default function LivePage() {
+  const [status, setStatus] = useState<LiveStatusDto | null>(null);
+  const [orders, setOrders] = useState<BrokerOrderDto[]>([]);
+  const [held, setHeld] = useState<LiveHoldingsDto | null>(null);
+  const [limits, setLimits] = useState<LiveSafetySettingsDto | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
-  const [side, setSide] = useState<SetupDirection>(SetupDirection.BUY);
-  const [qty, setQty] = useState(10);
-  const [price, setPrice] = useState(1300);
-  const [sl, setSl] = useState(1270);
-  const [preview, setPreview] = useState<{ allowed: boolean; notes: string[] } | null>(null);
+  const [quantity, setQuantity] = useState(1);
+  const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
+  const [price, setPrice] = useState('');
+  const [result, setResult] = useState<LiveOrderCheckDto | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  async function onDryRun() {
-    if (killSwitch) {
-      setPreview({ allowed: false, notes: ['BLOCKED: Global Kill Switch is ACTIVE'] });
-      return;
-    }
-    const orderVal = qty * price;
-    const estRisk = Math.abs(price - sl) * qty;
-    const notes: string[] = [];
-    if (orderVal > maxOrderValue) notes.push(`Order value ₹${orderVal.toLocaleString('en-IN')} exceeds Max Order Value ₹${maxOrderValue.toLocaleString('en-IN')}`);
-    if (estRisk > dailyLossLimit) notes.push(`Order risk ₹${estRisk.toLocaleString('en-IN')} exceeds Daily Loss Limit ₹${dailyLossLimit.toLocaleString('en-IN')}`);
+  const load = useCallback(async () => {
     try {
-      const accs = await apiClient.listPaperAccounts();
-      if (accs.data[0]) {
-        const ords = await apiClient.listPaperOrders(accs.data[0].id);
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const todayCount = ords.data.filter((o) => o.createdAt.startsWith(todayStr)).length;
-        if (todayCount >= maxOrdersPerDay) {
-          notes.push(`Today's orders (${todayCount}) reached max limit (${maxOrdersPerDay})`);
-        }
-      }
-    } catch {
-      // Signed out — rely on local pre-flight checks
+      const [state, placed] = await Promise.all([apiClient.getLiveStatus(), apiClient.listLiveOrders()]);
+      setStatus(state.data);
+      setLimits((current) => current ?? state.data.settings);
+      setOrders(placed.data);
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
     }
-    if (notes.length === 0) {
-      notes.push(`Pre-flight PASSED · Order value ₹${orderVal.toLocaleString('en-IN')} · Est. risk ₹${estRisk.toLocaleString('en-IN')}`);
-      setPreview({ allowed: true, notes });
-      return;
+  }, []);
+
+  const loadHeld = useCallback(async () => {
+    setHeld(null);
+    // A failed request reads the same as Upstox not answering; the rest of the page still works.
+    setHeld(await apiClient.getUpstoxHoldings().then((r) => r.data, () => ({ connected: true, holdings: null })));
+  }, []);
+
+  useEffect(() => {
+    void load();
+    void loadHeld();
+  }, [load, loadHeld]);
+
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      await action();
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
-    setPreview({ allowed: false, notes });
   }
 
-  const checklist = [
-    { label: 'Sandbox / Paper isolation', ok: true },
-    { label: 'Emergency kill switch is OFF', ok: !killSwitch },
-    { label: 'Max order value configured', ok: maxOrderValue > 0 },
-    { label: 'Max orders per day configured', ok: maxOrdersPerDay > 0 },
-    { label: 'Daily loss limit configured', ok: dailyLossLimit > 0 },
-    { label: 'Real broker order sending', ok: false },
-  ];
+  if (!status || !limits) return error ? <ErrorState message={error} /> : <LoadingState label="Loading live trading" />;
+  const killed = status.settings.killSwitch;
 
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 20 }}>
       <div>
         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Live trading</div>
         <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Live trading</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-          Sandbox mode only — set daily limits, manage kill switch, and preview pre-flight checks
+          No real order can leave this app. Set your limits here and see what they would refuse.
         </div>
       </div>
 
-      <Card title="Before any live order" subtitle="Pre-flight safety & server readiness checklist">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, fontSize: '0.8125rem' }}>
-          {checklist.map((c) => (
-            <div key={c.label} style={{ display: 'flex', justifyContent: 'space-between', padding: 8, borderRadius: 6, backgroundColor: 'var(--bg-elevated)' }}>
-              <span>{c.label}</span>
-              <span style={{ color: c.ok ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>{c.ok ? 'PASS' : 'BLOCKED'}</span>
-            </div>
-          ))}
-        </div>
-      </Card>
+      {error && <ErrorState message={error} />}
 
-      <Card title="Emergency Kill Switch" subtitle="Immediately halts all order previews & automated execution">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-          <span style={{ fontSize: '0.875rem', color: killSwitch ? 'var(--bearish)' : 'var(--bullish)', fontWeight: 500 }}>
-            {killSwitch ? 'KILL SWITCH ACTIVE — ALL ORDERS BLOCKED' : 'Safety Armed · Ready for Pre-Flight'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setKillSwitch((v) => !v)}
-            style={{
-              height: 36,
-              padding: '0 16px',
-              borderRadius: 8,
-              border: '1px solid var(--border-strong)',
-              backgroundColor: killSwitch ? 'var(--bullish)' : 'var(--bearish)',
-              color: '#141415',
-              fontWeight: 500,
-              fontSize: '0.875rem',
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 16, alignItems: 'start' }}>
+        <Card title="Before any live order" subtitle={status.ready ? 'Ready' : 'Not ready'}>
+          <div style={{ display: 'grid', fontSize: '0.8125rem' }}>
+            {status.checks.map((c) => (
+              <div key={c.id} style={{ ...line, display: 'flex', justifyContent: 'space-between', gap: 12, padding: '8px 0' }}>
+                <div>
+                  <div>{c.label}</div>
+                  {c.detail && (
+                    <div style={{ ...muted, fontSize: '0.75rem' }}>
+                      {c.id === 'BROKER' ? <Link href="/brokers">{c.detail}</Link> : c.detail}
+                    </div>
+                  )}
+                </div>
+                <span style={{ fontWeight: 500, color: c.ok ? 'var(--bullish)' : 'var(--bearish)' }}>{c.ok ? 'PASS' : 'BLOCKED'}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card title="Kill switch" subtitle="Refuses every new live order until you turn it off">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.875rem', fontWeight: 500, color: killed ? 'var(--bearish)' : 'var(--text-secondary)' }}>{killed ? 'On: live orders are stopped' : 'Off'}</span>
+            <button
+              type="button"
+              disabled={busy}
+              style={{ ...button, color: killed ? 'var(--text-primary)' : 'var(--bearish)' }}
+              onClick={() => void run(() => apiClient.updateLiveSafety({ killSwitch: !killed }))}
+            >
+              {killed ? 'Turn kill switch off' : 'Stop all live trading'}
+            </button>
+          </div>
+        </Card>
+
+        <Card title="Your limits">
+          <form
+            style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const { maxOrderValue, maxOrdersPerDay, dailyLossLimit } = limits;
+              void run(async () => {
+                await apiClient.updateLiveSafety({ maxOrderValue, maxOrdersPerDay, dailyLossLimit });
+                setNote('Limits saved.');
+              });
             }}
           >
-            {killSwitch ? 'Disarm Kill Switch' : 'Activate Kill Switch'}
-          </button>
-        </div>
-      </Card>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-        <Card title="Daily Risk Limits" subtitle="Hard guardrails enforced before any order">
-          <div style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }} className="tabular-nums">
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Max order value (₹)</span>
-              <input type="number" value={maxOrderValue} onChange={(e) => setMaxOrderValue(Number(e.target.value))} style={{ height: 32, width: 130, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Max orders / day</span>
-              <input type="number" value={maxOrdersPerDay} onChange={(e) => setMaxOrdersPerDay(Number(e.target.value))} style={{ height: 32, width: 130, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Daily loss limit (₹)</span>
-              <input type="number" value={dailyLossLimit} onChange={(e) => setDailyLossLimit(Number(e.target.value))} style={{ height: 32, width: 130, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-            </label>
-          </div>
+            {LIMITS.map(([key, label, help]) => (
+              <label key={key} style={{ display: 'grid', gap: 4 }}>
+                {label}
+                <input type="number" required min={1} step={1} value={limits[key] || ''} onChange={(e) => setLimits({ ...limits, [key]: Number(e.target.value) })} style={field} />
+                <span style={{ ...muted, fontSize: '0.75rem' }}>{help}</span>
+              </label>
+            ))}
+            <button type="submit" disabled={busy} style={{ ...button, justifySelf: 'start' }}>Save limits</button>
+            {note && <div style={{ color: 'var(--text-secondary)' }}>{note}</div>}
+          </form>
         </Card>
 
-        <Card title="Preview Order (Dry-Run)" subtitle="Test CapitalGuard & Kill Switch without placing a trade">
-          <div style={{ display: 'grid', gap: 10, fontSize: '0.8125rem' }} className="tabular-nums">
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <input type="text" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="Symbol" style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-              <select value={side} onChange={(e) => setSide(e.target.value as SetupDirection)} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}>
-                <option value={SetupDirection.BUY}>BUY</option>
-                <option value={SetupDirection.SELL}>SELL</option>
+        <Card title="Check an order" subtitle="Runs your limits. Nothing is saved or sent.">
+          <form
+            style={{ display: 'grid', gap: 8, fontSize: '0.8125rem' }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(async () => {
+                const limit = orderType === 'LIMIT' ? Number(price) : undefined;
+                setResult((await apiClient.checkLiveOrder({ symbol, quantity, orderType, price: limit })).data);
+              });
+            }}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 8 }}>
+              <input aria-label="Symbol" required value={symbol} onChange={(e) => { setSymbol(e.target.value.toUpperCase()); setResult(null); }} style={field} />
+              <input aria-label="Quantity" type="number" required min={1} step={1} value={quantity || ''} onChange={(e) => { setQuantity(Number(e.target.value)); setResult(null); }} style={field} />
+              <select aria-label="Order type" value={orderType} onChange={(e) => { setOrderType(e.target.value as 'MARKET' | 'LIMIT'); setResult(null); }} style={field}>
+                <option value="MARKET">Market</option>
+                <option value="LIMIT">Limit</option>
               </select>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-              <input type="number" value={qty} onChange={(e) => setQty(Number(e.target.value))} placeholder="Qty" style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-              <input type="number" value={price} onChange={(e) => setPrice(Number(e.target.value))} placeholder="Price" style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-              <input type="number" value={sl} onChange={(e) => setSl(Number(e.target.value))} placeholder="SL" style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-            </div>
-            <button type="button" onClick={() => void onDryRun()} style={{ height: 36, borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500 }}>
-              Run Pre-Flight Check
-            </button>
-            {preview && (
-              <div style={{ color: preview.allowed ? 'var(--bullish)' : 'var(--bearish)' }}>
-                {preview.notes.join(' · ')}
+            {orderType === 'LIMIT' && (
+              <input aria-label="Limit price" placeholder="Limit price" type="number" required min={0.05} step={0.05} value={price} onChange={(e) => { setPrice(e.target.value); setResult(null); }} style={field} />
+            )}
+            <button type="submit" disabled={busy} style={button}>Run checks</button>
+            {result && (
+              <div style={{ color: result.reasons.length ? 'var(--bearish)' : 'var(--bullish)' }}>
+                {result.estimatedValue !== null && <div style={{ color: 'var(--text-secondary)' }}>Order value about ₹{fmt2(result.estimatedValue)}</div>}
+                {result.todayPnl !== null && <div style={{ color: 'var(--text-secondary)' }}>Today&apos;s P&amp;L in Upstox: {result.todayPnl < 0 ? '−' : ''}₹{fmt2(Math.abs(result.todayPnl))}</div>}
+                {result.reasons.length ? result.reasons.map((r) => <div key={r}>{r}</div>) : 'Within your limits. It would still not be sent: see the checklist.'}
+                {result.notes.map((n) => <div key={n} style={muted}>{n}</div>)}
               </div>
             )}
-          </div>
+          </form>
         </Card>
       </div>
+
+      <Card title="Your live orders" subtitle="Recorded here only">
+        {orders.length === 0 ? (
+          <div style={muted}>No live orders yet.</div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' }} className="tabular-nums">
+              <thead>
+                <tr style={{ ...line, color: 'var(--text-secondary)', textAlign: 'left' }}>
+                  {['Placed', 'Symbol', 'Side', 'Qty', 'Type', 'Price', 'Status', ''].map((c) => <th key={c} style={{ padding: 8, fontWeight: 500 }}>{c}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {orders.map((o) => (
+                  <tr key={o.id} style={line}>
+                    <td style={{ padding: 8 }}>{when(o.createdAt)}</td>
+                    <td style={{ padding: 8, fontWeight: 500 }}>{o.symbol}</td>
+                    <td style={{ padding: 8 }}>{o.side}</td>
+                    <td style={{ padding: 8 }}>{o.quantity}</td>
+                    <td style={{ padding: 8 }}>{o.orderType}</td>
+                    <td style={{ padding: 8 }}>{o.price ? `₹${fmt2(o.price)}` : '—'}</td>
+                    <td style={{ padding: 8 }}>{o.status}</td>
+                    <td style={{ padding: 8 }}>
+                      {!['CANCELLED', 'FILLED', 'REJECTED'].includes(o.status) && (
+                        <button type="button" disabled={busy} style={button} onClick={() => void run(() => apiClient.cancelLiveOrder(o.id))}>Cancel</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card title="Live holdings" subtitle="Read from your Upstox account">
+        {!held ? (
+          <div style={muted}>Reading Upstox…</div>
+        ) : !held.connected ? (
+          <div style={muted}>Upstox is not connected. <Link href="/brokers">Connect it under Brokers &amp; Tax</Link> to see what you hold.</div>
+        ) : (
+          <div style={{ display: 'grid', gap: 10 }}>
+            {!held.holdings ? (
+              <div style={{ ...muted, color: 'var(--bearish)' }}>Could not read your holdings from Upstox.</div>
+            ) : held.holdings.length === 0 ? (
+              <div style={muted}>Nothing held at Upstox.</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' }} className="tabular-nums">
+                  <thead>
+                    <tr style={{ ...line, color: 'var(--text-secondary)', textAlign: 'left' }}>
+                      {['Symbol', 'Held as', 'Qty', 'Average', 'Last', 'P&L'].map((c) => <th key={c} style={{ padding: 8, fontWeight: 500 }}>{c}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {held.holdings.map((h) => (
+                      <tr key={`${h.kind}-${h.exchange}-${h.symbol}`} style={line}>
+                        <td style={{ padding: 8, fontWeight: 500 }}>{h.symbol} <span style={muted}>{h.exchange}</span></td>
+                        <td style={{ padding: 8 }}>{h.kind === 'HOLDING' ? 'Holding' : 'Position'}</td>
+                        <td style={{ padding: 8 }}>{h.quantity}{h.t1Quantity > 0 && <span style={muted}> · T1 {h.t1Quantity}</span>}</td>
+                        <td style={{ padding: 8 }}>{h.averagePrice === null ? '—' : `₹${fmt2(h.averagePrice)}`}</td>
+                        <td style={{ padding: 8 }}>{h.lastPrice === null ? '—' : `₹${fmt2(h.lastPrice)}`}</td>
+                        <td style={{ padding: 8, color: (h.pnl ?? 0) < 0 ? 'var(--bearish)' : 'var(--bullish)' }}>
+                          {h.pnl === null ? '—' : `${h.pnl < 0 ? '−' : ''}₹${fmt2(Math.abs(h.pnl))}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <button type="button" style={{ ...button, justifySelf: 'start' }} onClick={() => void loadHeld()}>Refresh</button>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

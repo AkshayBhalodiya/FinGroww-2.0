@@ -1,3 +1,5 @@
+import { Types } from 'mongoose';
+import { MessagingService } from './messaging.service';
 import { briefingDue, formatBriefing, inQuietHours } from './messaging.rules';
 import { sendExpoPush } from './expo-push';
 
@@ -43,5 +45,21 @@ describe('sendExpoPush', () => {
       { to: 'a', title: 'Title', body: 'Body', sound: 'default' },
       { to: 'b', title: 'Title', body: 'Body', sound: 'default' },
     ]);
+  });
+});
+
+describe('test alert', () => {
+  it('stores it in the alert list and sends it to the linked devices', async () => {
+    const userId = new Types.ObjectId();
+    const channel = { telegramChatId: undefined, pushTokens: [], morningBriefing: false };
+    const channels = { findOne: jest.fn().mockResolvedValue(channel), findOneAndUpdate: jest.fn().mockResolvedValue(channel) };
+    const notifications = { create: jest.fn().mockResolvedValue({}) };
+    const service = new MessagingService(channels as never, { findOne: jest.fn().mockResolvedValue(null) } as never, notifications as never);
+
+    const status = await service.testAlert(userId.toString());
+
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ userId, title: 'Test alert', read: false }));
+    expect(channels.findOne).toHaveBeenCalledWith({ userId });
+    expect(status.pushDevices).toBe(0);
   });
 });

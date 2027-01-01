@@ -2,9 +2,13 @@ import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { IsArray, IsNumber, Min } from 'class-validator';
-import { OptionType, PayoffLegInput } from '@atp/types';
+import { CandleInterval, OptionType, PayoffLegInput } from '@atp/types';
 import { OptionalJwtAuthGuard } from '../common/guards/auth.guards';
 import { OptionsService } from './options.service';
+import { FNO_UNIVERSE } from '../market-overview/fno-universe';
+
+/** Tickers NSE has renamed since the stock universe was written; the chain only answers to the new ones. */
+const RENAMED: Record<string, string> = { ZOMATO: 'ETERNAL', TATAMOTORS: 'TMPV' };
 
 class PayoffDto {
   @IsArray() legs!: PayoffLegInput[];
@@ -19,6 +23,26 @@ export class OptionsController {
   constructor(private readonly optionsService: OptionsService) {}
 
   @SkipThrottle()
+  @Get('underlyings')
+  @ApiOperation({ summary: 'Indices and F&O stocks that have an option chain' })
+  underlyings() {
+    return ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', ...FNO_UNIVERSE.map((s) => RENAMED[s.symbol] ?? s.symbol).sort()];
+  }
+
+  @Get('movers')
+  @ApiOperation({ summary: 'Biggest NIFTY and BANKNIFTY option premium changes' })
+  movers() {
+    return this.optionsService.getMovers();
+  }
+
+  @SkipThrottle()
+  @Get('chart')
+  @ApiOperation({ summary: "Today's premium candles for one option contract" })
+  chart(@Query('contract') contract = '', @Query('interval') interval?: string) {
+    const bars = [CandleInterval.M1, CandleInterval.M3, CandleInterval.M5, CandleInterval.M15].find((i) => i === interval) ?? CandleInterval.M5;
+    return this.optionsService.getContractChart(contract, bars);
+  }
+
   @Get('chain')
   @ApiOperation({ summary: 'Read option chain snapshot with OI, IV, PCR and Greeks' })
   getChain(

@@ -3,20 +3,27 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Activity, Briefcase, TrendingUp, Wallet } from 'lucide-react';
-import { PaperAccountDto, PaperOrderDto, PaperPositionDto } from '@atp/types';
+import { PaperAccountDto, PaperOrderDto, PaperPositionDto, paperSymbolLabel } from '@atp/types';
 import { Card } from './ui/Primitives';
 import { useLiveMarket } from './AppShell';
 import { apiClient } from '../lib/api';
+import { dayPnl } from '../lib/day-pnl';
+import { holdingRows } from '../lib/holdings';
 
 function fmt2(n: number): string {
   return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function getSourceBadge(o: PaperOrderDto): { label: string; color: string; bg: string } {
-  const strat = (o.why?.strategy ?? '').toUpperCase();
-  if (strat.includes('ZTH')) return { label: 'AI - ZTH', color: '#c084fc', bg: 'rgba(192,132,252,0.14)' };
-  if (o.why) return { label: 'AI Radar', color: '#60a5fa', bg: 'rgba(96,165,250,0.14)' };
-  return { label: 'Manual', color: 'var(--text-secondary)', bg: 'var(--bg-elevated)' };
+interface AccountData {
+  positions: PaperPositionDto[];
+  orders: PaperOrderDto[];
+}
+
+// The server names where each order came from.
+function sourceColor(source: string): { color: string; bg: string } {
+  if (source === 'Manual') return { color: 'var(--text-secondary)', bg: 'var(--bg-elevated)' };
+  if (source.includes('ZTH')) return { color: '#c084fc', bg: 'rgba(192,132,252,0.14)' };
+  return { color: '#60a5fa', bg: 'rgba(96,165,250,0.14)' };
 }
 
 export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.ReactNode }) {
@@ -24,7 +31,8 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
   const [accounts, setAccounts] = useState<PaperAccountDto[]>([]);
   const [activeId, setActiveId] = useState<string>('');
   const [orders, setOrders] = useState<PaperOrderDto[]>([]);
-  const [positions, setPositions] = useState<PaperPositionDto[]>([]);
+  const [byAccount, setByAccount] = useState<Record<string, AccountData>>({});
+  const [quotes, setQuotes] = useState<Record<string, { price: number; changePercent?: number }>>({});
 
   const load = useCallback(async (overrideId?: string) => {
     try {
@@ -36,12 +44,16 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
         (typeof window !== 'undefined' ? window.localStorage.getItem('atp_active_paper_account') ?? undefined : undefined);
       const primary = accRes.data.find((a) => a.id === storedId) ?? accRes.data[0];
       setActiveId(primary.id);
-      const [ordRes, posRes] = await Promise.all([
-        apiClient.listPaperOrders(primary.id),
-        apiClient.listPaperPositions(primary.id),
-      ]);
-      setOrders(ordRes.data.slice(0, 6));
-      setPositions(posRes.data.filter((p) => p.quantity > 0));
+      const entries = await Promise.all(
+        accRes.data.map(async (a) => {
+          const [pos, ord] = await Promise.all([apiClient.listPaperPositions(a.id), apiClient.listPaperOrders(a.id)]);
+          const data: AccountData = { positions: pos.data.filter((p) => p.quantity > 0), orders: ord.data };
+          return [a.id, data] as const;
+        }),
+      );
+      const all = Object.fromEntries(entries);
+      setOrders(all[primary.id].orders.slice(0, 6));
+      setByAccount(all);
     } catch {
       // Signed-out or unavailable: stay hidden cleanly
     }
@@ -61,6 +73,22 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
     return map;
   }, [overview]);
 
+  // Contracts are not in the share snapshot, so their listed orders are quoted one by one.
+  const unquoted = [...new Set(orders.map((o) => o.symbol))].filter((s) => s.includes('-') && !ltpMap.has(s.toUpperCase())).join(',');
+  useEffect(() => {
+    if (!unquoted) return;
+    const fetchQuotes = () =>
+      unquoted.split(',').forEach((symbol) => {
+        apiClient
+          .getPaperQuote(symbol)
+          .then((res) => setQuotes((q) => ({ ...q, [symbol]: res.data })))
+          .catch(() => {});
+      });
+    fetchQuotes();
+    const timer = setInterval(fetchQuotes, 15_000);
+    return () => clearInterval(timer);
+  }, [unquoted]);
+
   const primary = accounts.find((a) => a.id === activeId) ?? accounts[0] ?? null;
 
   if (!primary) {
@@ -69,10 +97,26 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
     ) : null;
   }
 
-  const invested = positions.reduce((a, p) => a + p.averagePrice * p.quantity, 0);
-  const openMtm = positions.reduce((a, p) => a + ((p.lastPrice ?? p.averagePrice) - p.averagePrice) * p.quantity, 0);
+  // Derivatives arrive priced by the server; shares are priced from the live overview.
+  const figures = (accountId: string) => {
+    const data = byAccount[accountId];
+    if (!data) return null;
+    const priceNow = (symbol: string) =>
+      data.positions.find((p) => p.symbol === symbol)?.lastPrice ?? ltpMap.get(symbol.toUpperCase())?.lastPrice;
+    const previousClose = (symbol: string) => {
+      const quote = ltpMap.get(symbol.toUpperCase());
+      return quote ? quote.lastPrice / (1 + quote.changePercent / 100) : undefined;
+    };
+    const openMtm = data.positions.reduce((a, p) => a + ((priceNow(p.symbol) ?? p.averagePrice) - p.averagePrice) * p.quantity, 0);
+    // A future ties up its margin only.
+    const invested = holdingRows(data.positions, [], priceNow).reduce((a, r) => a + r.invested, 0);
+    const day = dayPnl(data.orders, priceNow, previousClose);
+    return { invested, openMtm, today: day.amount, approximate: day.approximate, open: data.positions.length };
+  };
+  const { invested, openMtm, today, approximate, open } = figures(primary.id) ?? { invested: 0, openMtm: 0, today: 0, approximate: false, open: 0 };
   const totalEquity = primary.cashBalance + invested + openMtm;
-  const totalPnl = primary.realizedPnl + openMtm;
+  // Value now against the cash put in, so every charge paid is counted.
+  const totalPnl = totalEquity - primary.initialBalance;
   const totalPnlPct = primary.initialBalance > 0 ? (totalPnl / primary.initialBalance) * 100 : 0;
 
   return (
@@ -101,7 +145,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
           </div>
           <span style={{ fontSize: '1.375rem', fontWeight: 500 }}>₹{fmt2(invested)}</span>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {positions.length} open · Holdings ₹{fmt2(invested + openMtm)}
+            {open} open · Holdings ₹{fmt2(invested + openMtm)}
           </span>
         </div>
 
@@ -116,7 +160,7 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
             {totalPnl >= 0 ? '+' : ''}₹{fmt2(totalPnl)}
           </span>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {totalPnlPct >= 0 ? '+' : ''}{totalPnlPct.toFixed(2)}% · Booked {primary.realizedPnl >= 0 ? '+' : ''}₹{fmt2(primary.realizedPnl)}
+            {totalPnlPct >= 0 ? '+' : ''}{totalPnlPct.toFixed(2)}% · Booked {totalPnl - openMtm >= 0 ? '+' : ''}₹{fmt2(totalPnl - openMtm)}
           </span>
         </div>
 
@@ -127,11 +171,11 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
               <Activity size={14} strokeWidth={1.5} />
             </span>
           </div>
-          <span style={{ fontSize: '1.375rem', fontWeight: 500, color: openMtm >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
-            {openMtm >= 0 ? '+' : ''}₹{fmt2(openMtm)}
+          <span style={{ fontSize: '1.375rem', fontWeight: 500, color: today >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+            {today >= 0 ? '+' : ''}₹{fmt2(today)}
           </span>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            Open MTM ₹{fmt2(openMtm)} now
+            Open MTM ₹{fmt2(openMtm)} now{approximate ? ' · includes earlier days for some' : ''}
           </span>
         </div>
       </div>
@@ -167,9 +211,11 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                   </thead>
                   <tbody>
                     {orders.map((o) => {
-                      const badge = getSourceBadge(o);
-                      const baseSym = o.symbol.split('-')[0].toUpperCase();
-                      const quote = ltpMap.get(baseSym);
+                      const source = o.source ?? 'Manual';
+                      const badge = sourceColor(source);
+                      const quote = ltpMap.get(o.symbol.toUpperCase());
+                      const contract = quote ? undefined : quotes[o.symbol];
+                      const last = quote ? { price: quote.lastPrice, changePercent: quote.changePercent } : contract;
                       const isCancelled = o.status === 'CANCELLED' || o.status === 'REJECTED';
                       return (
                         <tr key={o.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
@@ -179,22 +225,24 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                           </td>
                           <td style={{ padding: 8 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <span style={{ fontWeight: 500 }}>{o.symbol}</span>
+                              <span style={{ fontWeight: 500 }}>{paperSymbolLabel(o.symbol)}</span>
                               <span style={{ fontSize: '0.6875rem', padding: '1px 6px', borderRadius: 4, backgroundColor: badge.bg, color: badge.color }}>
-                                {badge.label}
+                                {source}
                               </span>
                             </div>
-                            {quote && (
+                            {last && (
                               <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                                LTP ₹{fmt2(quote.lastPrice)}{' '}
-                                <span style={{ color: quote.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
-                                  {quote.changePercent >= 0 ? '+' : ''}{quote.changePercent.toFixed(2)}%
-                                </span>
+                                LTP ₹{fmt2(last.price)}{' '}
+                                {last.changePercent !== undefined && (
+                                  <span style={{ color: last.changePercent >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+                                    {last.changePercent >= 0 ? '+' : ''}{last.changePercent.toFixed(2)}%
+                                  </span>
+                                )}
                               </div>
                             )}
                           </td>
                           <td style={{ padding: 8, fontWeight: 500, color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side}</td>
-                          <td style={{ padding: 8, textAlign: 'right' }}>{o.quantity}</td>
+                          <td style={{ padding: 8, textAlign: 'right' }}>{o.requestedQuantity ? `${o.quantity} of ${o.requestedQuantity}` : o.quantity}</td>
                           <td style={{ padding: 8, textAlign: 'right' }}>{isCancelled ? '—' : `₹${fmt2(o.fillPrice ?? o.requestedPrice)}`}</td>
                           <td style={{ padding: 8, textAlign: 'right' }}>
                             <span
@@ -242,9 +290,8 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                 <tbody>
                   {accounts.map((acc) => {
                     const isPrimary = acc.id === primary.id;
-                    const accInv = isPrimary ? invested : 0;
-                    const accMtm = isPrimary ? openMtm : 0;
-                    const accTotalPnl = acc.realizedPnl + accMtm;
+                    const row = figures(acc.id);
+                    const accTotalPnl = row ? acc.cashBalance + row.invested + row.openMtm - acc.initialBalance : acc.realizedPnl;
                     const accPct = acc.initialBalance > 0 ? (accTotalPnl / acc.initialBalance) * 100 : 0;
                     return (
                       <tr
@@ -261,14 +308,14 @@ export function DashboardPortfolioStrip({ rightColumn }: { rightColumn?: React.R
                       >
                         <td style={{ padding: 8, fontWeight: 500 }}>{acc.name}</td>
                         <td style={{ padding: 8, textAlign: 'right' }}>₹{fmt2(acc.cashBalance)}</td>
-                        <td style={{ padding: 8, textAlign: 'right' }}>₹{fmt2(accInv)}</td>
-                        <td style={{ padding: 8, textAlign: 'right', color: accMtm >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
-                          {accMtm >= 0 ? '+' : ''}₹{fmt2(accMtm)}
+                        <td style={{ padding: 8, textAlign: 'right' }}>{row ? `₹${fmt2(row.invested)}` : '—'}</td>
+                        <td style={{ padding: 8, textAlign: 'right', color: (row?.today ?? 0) >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
+                          {row ? `${row.today >= 0 ? '+' : ''}₹${fmt2(row.today)}` : '—'}
                         </td>
                         <td style={{ padding: 8, textAlign: 'right', color: accTotalPnl >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>
                           {accTotalPnl >= 0 ? '+' : ''}₹{fmt2(accTotalPnl)} ({accPct >= 0 ? '+' : ''}{accPct.toFixed(2)}%)
                         </td>
-                        <td style={{ padding: 8, textAlign: 'right' }}>{isPrimary ? positions.length : '—'}</td>
+                        <td style={{ padding: 8, textAlign: 'right' }}>{row ? row.open : '—'}</td>
                       </tr>
                     );
                   })}

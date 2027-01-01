@@ -47,6 +47,7 @@ export class ScannerAlertScheduler implements OnModuleInit, OnModuleDestroy {
     this.running = true;
     try {
       const day = getNseMarketSession(now).istDate;
+      await this.scanners.recordLongTermPicks(day).catch((err: Error) => this.logger.warn(`Long-term picks not recorded: ${err.message}`));
       const due = await this.definitions.find({ alertEnabled: true, lastAlertDay: { $ne: day } });
       if (due.length === 0) return;
       const { rows } = await this.scanners.marketRows();
@@ -61,8 +62,8 @@ export class ScannerAlertScheduler implements OnModuleInit, OnModuleDestroy {
         if (!claimed.modifiedCount || added.length === 0) continue;
         const title = `Screener: ${scanner.name}`;
         const message = `${added.length} new match(es): ${added.slice(0, 10).join(', ')}${added.length > 10 ? '…' : ''}`;
-        await this.notifications.create({ userId: scanner.userId, title, message, read: false });
-        await this.messaging.notify(String(scanner.userId), title, message);
+        await this.notifications.create({ userId: scanner.userId, title, message, read: false, category: 'SIGNALS' });
+        await this.messaging.notify(String(scanner.userId), title, message, 'SIGNALS');
       }
     } catch (err) {
       this.logger.warn(`Screener alert run failed: ${(err as Error).message}`);

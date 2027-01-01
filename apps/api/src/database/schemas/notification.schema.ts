@@ -3,6 +3,8 @@ import { HydratedDocument, Types } from 'mongoose';
 
 export type NotificationDocument = HydratedDocument<Notification>;
 
+export type AlertCategory = 'TRADES' | 'FILLS' | 'SIGNALS';
+
 @Schema({ collection: 'notifications', timestamps: true })
 export class Notification {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
@@ -16,11 +18,15 @@ export class Notification {
 
   @Prop({ default: false })
   read!: boolean;
+
+  /** Absent for messages the user cannot mute, such as their own price alerts. */
+  @Prop({ type: String, enum: ['TRADES', 'FILLS', 'SIGNALS'] })
+  category?: AlertCategory;
 }
 
 export const NotificationSchema = SchemaFactory.createForClass(Notification);
 
-type NotificationListener = (n: { userId: Types.ObjectId; title: string; message: string }) => void;
+type NotificationListener = (n: { userId: Types.ObjectId; title: string; message: string; category?: AlertCategory }) => void;
 let listener: NotificationListener | undefined;
 
 /** Lets the push sender hear about every notification, whichever service writes it. */

@@ -23,6 +23,54 @@ export class UserPreference {
   @Prop({ default: true })
   notificationsEnabled!: boolean;
 
+  @Prop({ default: 'NRML', enum: ['NRML', 'MIS'] })
+  defaultProduct!: 'NRML' | 'MIS';
+
+  @Prop({ default: true })
+  confirmBeforeOrder!: boolean;
+
+  @Prop({ default: true })
+  soundEnabled!: boolean;
+
+  /** Lets the user's own market orders fill at the last price while NSE is closed. */
+  @Prop({ default: false })
+  afterHoursOrders!: boolean;
+
+  /** Paper-fill overrides; unset keeps the built-in rate for the instrument. */
+  @Prop({ min: 0, max: 500 })
+  brokeragePerOrder?: number;
+
+  @Prop({ min: 0, max: 5 })
+  slippagePct?: number;
+
+  /** Brokerage for intraday orders; unset uses brokeragePerOrder. */
+  @Prop({ min: 0, max: 500 })
+  intradayBrokerage?: number;
+
+  /** Largest part of the day's traded volume one market order may take; unset fills in full. */
+  @Prop({ min: 0.01, max: 100 })
+  volumeSharePct?: number;
+
+  /** Depository charge on each paper share sale; unset charges nothing. */
+  @Prop({ min: 0, max: 100 })
+  dpCharge?: number;
+
+  /** Largest value of one paper buy; unset has no limit. */
+  @Prop({ min: 1000, max: 1000000000 })
+  maxOrderValue?: number;
+
+  /** IST time, HH:MM, from which intraday (MIS) paper positions are sold; unset means 15:20. */
+  @Prop()
+  intradaySquareOff?: string;
+
+  /** Cash for a new paper account when the caller names no amount. */
+  @Prop({ min: 1000, max: 1000000000 })
+  startingCash?: number;
+
+  /** Alert categories that are not pushed to Telegram, phone or browser. */
+  @Prop({ type: [String], default: [] })
+  mutedAlerts!: string[];
+
   @Prop()
   quietHoursStart?: string;
 

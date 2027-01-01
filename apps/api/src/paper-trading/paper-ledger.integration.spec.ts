@@ -1,3 +1,5 @@
+import { PaperProposal, PaperProposalSchema } from '../database/schemas/paper-proposal.schema';
+import { PaperWaiting, PaperWaitingSchema } from '../database/schemas/paper-waiting.schema';
 import mongoose, { Connection, Model } from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { SetupDirection } from '@atp/types';
@@ -7,6 +9,7 @@ import { PaperOrder, PaperOrderSchema } from '../database/schemas/paper-order.sc
 import { PaperLedgerEntry, PaperLedgerEntrySchema } from '../database/schemas/paper-ledger-entry.schema';
 import { PaperTradingService } from './paper-trading.service';
 import { reconcileAccount, round2 } from './paper-fill';
+import { expiryDates } from './derivatives';
 
 jest.setTimeout(180_000);
 
@@ -70,6 +73,112 @@ describe('PaperTradingService ledger (replica set)', () => {
       clientOrderId,
     });
   }
+
+  it('with a volume limit, a market buy fills only its share and an exit still fills in full', async () => {
+    const limited = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      {
+        getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }),
+        getCandles: async () => [{ time: new Date(), open: 1000, high: 1000, low: 1000, close: 1000, volume: 400 }],
+      } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { findOne: jest.fn().mockResolvedValue({ volumeSharePct: 1 }) } as never,
+    );
+    const account = await newAccount();
+    const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'MARKET' as const, requestedPrice: 1000 };
+    const request = { ...order, side: SetupDirection.BUY, quantity: 10, clientOrderId: 'vol-buy-000001' };
+
+    const bought = await limited.submitOrder(userId, request);
+    expect([bought.quantity, bought.requestedQuantity]).toEqual([4, 10]);
+    // Sending the same request again returns the same order instead of a conflict.
+    expect((await limited.submitOrder(userId, request)).id).toBe(bought.id);
+
+    await buy(account.id, 'vol-buy-000002', 10);
+    const exit = await limited.submitOrder(userId, {
+      ...order, side: SetupDirection.SELL, quantity: 14, clientOrderId: 'vol-exit-000001', exitReason: 'STOP_LOSS',
+    });
+    expect(exit.quantity).toBe(14);
+  });
+
+  it('fills a waiting limit order once the price reaches it, only on the day it was placed', async () => {
+    let price = 1000;
+    const trader = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 }) } as never,
+    );
+    const account = await newAccount();
+    const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'LIMIT' as const, quantity: 10 };
+    const statusOf = async (id: string) => (await orderModel.findById(id))?.status;
+    const buyAt = await trader.submitOrder(userId, { ...order, side: SetupDirection.BUY, requestedPrice: 900, clientOrderId: 'lim-buy-000001' });
+    const stale = await trader.submitOrder(userId, { ...order, side: SetupDirection.BUY, requestedPrice: 900, clientOrderId: 'lim-buy-000002' });
+    await orderModel.collection.updateOne({ _id: new Types.ObjectId(stale.id) }, { $set: { createdAt: new Date(Date.now() - 2 * 86_400_000) } });
+
+    await trader.fillPendingLimitOrders();
+    expect(await statusOf(buyAt.id)).toBe('PENDING');
+
+    price = 890;
+    await trader.fillPendingLimitOrders();
+    await trader.fillPendingLimitOrders();
+    const filled = await orderModel.findById(buyAt.id);
+    expect([filled?.status, filled?.fillPrice]).toEqual(['FILLED', 890]);
+    expect(await statusOf(stale.id)).toBe('CANCELLED');
+    expect(await ledgerModel.countDocuments({ orderId: filled?._id })).toBe(1);
+    const afterBuy = await readAccount(account.id);
+    expect(afterBuy?.cashBalance).toBe(round2(100000 - 8900 - filled!.charges));
+    // Neither the filled order nor the expired one holds money back.
+    expect(afterBuy?.reservedCash).toBe(0);
+
+    const sellAt = await trader.submitOrder(userId, { ...order, side: SetupDirection.SELL, requestedPrice: 950, clientOrderId: 'lim-sell-000001' });
+    await trader.fillPendingLimitOrders();
+    expect(await statusOf(sellAt.id)).toBe('PENDING');
+    price = 960;
+    await trader.fillPendingLimitOrders();
+    expect(await statusOf(sellAt.id)).toBe('FILLED');
+    expect((await trader.reconcile(userId, account.id)).balanced).toBe(true);
+  });
+
+  it('cancels a limit order left from an earlier day even when the market is closed', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const account = await newAccount();
+    const waiting = await service.submitOrder(userId, {
+      accountId: account.id, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'LIMIT', quantity: 10,
+      requestedPrice: 900, clientOrderId: 'lim-old-000001',
+    });
+    expect((await readAccount(account.id))?.reservedCash).toBeGreaterThan(0);
+    process.env.ENFORCE_MARKET_HOURS_IN_TEST = 'true';
+    try {
+      // After the close on the same day the order is still today's, so it stays.
+      jest.setSystemTime(new Date('2026-12-31T20:00:00+05:30'));
+      await service.fillPendingLimitOrders();
+      expect((await orderModel.findById(waiting.id))?.status).toBe('PENDING');
+
+      jest.setSystemTime(new Date('2027-01-01T00:05:00+05:30'));
+      await service.fillPendingLimitOrders();
+      expect((await service.listOrders(userId, account.id))[0].cancelReason).toBe('Not filled on its day');
+      expect((await orderModel.findById(waiting.id))?.status).toBe('CANCELLED');
+      expect((await readAccount(account.id))?.reservedCash).toBe(0);
+    } finally {
+      delete process.env.ENFORCE_MARKET_HOURS_IN_TEST;
+      jest.useRealTimers();
+    }
+  });
+
+  it('an exit that names no product takes the product of the position it closes', async () => {
+    const account = await newAccount();
+    const order = { accountId: account.id, symbol: 'RELIANCE', orderType: 'MARKET' as const, requestedPrice: 1000 };
+    await service.submitOrder(userId, { ...order, side: SetupDirection.BUY, quantity: 10, clientOrderId: 'prod-buy-000001', product: 'MIS' });
+    const sell = await service.submitOrder(userId, { ...order, side: SetupDirection.SELL, quantity: 10, clientOrderId: 'prod-sell-000001' });
+    expect(sell.product).toBe('MIS');
+  });
 
   it('a MARKET BUY writes one order, one ledger entry, and a balance that reconciles', async () => {
     const account = await newAccount();
@@ -248,5 +357,628 @@ describe('PaperTradingService ledger (replica set)', () => {
     // The same signal is not bought twice.
     exit = false;
     expect((await bot.runAiAutoTradeCycle(userId, account.id)).entered).toEqual([]);
+  });
+
+  it('replaces the stop-loss and target of an open position, and clears them', async () => {
+    const account = await newAccount();
+    await service.submitOrder(userId, {
+      accountId: account.id, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET',
+      quantity: 2, requestedPrice: 1000, clientOrderId: 'lvl-buy-000001', stopLoss: 900,
+    });
+    await buy(account.id, 'lvl-buy-000002', 3);
+
+    await expect(service.setLevels(userId, account.id, 'RELIANCE', { stopLoss: 1100 })).rejects.toThrow('below the current price');
+    await expect(service.setLevels(userId, account.id, 'RELIANCE', { targetPrice: 950 })).rejects.toThrow('above the current price');
+    await expect(service.setLevels(userId, account.id, 'TCS', { stopLoss: 900 })).rejects.toThrow('No open position');
+    await expect(service.setLevels('6b35c6f4d43eff7b83a699c7', account.id, 'RELIANCE', {})).rejects.toThrow('Access denied');
+
+    const changed = await service.setLevels(userId, account.id, 'reliance', { stopLoss: 950, targetPrice: 1200 });
+    expect([changed.stopLoss, changed.targetPrice, changed.quantity]).toEqual([950, 1200, 3]);
+
+    // Clearing removes the older order's stop too, so nothing is left watching.
+    await service.setLevels(userId, account.id, 'RELIANCE', { stopLoss: null, targetPrice: null });
+    const buys = await orderModel.find({ accountId: new Types.ObjectId(account.id), side: 'BUY' }).lean();
+    expect(buys.filter((o) => o.stopLoss || o.targetPrice)).toEqual([]);
+  });
+
+  it('removes an empty portfolio but never one holding something, or the last one', async () => {
+    const keep = await newAccount();
+    await expect(service.deleteAccount(userId, keep.id)).rejects.toThrow('only portfolio');
+
+    const extra = await newAccount();
+    await buy(extra.id, 'del-buy-000001', 1);
+    await expect(service.deleteAccount(userId, extra.id)).rejects.toThrow('Sell the open positions');
+    await expect(service.deleteAccount('6b35c6f4d43eff7b83a699c7', extra.id)).rejects.toThrow('Access denied');
+
+    await service.submitOrder(userId, {
+      accountId: extra.id, symbol: 'RELIANCE', side: SetupDirection.SELL, orderType: 'MARKET',
+      quantity: 1, requestedPrice: 1000, clientOrderId: 'del-sell-000001', exitReason: 'MANUAL',
+    });
+    await service.deleteAccount(userId, extra.id);
+
+    expect((await service.listAccounts(userId)).map((a) => a.id)).toEqual([keep.id]);
+    await expect(buy(extra.id, 'del-buy-000002', 1)).rejects.toThrow('not found');
+    // History stays.
+    expect(await orderModel.countDocuments({ accountId: new Types.ObjectId(extra.id) })).toBe(2);
+  });
+
+  it('runs auto-trade on the server only for portfolios that asked for it, while the market is open', async () => {
+    const on = await newAccount();
+    await newAccount();
+    expect((await service.getAccount(userId, on.id)).autoTrade).toBe(false);
+    expect((await service.setAutoTrade(userId, on.id, { enabled: true })).autoTrade).toBe(true);
+    await expect(service.setAutoTrade('6b35c6f4d43eff7b83a699c7', on.id, { enabled: false })).rejects.toThrow('Access denied');
+    const run = jest.spyOn(service, 'runAiAutoTradeCycle').mockResolvedValue({} as never);
+
+    await service.sweepAutoTrades(false);
+    expect(run).not.toHaveBeenCalled();
+
+    await service.sweepAutoTrades(true);
+    expect(run.mock.calls).toEqual([[userId, on.id, { refreshScan: true, maxEntriesPerCycle: 2 }]]);
+  });
+
+  it('holds an auto buy for approval, then buys it once or drops it', async () => {
+    const proposals = conn.model(PaperProposal.name, PaperProposalSchema as any);
+    await proposals.init();
+    await proposals.deleteMany({});
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5 }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      proposals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Ask first', 100000);
+    await bot.setAutoTrade(userId, account.id, { approval: true });
+    const request = (symbol: string) => ({
+      accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET' as const,
+      quantity: 2, requestedPrice: 990, clientOrderId: `auto-${symbol}-1`, stopLoss: 900, targetPrice: 1200,
+    });
+    const autoBuy = (symbol: string) => (bot as any).autoBuy(userId, request(symbol));
+
+    await expect(autoBuy('RELIANCE')).rejects.toThrow('approval');
+    await expect(autoBuy('RELIANCE')).rejects.toThrow('approval');
+    await expect(autoBuy('TCS')).rejects.toThrow('approval');
+    expect(await orderModel.countDocuments()).toBe(0);
+
+    const waiting = await bot.listProposals(userId, account.id);
+    expect(waiting.map((p) => [p.symbol, p.quantity, p.stopLoss])).toEqual([['RELIANCE', 2, 900], ['TCS', 2, 900]]);
+    await expect(bot.decideProposal('6b35c6f4d43eff7b83a699c7', waiting[0].id, true)).rejects.toThrow('not found');
+
+    await bot.decideProposal(userId, waiting[0].id, true);
+    await bot.decideProposal(userId, waiting[1].id, false);
+
+    const orders = await orderModel.find().lean();
+    expect(orders.map((o) => [o.symbol, o.quantity, o.stopLoss])).toEqual([['RELIANCE', 2, 900]]);
+    expect(await bot.listProposals(userId, account.id)).toEqual([]);
+    await expect(bot.decideProposal(userId, waiting[0].id, true)).rejects.toThrow('not found');
+  });
+
+  it('waits for the price of a setup that is otherwise ready, then buys it once', async () => {
+    const waits = conn.model(PaperWaiting.name, PaperWaitingSchema as any);
+    await waits.init();
+    await waits.deleteMany({});
+    let price = 1040;
+    const rising = Array.from({ length: 260 }, (_, i) => ({ time: new Date(Date.now() - (261 - i) * 86_400_000), close: 100 + i, high: 101 + i, low: 99 + i }));
+    const setup = (id: string, symbol: string) => ({
+      id, symbol, score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1100], source: 'LIVE_STRATEGY_SCANNER',
+    });
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }), getCandles: async () => rising } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5, riskPerTradePercent: 1 }) } as never,
+      undefined,
+      { list: async () => [setup('s1', 'RELIANCE'), setup('s2', 'TCS')] } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      waits as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Patient', 100000);
+
+    // Off by default: the setup is only skipped.
+    await bot.runAiAutoTradeCycle(userId, account.id);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+
+    await bot.setAutoTrade(userId, account.id, { priceWait: 'RANGE', priceWaitBand: 0.5 });
+    expect((await bot.runAiAutoTradeCycle(userId, account.id)).entered).toEqual([]);
+    const waiting = await bot.listWaiting(userId, account.id);
+    expect(waiting.map((w) => [w.symbol, w.entry, w.low, w.high])).toEqual([['RELIANCE', 1000, 995, 1005], ['TCS', 1000, 995, 1005]]);
+    await expect(bot.cancelWaiting('6b35c6f4d43eff7b83a699c7', waiting[1].id)).rejects.toThrow('not found');
+    await bot.cancelWaiting(userId, waiting[1].id);
+
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments()).toBe(0);
+
+    price = 1004;
+    await bot.fillWaitingEntries();
+    await bot.fillWaitingEntries();
+    const orders = await orderModel.find().lean();
+    expect(orders.map((o) => [o.symbol, o.clientOrderId, o.stopLoss])).toEqual([['RELIANCE', 'auto-s1', 970]]);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+
+    // A removed entry does not come back on the next cycle.
+    price = 1040;
+    await bot.runAiAutoTradeCycle(userId, account.id);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+  });
+
+  it('with a fixed price, buys only when the price comes to it, and gives up once the stop is broken', async () => {
+    const waits = conn.model(PaperWaiting.name, PaperWaitingSchema as any);
+    await waits.deleteMany({});
+    let price = 1040;
+    const rising = Array.from({ length: 260 }, (_, i) => ({ time: new Date(Date.now() - (261 - i) * 86_400_000), close: 100 + i, high: 101 + i, low: 99 + i }));
+    let list = [{ id: 'f1', symbol: 'RELIANCE', score: 80, entryZone: { min: 995, max: 1005 }, stopLoss: 970, targets: [1100], source: 'LIVE_STRATEGY_SCANNER' }];
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }), getCandles: async () => rising } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 3000, maxOpenPositions: 5, riskPerTradePercent: 1 }) } as never,
+      undefined,
+      { list: async () => list } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      waits as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Exact', 100000);
+    await bot.setAutoTrade(userId, account.id, { priceWait: 'FIXED' });
+    await bot.runAiAutoTradeCycle(userId, account.id);
+
+    price = 1002;
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments()).toBe(0);
+    price = 999;
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments({ symbol: 'RELIANCE' })).toBe(1);
+
+    list = [{ ...list[0], id: 'f2', symbol: 'TCS' }];
+    price = 1040;
+    await bot.runAiAutoTradeCycle(userId, account.id);
+    price = 960;
+    await bot.fillWaitingEntries();
+    price = 1000;
+    await bot.fillWaitingEntries();
+    expect(await orderModel.countDocuments({ symbol: 'TCS' })).toBe(0);
+    expect(await bot.listWaiting(userId, account.id)).toEqual([]);
+  });
+
+  it('buys confirmed index option setups for a portfolio that asked, within its own limits', async () => {
+    const proposals = conn.model(PaperProposal.name, PaperProposalSchema as any);
+    await proposals.init();
+    await proposals.deleteMany({});
+    const expiry = expiryDates('BANKNIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const niftyExpiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const nifty = `NIFTY-${niftyExpiry.replace(/-/g, '')}-25300-CE`;
+    const bank = `BANKNIFTY-${expiry.replace(/-/g, '')}-62900-CE`;
+    const index = (underlying: string, strike: number, extra = {}) => ({
+      underlying,
+      status: 'SQUEEZE_CONFIRMED',
+      reason: 'Writer Squeeze Breakout',
+      live: true,
+      candidate: { strike, optionType: 'CE', expiry: underlying === 'NIFTY' ? niftyExpiry : expiry, ltp: 100, lotSize: 65 },
+      ...extra,
+    });
+    let indices = [index('NIFTY', 25300), index('BANKNIFTY', 62900, { live: false })];
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: symbol === 'NIFTY' ? 25300 : symbol === 'BANKNIFTY' ? 62900 : 100, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+      undefined,
+      { scanZth: async () => ({ indices }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      proposals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: 100, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Desk', 200000);
+    const bought = async () => (await orderModel.find({ side: 'BUY', status: 'FILLED' }).lean()).map((o) => [o.symbol, o.quantity, o.stopLoss, o.targetPrice]);
+
+    // By default the owner places each buy.
+    await bot.sweepIndexDesk(true);
+    expect(await bought()).toEqual([]);
+
+    await bot.setIndexDesk(userId, account.id, { mode: 'AUTO', amountPerTrade: 14000, stopPct: 20, targetPct: 50, maxTradesPerDay: 1 });
+    await bot.sweepIndexDesk(false);
+    expect(await bought()).toEqual([]);
+
+    await bot.sweepIndexDesk(true);
+    await bot.sweepIndexDesk(true);
+    // Two lots fit 14,000 at 100 x 65; the BANKNIFTY chain was not live.
+    expect(await bought()).toEqual([[nifty, 130, 80, 150]]);
+    expect((await bot.listOrders(userId, account.id))[0].source).toBe('AI - ZTH');
+
+    // A second index is held back by the trades-a-day limit, then asked about rather than bought.
+    indices = [index('BANKNIFTY', 62900)];
+    await bot.sweepIndexDesk(true);
+    expect((await bought()).length).toBe(1);
+    await bot.setIndexDesk(userId, account.id, { mode: 'ASK', maxTradesPerDay: 3 });
+    await bot.sweepIndexDesk(true);
+    expect((await bought()).length).toBe(1);
+    expect((await bot.listProposals(userId, account.id)).map((p) => p.symbol)).toEqual([bank]);
+    expect((await bot.getAccount(userId, account.id)).indexDesk).toMatchObject({ mode: 'ASK', amountPerTrade: 14000, stopPct: 20 });
+
+    // Another module buys only once switched on, within the expiry-day lot cap and above the cash floor.
+    await orderModel.deleteMany({});
+    await proposals.deleteMany({});
+    const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+    const reversal = { strike: 25250, optionType: 'PE', expiry: niftyExpiry, ltp: 100, lotSize: 65 };
+    indices = [index('NIFTY', 25300, { status: 'SCANNING', others: [{ module: 'TRAP', candidate: reversal }] })];
+    await bot.setIndexDesk(userId, account.id, { mode: 'AUTO' });
+    await bot.sweepIndexDesk(true);
+    expect(await bought()).toEqual([]);
+
+    await bot.setIndexDesk(userId, account.id, { modules: ['TRAP'], capitalFloor: 10_000_000 });
+    await bot.sweepIndexDesk(true);
+    expect(await bought()).toEqual([]);
+
+    await bot.setIndexDesk(userId, account.id, { capitalFloor: 0 });
+    await bot.sweepIndexDesk(true);
+    expect((await bought()).map((b) => b.slice(0, 2))).toEqual([[`NIFTY-${niftyExpiry.replace(/-/g, '')}-25250-PE`, 130]]);
+
+    // On the day a contract expires, no more lots than the cap.
+    await orderModel.deleteMany({});
+    indices = [index('NIFTY', 25300, { status: 'SCANNING', others: [{ module: 'TRAP', candidate: { ...reversal, expiry: today } }] })];
+    await bot.setIndexDesk(userId, account.id, { expiryDayMaxLots: 1 });
+    jest.spyOn(bot as never, 'submitOrder').mockImplementation((async (_: string, request: { quantity: number }) => ({ quantity: request.quantity, requested: request })) as never);
+    const spy = bot.submitOrder as unknown as jest.Mock;
+    await bot.sweepIndexDesk(true);
+    expect(spy.mock.calls[0][1].quantity).toBe(65);
+  });
+
+  it('books part of a tip buy at its earlier targets, moving the stop up behind it', async () => {
+    let premium = 100;
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: premium, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Tip steps', 200000);
+    await bot.submitOrder(userId, {
+      accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 100, requestedPrice: 100,
+      stopLoss: 90, targetPrice: 130, clientOrderId: 'tip-steps-000001',
+      // Out of order, and one past the final target, which is left out.
+      bookAt: [{ price: 120, pct: 25 }, { price: 110, pct: 50 }, { price: 140, pct: 25 }],
+    });
+    const held = async () => (await bot.listPositions(userId, account.id)).find((p) => p.symbol === 'INFY')?.quantity ?? 0;
+    const stop = async () => (await orderModel.findOne({ clientOrderId: 'tip-steps-000001' }))?.stopLoss;
+
+    premium = 111;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(50);
+    expect(await stop()).toBeGreaterThanOrEqual(100);
+
+    premium = 121;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(25);
+    expect(await stop()).toBeGreaterThanOrEqual(110);
+
+    premium = 131;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(0);
+  });
+
+  it('moves a tip stop by the chosen trailing rule', async () => {
+    let premium = 100;
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: premium, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+
+    // A buy of 100 at 100 (filled at 100.05 with slippage) with stop 90, then the stop and holding after each price.
+    const run = async (name: string, extra: Record<string, unknown>, prices: number[]) => {
+      premium = 100;
+      const account = await bot.createAccount(userId, name, 200000);
+      const clientOrderId = `tip-${name}-000001`;
+      await bot.submitOrder(userId, {
+        accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 100, requestedPrice: 100,
+        stopLoss: 90, targetPrice: 130, clientOrderId, ...extra,
+      });
+      const seen: Array<[number | undefined, number]> = [];
+      for (const price of prices) {
+        premium = price;
+        await bot.evaluateTrailingExits(userId, account.id);
+        seen.push([
+          (await orderModel.findOne({ clientOrderId }))?.stopLoss,
+          (await bot.listPositions(userId, account.id)).find((p) => p.symbol === 'INFY')?.quantity ?? 0,
+        ]);
+      }
+      return seen;
+    };
+    const targets = [{ price: 110, pct: 0 }, { price: 120, pct: 0 }];
+
+    // Each earlier target lifts the stop without selling anything.
+    expect(await run('steps', { bookAt: targets, trailRule: 'TARGETS' }, [111, 121])).toEqual([[100.05, 100], [110, 100]]);
+    expect(await run('cost', { bookAt: targets, trailRule: 'COST' }, [111, 121])).toEqual([[100.05, 100], [100.05, 100]]);
+    // With trailing off a part sale leaves the tip's stop alone.
+    expect(await run('off', { bookAt: [{ price: 110, pct: 50 }], trailRule: 'NONE' }, [111])).toEqual([[90, 50]]);
+    // Five percent under the best price seen, never lower.
+    expect(await run('percent', { trailPct: 5 }, [120, 116])).toEqual([[114, 100], [114, 100]]);
+  });
+
+  it('changes a waiting buy order, or buys it at once at the market price', async () => {
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: 100, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: 100, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Waiting', 10000);
+    const placed = await bot.submitOrder(userId, {
+      accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'LIMIT', quantity: 10, requestedPrice: 90, clientOrderId: 'tip-waiting-000001',
+    });
+    const reserved = async () => (await accountModel.findById(account.id))?.reservedCash ?? 0;
+    const before = await reserved();
+
+    const changed = await bot.amendOrder(userId, placed.id, { quantity: 20, requestedPrice: 95, stopLoss: 85, targetPrice: 120 });
+    expect(changed).toMatchObject({ status: 'PENDING', quantity: 20, requestedPrice: 95, stopLoss: 85, targetPrice: 120 });
+    expect(await reserved()).toBeGreaterThan(before * 2);
+
+    const held = await reserved();
+    await expect(bot.amendOrder(userId, placed.id, { quantity: 500, requestedPrice: 95 })).rejects.toThrow('Insufficient');
+    await expect(bot.amendOrder(userId, placed.id, { quantity: 20, requestedPrice: 95, stopLoss: 96 })).rejects.toThrow('below the order price');
+    await expect(bot.amendOrder(new Types.ObjectId().toString(), placed.id, { quantity: 1, requestedPrice: 95 })).rejects.toThrow('not found');
+    expect(await reserved()).toBe(held);
+
+    const bought = await bot.fillOrderNow(userId, placed.id);
+    expect(bought).toMatchObject({ status: 'FILLED', orderType: 'MARKET', quantity: 20, stopLoss: 85 });
+    expect(bought.fillPrice).toBeGreaterThanOrEqual(100);
+    expect(await reserved()).toBe(0);
+    expect((await bot.listPositions(userId, account.id)).find((p) => p.symbol === 'INFY')?.quantity).toBe(20);
+    await expect(bot.fillOrderNow(userId, placed.id)).rejects.toThrow('no longer waiting');
+  });
+
+  it('books part of an index desk position at T1 and T2, then the rest at the target', async () => {
+    const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const symbol = `NIFTY-${expiry.replace(/-/g, '')}-25300-CE`;
+    let premium = 100;
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: 25300, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Steps', 200000);
+    await bot.setIndexDesk(userId, account.id, { t1SellPct: 34, t2SellPct: 34 });
+    await bot.submitOrder(userId, {
+      accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET', quantity: 195, requestedPrice: 100,
+      stopLoss: 65, targetPrice: 160, clientOrderId: 'zth-steps-000001',
+    });
+    const held = async () => (await bot.listPositions(userId, account.id)).find((p) => p.symbol === symbol)?.quantity ?? 0;
+    const stop = async () => (await orderModel.findOne({ clientOrderId: 'zth-steps-000001' }))?.stopLoss;
+
+    premium = 119;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(195);
+
+    // T1 is a third of the way to the target: one lot goes and the stop moves to the cost.
+    premium = 121;
+    await bot.evaluateTrailingExits(userId, account.id);
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(130);
+    expect(await stop()).toBeGreaterThanOrEqual(100);
+
+    // T2: another lot, and the stop moves up to T1.
+    premium = 141;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(65);
+    expect(await stop()).toBeGreaterThanOrEqual(120);
+
+    premium = 161;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(0);
+    expect((await bot.reconcile(userId, account.id)).balanced).toBe(true);
+  });
+
+  it('runs the breakout desk by its own settings, and moves stops to cost after a target', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const contract = (strike: number) => `NIFTY-${expiry.replace(/-/g, '')}-${strike}-CE`;
+    const signal = (extra: Record<string, unknown> = {}) => ({
+      underlying: 'NIFTY',
+      expiry,
+      lotSize: 65,
+      live: true,
+      barTime: '2026-12-31T09:50:00+05:30',
+      signals: { orb: { side: 'CE', tier: 'A' }, range: null },
+      legs: { CE: [25250, 25300, 25350].map((strike) => ({ strike, optionType: 'CE', ltp: 100, stopLoss: 85, target: 130 })), PE: [] },
+      ...extra,
+    });
+    const proposals = conn.model(PaperProposal.name, PaperProposalSchema as any);
+    await proposals.init();
+    await proposals.deleteMany({});
+    let indices = [signal({ live: false })];
+    const prices = new Map<string, number>();
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 25300, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 10 }) } as never,
+      undefined,
+      { scanComeBack: async () => ({ indices }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      proposals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async (symbol: string) => ({ price: prices.get(symbol) ?? 100, asOf: new Date(), source: 'TEST' })) as never);
+    const account = await bot.createAccount(userId, 'Breakout', 500000);
+    const buys = () => orderModel.countDocuments({ side: 'BUY', status: 'FILLED' });
+
+    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', budget: 30000, maxSignalsPerDay: 1, moveToCost: true });
+    // A model price, then a bar that closed too long ago, are not bought on.
+    await bot.sweepComeBackDesk(true);
+    indices = [signal({ barTime: '2026-12-31T09:30:00+05:30' })];
+    await bot.sweepComeBackDesk(true);
+    indices = [signal()];
+    await bot.sweepComeBackDesk(false);
+    expect(await buys()).toBe(0);
+
+    await bot.sweepComeBackDesk(true);
+    await bot.sweepComeBackDesk(true);
+    const orders = await orderModel.find({ side: 'BUY' }).sort({ createdAt: 1 }).lean();
+    expect(orders.map((o) => [o.symbol, o.quantity, o.stopLoss, o.targetPrice])).toEqual([25250, 25300, 25350].map((k) => [contract(k), 65, 85, 130]));
+    expect((await bot.listOrders(userId, account.id)).map((o) => o.source)).toEqual(['ComeBack ORB', 'ComeBack ORB', 'ComeBack ORB']);
+
+    // One leg reaches its target: the others, in profit, can no longer lose.
+    prices.set(contract(25250), 131);
+    prices.set(contract(25300), 110);
+    prices.set(contract(25350), 95);
+    await bot.evaluateTrailingExits(userId, account.id);
+    await bot.evaluateTrailingExits(userId, account.id);
+    const stops = await Promise.all([25300, 25350].map(async (k) => (await orderModel.findOne({ side: 'BUY', symbol: contract(k) }))?.stopLoss));
+    const cost = (await orderModel.findOne({ side: 'BUY', symbol: contract(25300) }))?.fillPrice;
+    expect(cost).toBeGreaterThanOrEqual(100);
+    expect(stops).toEqual([cost, 85]);
+
+    // The put side is a second signal of the day.
+    indices = [signal({ signals: { orb: { side: 'PE', tier: 'C' }, range: null }, legs: { CE: [], PE: [{ strike: 25300, optionType: 'PE', ltp: 100, stopLoss: 85, target: 130 }] } })];
+    for (const k of [25300, 25350]) {
+      prices.set(contract(k), 20);
+      await bot.closePosition(userId, account.id, contract(k), `out-${k}-000`);
+    }
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(3);
+
+    // With room for it, ask first.
+    await bot.setComeBackDesk(userId, account.id, { mode: 'ASK', maxSignalsPerDay: 3 });
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(3);
+    expect((await bot.listProposals(userId, account.id)).length).toBe(1);
+
+    // A day that has lost more than the limit buys nothing more.
+    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', dailyLossLimit: 1 });
+    indices = [signal({ signals: { orb: null, range: { side: 'CE' } } })];
+    prices.clear();
+    prices.set(contract(25250), 100);
+    await bot.sweepComeBackDesk(true);
+    expect(await buys()).toBe(3);
+    jest.useRealTimers();
+  });
+
+  it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {
+    const limits = { dailyLossLimit: 3000, maxOpenPositions: 5, autoPaused: true, autoCapital: 0 };
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn(async () => limits) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Capped', 100000);
+    const autoBuy = (symbol: string) =>
+      (bot as any).autoBuy(userId, {
+        accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET',
+        quantity: 3, requestedPrice: 1000, clientOrderId: `auto-cap-${symbol}`,
+      });
+
+    await expect(autoBuy('RELIANCE')).rejects.toThrow('stopped');
+
+    Object.assign(limits, { autoPaused: false, autoCapital: 5000 });
+    // A manual holding does not use up the auto cap.
+    await bot.submitOrder(userId, { accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 4, requestedPrice: 1000, clientOrderId: 'manual-cap-1' });
+    await autoBuy('RELIANCE');
+    await expect(autoBuy('TCS')).rejects.toThrow('capital cap');
+    expect(await orderModel.countDocuments({ symbol: 'TCS' })).toBe(0);
+
+    // A buy approved later is held to the same cap.
+    const doc = { userId, status: 'PENDING', createdAt: new Date(), save: jest.fn(), request: { accountId: account.id, symbol: 'WIPRO', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 3, requestedPrice: 1000, clientOrderId: 'auto-cap-WIPRO' } };
+    Object.assign(bot, { proposals: { findById: async () => doc } });
+    await expect(bot.decideProposal(userId, new Types.ObjectId().toString(), true)).rejects.toThrow('capital cap');
+    expect(doc.status).toBe('PENDING');
+  });
+
+  it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'funds-1');
+    const before = await service.getAccount(userId, account.id);
+
+    const after = await service.addFunds(userId, account.id, 50000);
+
+    expect(after.cashBalance).toBeCloseTo(before.cashBalance + 50000, 2);
+    expect(after.initialBalance).toBe(150000);
+    expect(after.realizedPnl).toBe(before.realizedPnl);
+    expect((await service.reconcile(userId, account.id)).balanced).toBe(true);
+    await expect(service.addFunds('6b35c6f4d43eff7b83a699c7', account.id, 1000)).rejects.toThrow('Access denied');
+  });
+
+  it('names a pasted tip as the source of the trade it opened', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'tip-RELIANCE-1');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-tip-1');
+
+    const report = await service.getPerformance(userId, account.id);
+
+    expect(report.byStrategy.map((g) => g.key)).toEqual(['Pasted tip']);
+  });
+
+  it('tells where each order came from', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'tip-RELIANCE-2');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-tip-2');
+
+    const orders = await service.listOrders(userId, account.id);
+
+    expect(orders.map((o) => [o.side, o.source]).sort()).toEqual([['BUY', 'Pasted tip'], ['SELL', 'Manual']]);
+  });
+
+  it('names a buy from the index option desk as AI - ZTH', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'zth-RELIANCE-1');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-zth-1');
+
+    expect((await service.getPerformance(userId, account.id)).byStrategy.map((g) => g.key)).toEqual(['AI - ZTH']);
+    expect((await service.listOrders(userId, account.id)).find((o) => o.side === 'BUY')?.source).toBe('AI - ZTH');
+  });
+
+  it('names buys from the breakout desk by the strategy used', async () => {
+    // The desk takes no buys after 15:15 IST, so only the date is faked; the database keeps real timers.
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const account = await newAccount(100000);
+    await buy(account.id, 'cb-orb-RELIANCE-1');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-cb-1');
+    await buy(account.id, 'cb-range-RELIANCE-2');
+    await service.closePosition(userId, account.id, 'RELIANCE', 'close-cb-2');
+    await buy(account.id, 'cb-manual-RELIANCE-3');
+
+    expect((await service.getPerformance(userId, account.id)).byStrategy.map((g) => g.key).sort()).toEqual(['ComeBack ORB', 'ComeBack Range']);
+    const sources = (await service.listOrders(userId, account.id)).filter((o) => o.side === 'BUY').map((o) => o.source);
+    expect(sources.sort()).toEqual(['ComeBack', 'ComeBack ORB', 'ComeBack Range']);
+    jest.useRealTimers();
+  });
+
+  it('names a long-term buy as AI - Wealth', async () => {
+    const account = await newAccount(100000);
+    await buy(account.id, 'wealth-RELIANCE-1');
+
+    expect((await service.listOrders(userId, account.id))[0].source).toBe('AI - Wealth');
   });
 });

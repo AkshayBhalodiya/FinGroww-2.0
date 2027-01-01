@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength, IsNumber, Min, Max, Matches } from 'class-validator';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { UsersService } from './users.service';
 
@@ -16,6 +16,19 @@ class UpdatePreferencesDto {
   @IsOptional() @IsArray() @IsString({ each: true }) preferredIndices?: string[];
   @IsOptional() @IsString() experienceLevel?: string;
   @IsOptional() @IsBoolean() notificationsEnabled?: boolean;
+  @IsOptional() @IsIn(['NRML', 'MIS']) defaultProduct?: 'NRML' | 'MIS';
+  @IsOptional() @IsBoolean() confirmBeforeOrder?: boolean;
+  @IsOptional() @IsBoolean() soundEnabled?: boolean;
+  @IsOptional() @IsBoolean() afterHoursOrders?: boolean;
+  @IsOptional() @Matches(/^(09:[3-5]\d|1[0-4]:[0-5]\d|15:([01]\d|20))$/, { message: 'intradaySquareOff must be a time from 09:30 to 15:20' }) intradaySquareOff?: string | null;
+  @IsOptional() @IsNumber() @Min(1000) @Max(1000000000) maxOrderValue?: number | null;
+  @IsOptional() @IsNumber() @Min(0) @Max(500) brokeragePerOrder?: number | null;
+  @IsOptional() @IsNumber() @Min(0) @Max(5) slippagePct?: number | null;
+  @IsOptional() @IsArray() @IsIn(['TRADES', 'FILLS', 'SIGNALS'], { each: true }) mutedAlerts?: string[];
+  @IsOptional() @IsNumber() @Min(0) @Max(100) dpCharge?: number | null;
+  @IsOptional() @IsNumber() @Min(1000) @Max(1000000000) startingCash?: number | null;
+  @IsOptional() @IsNumber() @Min(0) @Max(500) intradayBrokerage?: number | null;
+  @IsOptional() @IsNumber() @Min(0.01) @Max(100) volumeSharePct?: number | null;
   @IsOptional() @IsString() quietHoursStart?: string;
   @IsOptional() @IsString() quietHoursEnd?: string;
 }

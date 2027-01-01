@@ -60,7 +60,7 @@ describe('PaperTradingService', () => {
 
     const result = await service.listAccounts(userId.toString());
 
-    expect(mockAccountModel.find).toHaveBeenCalledWith({ userId });
+    expect(mockAccountModel.find).toHaveBeenCalledWith({ userId, deletedAt: null });
     expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
     expect(result).toEqual([
       expect.objectContaining({
@@ -69,6 +69,57 @@ describe('PaperTradingService', () => {
         label: 'SIMULATED',
       }),
     ]);
+  });
+
+  it('puts a stop or target exit in the alert list as well as on the phone, with its result', async () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId });
+    const messaging = { notify: jest.fn().mockResolvedValue(undefined) };
+    const notifications = { create: jest.fn().mockResolvedValue({}) };
+    const alerting = new PaperTradingService(
+      mockAccountModel as never, mockOrderModel as never, mockLedgerModel as never, mockMarketData as never, mockRisk as never,
+      undefined, undefined, undefined, messaging as never, undefined, undefined, undefined, undefined,
+      notifications as never,
+    );
+    jest.spyOn(alerting as never, 'runExitEvaluation').mockResolvedValue({
+      checked: 1, updatedStops: [], errors: [],
+      closed: [{ symbol: 'TCS', reason: 'AI_STOP_LOSS_HIT', exitPrice: 90, pnl: -120.5 }],
+    } as never);
+
+    await alerting.evaluateTrailingExits(userId.toString(), accountId.toString());
+
+    expect(notifications.create).toHaveBeenCalledWith({
+      userId, title: 'Paper position closed', message: 'TCS at ₹90 (Stop loss hit), about -₹120.5', read: false, category: 'FILLS',
+    });
+    expect(messaging.notify).toHaveBeenCalledWith(userId.toString(), 'Paper position closed', 'TCS at ₹90 (Stop loss hit), about -₹120.5', 'FILLS');
+  });
+
+  describe('renameAccount', () => {
+    const userId = new Types.ObjectId();
+    const doc = { _id: new Types.ObjectId(), userId, name: 'Old', initialBalance: 1000, cashBalance: 1000, totalChargesPaid: 0, realizedPnl: 0 };
+
+    it('saves the trimmed name', async () => {
+      mockAccountModel.findById.mockResolvedValue(doc);
+
+      await service.renameAccount(userId.toString(), doc._id.toString(), '  Swing trades  ');
+
+      expect(mockAccountModel.updateOne).toHaveBeenCalledWith({ _id: doc._id }, { $set: { name: 'Swing trades' } });
+    });
+
+    it('refuses a blank name', async () => {
+      mockAccountModel.findById.mockResolvedValue(doc);
+
+      await expect(service.renameAccount(userId.toString(), doc._id.toString(), '   ')).rejects.toThrow(BadRequestException);
+      expect(mockAccountModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it("refuses another user's account", async () => {
+      mockAccountModel.findById.mockResolvedValue(doc);
+
+      await expect(service.renameAccount(new Types.ObjectId().toString(), doc._id.toString(), 'Mine')).rejects.toThrow('Access denied');
+      expect(mockAccountModel.updateOne).not.toHaveBeenCalled();
+    });
   });
 
   it('reconciles virtual cash balance exactly against fill price, slippage, and charges', async () => {
@@ -524,6 +575,99 @@ describe('PaperTradingService', () => {
     });
   });
 
+  describe('orders while the market is closed', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+
+    const place = (manual: boolean, orderType: 'MARKET' | 'LIMIT' = 'MARKET') =>
+      service.submitOrder(
+        userId.toString(),
+        { accountId: accountId.toString(), symbol: 'RELIANCE', side: SetupDirection.BUY, orderType, quantity: 1, requestedPrice: 1000, clientOrderId: `closed-${orderType}-${manual}` },
+        { manual },
+      );
+    const allow = (afterHoursOrders: boolean) => {
+      (service as unknown as { prefModel: unknown }).prefModel = { findOne: jest.fn().mockResolvedValue({ afterHoursOrders }) };
+    };
+
+    beforeEach(() => {
+      process.env.ENFORCE_MARKET_HOURS_IN_TEST = 'true';
+      // A Sunday.
+      jest.useFakeTimers({ now: new Date('2027-01-03T12:00:00+05:30') });
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.create.mockResolvedValue([{ _id: new Types.ObjectId(), accountId, userId, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 1, requestedPrice: 1000, status: 'FILLED', createdAt: new Date() }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+      // Friday's closing price, two days old.
+      mockMarketData.getQuote.mockResolvedValue({ ...quoteAt(2 * 86_400), price: 1234, source: 'NSE' });
+    });
+    afterEach(() => {
+      delete process.env.ENFORCE_MARKET_HOURS_IN_TEST;
+      jest.useRealTimers();
+    });
+
+    it('fills your own market order at the last price when you have allowed it', async () => {
+      allow(true);
+
+      await place(true);
+
+      expect(mockOrderModel.create.mock.calls[0][0][0]).toMatchObject({ fillPrice: 1234.62 });
+    });
+
+    it('still refuses when not allowed, for automatic orders and for limit orders', async () => {
+      allow(false);
+      await expect(place(true)).rejects.toMatchObject({ response: { code: 'MARKET_CLOSED' } });
+
+      allow(true);
+      await expect(place(false)).rejects.toMatchObject({ response: { code: 'MARKET_CLOSED' } });
+      await expect(place(true, 'LIMIT')).rejects.toMatchObject({ response: { code: 'MARKET_CLOSED' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('treats closing a position yourself as your own order', async () => {
+      jest.spyOn(service, 'listPositions').mockResolvedValue([{ symbol: 'RELIANCE', quantity: 3 }] as never);
+      const submit = jest.spyOn(service, 'submitOrder').mockResolvedValue({} as never);
+
+      await service.closePosition(userId.toString(), accountId.toString(), 'RELIANCE', 'k1', undefined, undefined, { manual: true });
+
+      expect(submit).toHaveBeenCalledWith(userId.toString(), expect.objectContaining({ side: SetupDirection.SELL }), { manual: true });
+    });
+  });
+
+  describe('largest order value', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const buy = (quantity: number, side = SetupDirection.BUY) =>
+      service.submitOrder(userId.toString(), { accountId: accountId.toString(), symbol: 'RELIANCE', side, orderType: 'MARKET', quantity, requestedPrice: 1000, clientOrderId: `max-${side}-${quantity}` });
+
+    beforeEach(() => {
+      (service as unknown as { prefModel: unknown }).prefModel = { findOne: jest.fn().mockResolvedValue({ maxOrderValue: 5000 }) };
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.create.mockResolvedValue([{ _id: new Types.ObjectId(), accountId, userId, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 5, requestedPrice: 1000, status: 'FILLED', createdAt: new Date() }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+    });
+
+    it('refuses a buy worth more than the limit', async () => {
+      await expect(buy(6)).rejects.toMatchObject({ response: { code: 'ORDER_VALUE_TOO_HIGH' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('allows a buy up to the limit', async () => {
+      await expect(buy(5)).resolves.toBeDefined();
+    });
+
+    it('never holds back a sale, so a large position can still be closed', async () => {
+      jest.spyOn(service, 'listPositions').mockResolvedValue([{ symbol: 'RELIANCE', quantity: 50, averagePrice: 1000 }] as never);
+
+      // The ledger write re-reads the position itself; only the checks before it matter here.
+      const place = jest.spyOn(service as unknown as { placeOrder: () => Promise<unknown> }, 'placeOrder').mockResolvedValue({ status: 'PENDING' });
+
+      await buy(50, SetupDirection.SELL);
+
+      expect(place).toHaveBeenCalled();
+    });
+  });
+
   it('rejects cancelling a FILLED order', async () => {
     const userId = new Types.ObjectId();
     const orderId = new Types.ObjectId();
@@ -918,6 +1062,129 @@ describe('PaperTradingService', () => {
     });
   });
 
+  describe('day-end exit of the breakout desk', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const ist = (day: string, time: string) => new Date(`${day}T${time}:00+05:30`);
+    const bought = (clientOrderId: string, createdAt: Date) => ({
+      _id: new Types.ObjectId(), symbol: 'RELIANCE', side: SetupDirection.BUY, status: 'FILLED', quantity: 10,
+      fillPrice: 1000, requestedPrice: 1000, stopLoss: 1, targetPrice: 100000, clientOrderId, createdAt,
+    });
+
+    const sweepAt = async (now: Date, order: ReturnType<typeof bought>) => {
+      jest.useFakeTimers().setSystemTime(now);
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.find.mockImplementation((filter: { status?: string }) => ({
+        sort: jest.fn().mockResolvedValue(filter.status === 'FILLED' ? [order] : []),
+      }));
+      mockOrderModel.create.mockImplementation(async ([doc]: [object]) => [{ _id: new Types.ObjectId(), ...doc }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(1));
+      return service.evaluateTrailingExits(userId.toString(), accountId.toString());
+    };
+
+    afterEach(() => jest.useRealTimers());
+
+    it('sells a desk position from 15:15 IST', async () => {
+      const res = await sweepAt(ist('2026-12-31', '15:16'), bought('cb-orb-x', ist('2026-12-31', '10:00')));
+
+      expect(res.closed).toEqual([expect.objectContaining({ symbol: 'RELIANCE', reason: 'DAY_END_EXIT' })]);
+    });
+
+    it('holds it before then', async () => {
+      const res = await sweepAt(ist('2026-12-31', '15:14'), bought('cb-orb-x', ist('2026-12-31', '10:00')));
+
+      expect(res.closed).toEqual([]);
+    });
+
+    it('sells one left over from an earlier day as soon as it can', async () => {
+      const res = await sweepAt(ist('2026-12-31', '10:00'), bought('cb-range-x', ist('2026-12-30', '11:00')));
+
+      expect(res.closed).toEqual([expect.objectContaining({ reason: 'DAY_END_EXIT' })]);
+    });
+
+    it('squares off an intraday position from 15:20 IST, and only that one', async () => {
+      const intraday = { ...bought('mkt-mis', ist('2026-12-31', '10:00')), product: 'MIS' as const };
+
+      expect((await sweepAt(ist('2026-12-31', '15:19'), intraday)).closed).toEqual([]);
+      const res = await sweepAt(ist('2026-12-31', '15:21'), intraday);
+
+      expect(res.closed).toEqual([expect.objectContaining({ symbol: 'RELIANCE', reason: 'INTRADAY_SQUARE_OFF' })]);
+      // Recorded as intraday, so the next check does not count it as still held.
+      expect(mockOrderModel.create.mock.calls.at(-1)![0][0]).toMatchObject({ side: SetupDirection.SELL, product: 'MIS', quantity: 10 });
+    });
+
+    it("squares off at the user's own time", async () => {
+      (service as unknown as { prefModel: unknown }).prefModel = { findOne: jest.fn().mockResolvedValue({ intradaySquareOff: '14:00' }) };
+      const intraday = { ...bought('mkt-mis', ist('2026-12-31', '10:00')), product: 'MIS' as const };
+
+      const res = await sweepAt(ist('2026-12-31', '14:05'), intraday);
+
+      expect(res.closed).toEqual([expect.objectContaining({ reason: 'INTRADAY_SQUARE_OFF' })]);
+    });
+
+    it('takes no new intraday buys from 15:20 IST', async () => {
+      jest.useFakeTimers().setSystemTime(ist('2026-12-31', '15:21'));
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(0));
+
+      await expect(
+        service.submitOrder(userId.toString(), { accountId: accountId.toString(), symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 1, requestedPrice: 1000, clientOrderId: 'late-mis-1', product: 'MIS' }),
+      ).rejects.toMatchObject({ response: { code: 'INTRADAY_CLOSED' } });
+    });
+
+    it('leaves positions bought elsewhere alone', async () => {
+      const res = await sweepAt(ist('2026-12-31', '15:20'), bought('mkt-x', ist('2026-12-30', '11:00')));
+
+      expect(res.closed).toEqual([]);
+    });
+
+    it('takes no desk buy once the exit time has passed', async () => {
+      jest.useFakeTimers().setSystemTime(ist('2026-12-31', '15:15'));
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, realizedPnl: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(1));
+
+      await expect(
+        service.submitOrder(userId.toString(), {
+          accountId: accountId.toString(), symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET',
+          quantity: 1, requestedPrice: 1000, clientOrderId: 'cb-manual-late',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'DESK_CLOSED' } });
+    });
+  });
+
+  describe('exchange price of a contract', () => {
+    const chainWith = (quote: object) => {
+      const getLiveOptionQuote = jest.fn().mockResolvedValue({
+        strike: 25000, expiry: '2099-12-29', ltp: 140, changePercent: 12.5, source: 'NSE_LIVE_OPTION_CHAIN', timestamp: new Date().toISOString(), ...quote,
+      });
+      return new PaperTradingService(
+        mockAccountModel as never, mockOrderModel as never, mockLedgerModel as never, mockMarketData as never, mockRisk as never,
+        undefined, undefined, undefined, undefined, undefined, undefined, { getLiveOptionQuote } as never,
+      );
+    };
+
+    it.each(['NIFTY-20991229-25000-CE', 'RELIANCE-20991229-25000-CE'])('gives the price and day change of %s', async (symbol) => {
+      expect(await chainWith({}).getPaperQuote(symbol)).toMatchObject({ price: 140, changePercent: 12.5 });
+    });
+
+    it.each([
+      ['another expiry', { expiry: '2100-01-05' }],
+      ['the nearest strike instead', { strike: 25050 }],
+    ])('does not take the price of %s', async (_case, other) => {
+      mockMarketData.getQuote.mockResolvedValue(quoteAt(1));
+
+      for (const symbol of ['NIFTY-20991229-25000-CE', 'RELIANCE-20991229-25000-CE']) {
+        const quote = await chainWith(other).getPaperQuote(symbol);
+        expect(quote.price).not.toBe(140);
+        expect(quote.changePercent).toBeUndefined();
+      }
+    });
+  });
+
   describe('closePosition', () => {
     const userId = new Types.ObjectId();
     const accountId = new Types.ObjectId();
@@ -946,6 +1213,32 @@ describe('PaperTradingService', () => {
       mockMarketData.getQuote.mockResolvedValue(quoteAt(600));
 
       await expect(close()).rejects.toMatchObject({ response: { code: 'STALE_FEED' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    const sellSome = (quantity: number, symbol = 'RELIANCE') =>
+      service.closePosition(userId.toString(), accountId.toString(), symbol, 'part-key-0001', 'MANUAL_CLOSE', quantity);
+
+    it('sells only the quantity asked for', async () => {
+      arrange([longTen]);
+
+      await sellSome(4);
+
+      expect(mockOrderModel.create.mock.calls[0][0][0]).toMatchObject({ side: SetupDirection.SELL, quantity: 4 });
+    });
+
+    it('refuses to sell more than is held', async () => {
+      arrange([longTen]);
+
+      await expect(sellSome(11)).rejects.toMatchObject({ response: { code: 'INVALID_QUANTITY' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('sells part of a contract only in whole lots', async () => {
+      const symbol = 'NIFTY-20991229-25000-CE';
+      arrange([{ ...longTen, symbol, quantity: 130 }]);
+
+      await expect(sellSome(10, symbol)).rejects.toMatchObject({ response: { code: 'INVALID_QUANTITY' } });
       expect(mockOrderModel.create).not.toHaveBeenCalled();
     });
 

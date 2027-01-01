@@ -113,6 +113,7 @@ const EXIT_REASONS: Record<string, string> = {
   AI_TARGET_BOOKED: 'Target reached, profit booked',
   STRATEGY_EXIT: 'Strategy exit rule',
   EXPIRY_SQUARE_OFF: 'Contract expiry',
+  DAY_END_EXIT: 'Sold for the day at 15:15',
 };
 
 export function paperExitText(reason?: string): string {

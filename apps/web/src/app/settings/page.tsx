@@ -1,25 +1,79 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Card } from '../../components/ui/Primitives';
+import { AlertChannels } from '../../components/AlertChannels';
+import { apiClient } from '../../lib/api';
 
 type SettingsTab = 'CONNECTIONS' | 'TRADING' | 'TIPS' | 'ALERTS' | 'LIVE' | 'ACCOUNT';
 
 export default function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('CONNECTIONS');
-  const [tgApiId, setTgApiId] = useState('');
-  const [tgApiHash, setTgApiHash] = useState('');
   const [defaultProduct, setDefaultProduct] = useState<'NRML' | 'MIS'>('NRML');
   const [confirmBeforePlace, setConfirmBeforePlace] = useState(true);
   const [soundChime, setSoundChime] = useState(true);
+  const [afterHours, setAfterHours] = useState(false);
+  const [maxOrder, setMaxOrder] = useState('');
+  const [squareOff, setSquareOff] = useState('');
+  // Empty string means "use the built-in rate".
+  const [brokerage, setBrokerage] = useState('');
+  const [slippage, setSlippage] = useState('');
+  const [dpCharge, setDpCharge] = useState('');
+  const [startingCash, setStartingCash] = useState('');
+  const [intradayBrokerage, setIntradayBrokerage] = useState('');
+  const [volumeShare, setVolumeShare] = useState('');
   const [savedNote, setSavedNote] = useState<string | null>(null);
 
-  function onSavePrefs() {
-    window.localStorage.setItem('atp_pref_product', defaultProduct);
-    window.localStorage.setItem('atp_pref_confirm', confirmBeforePlace ? '1' : '0');
-    window.localStorage.setItem('atp_pref_sound', soundChime ? '1' : '0');
-    setSavedNote('Preferences saved locally.');
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+
+  // An earlier version kept a Telegram API ID here that nothing read.
+  useEffect(() => window.localStorage.removeItem('atp_tg_api_id'), []);
+
+  useEffect(() => {
+    apiClient
+      .getPreferences()
+      .then(({ data }) => {
+        setDefaultProduct(data.defaultProduct);
+        setConfirmBeforePlace(data.confirmBeforeOrder);
+        setSoundChime(data.soundEnabled);
+        setAfterHours(data.afterHoursOrders);
+        setMaxOrder(data.maxOrderValue?.toString() ?? '');
+        setSquareOff(data.intradaySquareOff ?? '');
+        setBrokerage(data.brokeragePerOrder?.toString() ?? '');
+        setSlippage(data.slippagePct?.toString() ?? '');
+        setDpCharge(data.dpCharge?.toString() ?? '');
+        setVolumeShare(data.volumeSharePct?.toString() ?? '');
+        setIntradayBrokerage(data.intradayBrokerage?.toString() ?? '');
+        setStartingCash(data.startingCash?.toString() ?? '');
+        setPrefsLoaded(true);
+      })
+      .catch(() => setPrefsError('Could not load your preferences. Sign in and reload the page.'));
+  }, []);
+
+  async function onSavePrefs() {
+    setSavedNote(null);
+    setPrefsError(null);
+    try {
+      await apiClient.updatePreferences({
+        defaultProduct,
+        confirmBeforeOrder: confirmBeforePlace,
+        soundEnabled: soundChime,
+        afterHoursOrders: afterHours,
+        maxOrderValue: maxOrder.trim() === '' ? null : Number(maxOrder),
+        intradaySquareOff: squareOff === '' ? null : squareOff,
+        brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
+        slippagePct: slippage.trim() === '' ? null : Number(slippage),
+        dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
+        volumeSharePct: volumeShare.trim() === '' ? null : Number(volumeShare),
+        intradayBrokerage: intradayBrokerage.trim() === '' ? null : Number(intradayBrokerage),
+        startingCash: startingCash.trim() === '' ? null : Number(startingCash),
+      });
+      setSavedNote('Preferences saved to your account.');
+    } catch {
+      setPrefsError('Could not save your preferences. Please try again.');
+    }
   }
 
   return (
@@ -55,47 +109,24 @@ export default function SettingsPage() {
 
       {savedNote && <div style={{ fontSize: '0.8125rem', color: 'var(--bullish)' }}>{savedNote}</div>}
 
+      {prefsError && <div role="alert" style={{ fontSize: '0.8125rem', color: 'var(--bearish)' }}>{prefsError}</div>}
+
       {tab === 'CONNECTIONS' && (
         <div style={{ display: 'grid', gap: 16 }}>
-          <Card title="Broker Connections (Upstox & Angel One)" subtitle="Manage read-only market data and broker session credentials">
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: '0.875rem' }}>
-              <Link href="/brokers" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
-                Open Broker Account &amp; Tax Settings →
-              </Link>
-              <Link href="/live" style={{ color: 'var(--text-secondary)', textDecoration: 'underline' }}>
-                Open Live Trading &amp; Pre-flight →
-              </Link>
+          <Card title="Market prices" subtitle="Where the numbers in this app come from">
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+              Public NSE and Yahoo Finance feeds, which can be delayed. The owner can also log in to Upstox on Brokers &amp; Tax for live NIFTY and BANKNIFTY option chains.
             </div>
           </Card>
 
-          <Card title="Your Telegram App" subtitle="Optional API ID & Hash for personal channel ingestion">
-            <div style={{ display: 'grid', gap: 10, maxWidth: 420, fontSize: '0.8125rem' }}>
-              <input
-                type="text"
-                placeholder="Telegram API ID"
-                value={tgApiId}
-                onChange={(e) => setTgApiId(e.target.value)}
-                style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-              />
-              <input
-                type="password"
-                placeholder="Telegram API Hash"
-                value={tgApiHash}
-                onChange={(e) => setTgApiHash(e.target.value)}
-                style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  window.localStorage.setItem('atp_tg_api_id', tgApiId);
-                  setSavedNote('Telegram API settings saved locally.');
-                }}
-                style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}
-              >
-                Save Telegram Settings
-              </button>
+          <Card title="Broker account" subtitle="Upstox, Angel One and others">
+            <div style={{ display: 'grid', gap: 8, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+              <div>Only Upstox market data has a login, and it reads prices only. No order is sent to any broker.</div>
+              <Link href="/brokers" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Open Brokers &amp; Tax</Link>
             </div>
           </Card>
+
+          <AlertChannels />
         </div>
       )}
 
@@ -113,7 +144,35 @@ export default function SettingsPage() {
               <span>Confirm before placing paper order</span>
               <input type="checkbox" checked={confirmBeforePlace} onChange={(e) => setConfirmBeforePlace(e.target.checked)} />
             </label>
-            <button type="button" onClick={onSavePrefs} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>
+                Paper orders while the market is closed
+                <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Your own market orders fill at the last price. Limit orders and automatic trades still wait for market hours.</span>
+              </span>
+              <input type="checkbox" checked={afterHours} onChange={(e) => setAfterHours(e.target.checked)} />
+            </label>
+            {([
+              ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],
+              ['Intraday (MIS) brokerage (₹)', intradayBrokerage, setIntradayBrokerage, 'same as above', 500, 1],
+              ['Slippage (% of price)', slippage, setSlippage, 'by instrument', 5, 0.01],
+              ["Max share of today's volume per order (%)", volumeShare, setVolumeShare, 'no limit', 100, 0.01],
+              ['Depository charge per share sale (₹)', dpCharge, setDpCharge, '0', 100, 0.01],
+              ['Largest paper buy order (₹, at least 1,000)', maxOrder, setMaxOrder, 'no limit', 1000000000, 1],
+              ['Cash for a new paper portfolio (₹)', startingCash, setStartingCash, '100000', 1000000000, 1000],
+            ] as const).map(([label, value, set, placeholder, max, step]) => (
+              <label key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span>{label}</span>
+                <input type="number" min={0} max={max} step={step} value={value} placeholder={placeholder} onChange={(e) => set(e.target.value)} style={{ width: 130, height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+              </label>
+            ))}
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>
+                Intraday (MIS) square-off time, IST
+                <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>09:30 to 15:20. Empty means 15:20.</span>
+              </span>
+              <input type="time" min="09:30" max="15:20" value={squareOff} onChange={(e) => setSquareOff(e.target.value)} style={{ width: 130, height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
+            </label>
+            <button type="button" onClick={onSavePrefs} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
               Save Preferences
             </button>
           </div>
@@ -129,12 +188,15 @@ export default function SettingsPage() {
       )}
 
       {tab === 'ALERTS' && (
-        <Card title="Alert Channels & Sound" subtitle="Telegram, Email, Web Push & Chime">
+        <Card title="Alert Channels & Sound" subtitle="Telegram, push and chime">
           <div style={{ display: 'grid', gap: 12, maxWidth: 420, fontSize: '0.8125rem' }}>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>Notification Sound Chime</span>
               <input type="checkbox" checked={soundChime} onChange={(e) => setSoundChime(e.target.checked)} />
             </label>
+            <button type="button" onClick={onSavePrefs} disabled={!prefsLoaded} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500, justifySelf: 'start' }}>
+              Save Preferences
+            </button>
             <Link href="/alerts" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
               Open Price Alerts &amp; Channels
             </Link>

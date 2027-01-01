@@ -1,7 +1,27 @@
-import type { ReportCardRow } from '@atp/types';
+import type { ReportCardRow,
+  LiveOrderCheckDto,
+  LiveStatusDto,
+  LiveSafetySettingsDto,
+  BrokerOrderDto,
+  ActivityItemDto,
+  PaperProposalDto,
+  PaperWaitingDto,
+  IndexDeskSettings,
+  UpstoxStatusDto,
+  LiveHoldingsDto,
+  SentimentDto,
+  ZthScanRowDto,
+  ComeBackDeskSettings,
+  PriceWaitMode,
+  OptionMoversDto,
+  OptionChartDto,
+} from '@atp/types';
 import {
   ApiErrorResponse,
   ApiSuccessResponse,
+  ComeBackScanDto,
+  LongTermPicksDto,
+  LongTermRecordDto,
   ApplySetupRequest,
   ApplySetupResponse,
   AssistantConversationDto,
@@ -31,7 +51,6 @@ import {
   BacktestTradeDto,
   BrokerCapabilityDto,
   BrokerConnectionDto,
-  BrokerOrderDto,
   CandleInterval,
   CoachWeeklyReviewDto,
   DeveloperApiKeyDto,
@@ -92,6 +111,36 @@ import {
   VerifyOtpRequest,
   WatchlistDto,
 } from '@atp/types';
+
+export interface RejectionTotals {
+  total: number;
+  savedLoss: number;
+  missedWinner: number;
+  neutral: number;
+  pending: number;
+  noData: number;
+  accuracyPercent: number | null;
+  savedR: number;
+  missedR: number;
+  netR: number;
+}
+
+/** A setup the scanner refused, and what the candles after it did. */
+export interface RejectionItem {
+  symbol: string;
+  service: 'DIRECTIONAL' | 'SWING' | 'POSITIONAL';
+  gate: string;
+  reason: string;
+  direction: 'BUY' | 'SELL';
+  entry: number;
+  stop: number;
+  target: number;
+  at: string;
+  verdict: 'SAVED_LOSS' | 'MISSED_WINNER' | 'NEUTRAL' | 'PENDING' | 'NO_DATA';
+  r: number;
+  exit: number | null;
+  exitAt: string | null;
+}
 
 export class ApiClientError extends Error {
   public readonly statusCode: number;
@@ -253,6 +302,7 @@ export class AtpApiClient {
     id: string,
     interval: CandleInterval = CandleInterval.M15,
     range?: { from: string; to: string },
+    forming = false,
   ): Promise<ApiSuccessResponse<{
     instrument: InstrumentItem;
     interval: CandleInterval;
@@ -268,6 +318,7 @@ export class AtpApiClient {
       qs.set('from', range.from);
       qs.set('to', range.to);
     }
+    if (forming) qs.set('forming', 'true');
     return this.request(`/api/v1/instruments/${encodeURIComponent(id)}/candles?${qs.toString()}`);
   }
   getMarketOverview(): Promise<ApiSuccessResponse<MarketOverviewData>> { return this.request('/api/v1/market/overview'); }
@@ -375,20 +426,16 @@ export class AtpApiClient {
   }>> {
     return this.request('/api/v1/setups/radar-monitor');
   }
-  getRejectionBacktrack(): Promise<ApiSuccessResponse<{
-    totalEvaluated: number;
-    savedCount: number;
-    missedCount: number;
-    filterAccuracyPercent: number;
-    savedR: number;
-    missedR: number;
-    netIfTakenR: number;
-    verdict: string;
-    byGate: Array<{ gate: string; total: number; saved: number; missed: number; netR: number; accuracyPercent: number }>;
-    items: Array<{ symbol: string; gate: string; reason: string; at: string; verdict: string; simulatedR: number }>;
+  getRejectionBacktrack(days = 30): Promise<ApiSuccessResponse<{
+    days: number;
+    summary: RejectionTotals;
+    byService: Array<RejectionTotals & { name: string }>;
+    byGate: Array<RejectionTotals & { name: string }>;
+    byDay: Array<RejectionTotals & { name: string }>;
+    items: RejectionItem[];
     timestamp: string;
   }>> {
-    return this.request('/api/v1/setups/rejection-backtrack');
+    return this.request(`/api/v1/setups/rejection-backtrack?days=${days}`);
   }
   scanLiveSetups(): Promise<ApiSuccessResponse<{ scanned: number; candidatesFound?: number; rejectedLowProb?: number; found: number; buyCount: number; sellCount: number; swingCount?: number }>> {
     return this.request('/api/v1/setups/scan-live', { method: 'POST' });
@@ -417,41 +464,44 @@ export class AtpApiClient {
         t2: number;
         strategy: string;
       } | null;
+      others: Array<{ module: 'TRAP' | 'GAMMA'; candidate: { strike: number; optionType: OptionType; expiry: string; ltp: number; lotSize: number; sl: number; t1: number; t2: number; strategy: string } }>;
     }>;
     scans: Array<{ symbol: string; status: 'READY' | 'REJECTED'; reason: string; barTime: string }>;
   }>> {
     return this.request('/api/v1/setups/zth/scan');
   }
-  scanComeBack(): Promise<ApiSuccessResponse<{
-    evaluatedAt: string;
-    indices: Array<{
-      underlying: string;
-      spot: number;
-      fiveDayHigh: number;
-      fiveDayLow: number;
-      oneDayHigh: number;
-      oneDayLow: number;
-      orbHigh: number;
-      orbLow: number;
-      mtf: { m5: 'UP' | 'DOWN' | 'FLAT'; m15: 'UP' | 'DOWN' | 'FLAT'; h1: 'UP' | 'DOWN' | 'FLAT' };
-      efficiency: number;
-      barFlips: number;
-      efficiencyPass: boolean;
-      dayRangePts: number;
-      pcr: number | null;
-      recommendedType: OptionType;
-      legs: Array<{
-        label: string;
-        strike: number;
-        optionType: OptionType;
-        ltp: number;
-        expiry: string;
-        lotSize: number;
-      }>;
-    }>;
-  }>> {
+  getZthHistory(): Promise<ApiSuccessResponse<ZthScanRowDto[]>> {
+    return this.request('/api/v1/setups/zth/history');
+  }
+  getSentiment(): Promise<ApiSuccessResponse<SentimentDto>> {
+    return this.request('/api/v1/sentiment');
+  }
+  getUpstoxHoldings(): Promise<ApiSuccessResponse<LiveHoldingsDto>> {
+    return this.request('/api/v1/upstox/holdings');
+  }
+
+  getUpstoxStatus(): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/status');
+  }
+  getUpstoxLoginUrl(): Promise<ApiSuccessResponse<{ url: string }>> {
+    return this.request('/api/v1/upstox/login-url', { method: 'POST' });
+  }
+  connectUpstox(code: string, state: string): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/connect', { method: 'POST', body: JSON.stringify({ code, state }) });
+  }
+  disconnectUpstox(): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/connection', { method: 'DELETE' });
+  }
+  scanComeBack(): Promise<ApiSuccessResponse<ComeBackScanDto>> {
     return this.request('/api/v1/setups/comeback/scan');
   }
+  getLongTermRecord(): Promise<ApiSuccessResponse<LongTermRecordDto[]>> {
+    return this.request('/api/v1/scanners/long-term/record');
+  }
+  getLongTermPicks(): Promise<ApiSuccessResponse<LongTermPicksDto>> {
+    return this.request('/api/v1/scanners/long-term');
+  }
+  getOptionUnderlyings(): Promise<ApiSuccessResponse<string[]>> { return this.request('/api/v1/options/underlyings'); }
   getOptionContracts(underlying: string, expiry?: string): Promise<ApiSuccessResponse<OptionContractsResponse>> {
     const q = new URLSearchParams({ underlying, ...(expiry ? { expiry } : {}) });
     return this.request(`/api/v1/options/contracts?${q.toString()}`);
@@ -499,6 +549,11 @@ export class AtpApiClient {
     return this.request(`/api/v1/scanners/${id}/run`, { method: 'POST' });
   }
 
+  getOptionChart(contract: string, interval: string): Promise<ApiSuccessResponse<OptionChartDto | null>> {
+    return this.request(`/api/v1/options/chart?${new URLSearchParams({ contract, interval })}`);
+  }
+
+  getOptionMovers(): Promise<ApiSuccessResponse<OptionMoversDto>> { return this.request('/api/v1/options/movers'); }
   getOptionChain(underlying = 'NIFTY', expiry?: string, strikeCount?: number): Promise<ApiSuccessResponse<OptionChainSnapshotDto>> {
     const qs = new URLSearchParams({ underlying });
     if (expiry) qs.set('expiry', expiry);
@@ -586,12 +641,15 @@ export class AtpApiClient {
   }
 
   // Phase 3: Paper Trading, Replay, Backtesting, Coach
-  createPaperAccount(name = 'Virtual Desk', initialBalance = 100000): Promise<ApiSuccessResponse<PaperAccountDto>> {
+  /** Without an amount the server uses the user's saved starting cash. */
+  createPaperAccount(name = 'Virtual Desk', initialBalance?: number): Promise<ApiSuccessResponse<PaperAccountDto>> {
     return this.request('/api/v1/paper/accounts', { method: 'POST', body: JSON.stringify({ name, initialBalance }) });
   }
   listPaperAccounts(): Promise<ApiSuccessResponse<PaperAccountDto[]>> {
     return this.request('/api/v1/paper/accounts');
   }
+  renamePaperAccount(id: string, name: string): Promise<ApiSuccessResponse<PaperAccountDto>> { return this.request(`/api/v1/paper/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }); }
+  addPaperFunds(id: string, amount: number): Promise<ApiSuccessResponse<PaperAccountDto>> { return this.request(`/api/v1/paper/accounts/${encodeURIComponent(id)}/funds`, { method: 'POST', body: JSON.stringify({ amount }) }); }
   getPaperAccount(id: string): Promise<ApiSuccessResponse<PaperAccountDto>> { return this.request(`/api/v1/paper/accounts/${id}`); }
   listPaperOrders(accountId?: string): Promise<ApiSuccessResponse<PaperOrderDto[]>> {
     const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : '';
@@ -608,9 +666,21 @@ export class AtpApiClient {
     stopLoss?: number;
     targetPrice?: number;
     trailingSl?: boolean;
+    product?: 'NRML' | 'MIS';
+    bookAt?: Array<{ price: number; pct: number }>;
+    trailRule?: 'TARGETS' | 'COST' | 'NONE';
+    trailPct?: number;
   }): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request('/api/v1/paper/orders', { method: 'POST', body: JSON.stringify(payload) });
   }
+  amendPaperOrder(id: string, change: { quantity: number; requestedPrice: number; stopLoss?: number; targetPrice?: number }): Promise<ApiSuccessResponse<PaperOrderDto>> {
+    return this.request(`/api/v1/paper/orders/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(change) });
+  }
+
+  fillPaperOrderNow(id: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
+    return this.request(`/api/v1/paper/orders/${encodeURIComponent(id)}/fill`, { method: 'POST' });
+  }
+
   cancelPaperOrder(id: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
   }
@@ -634,8 +704,33 @@ export class AtpApiClient {
   getPaperContracts(underlying: string): Promise<ApiSuccessResponse<{ underlying: string; spot: number; atmStrike: number; strikeStep: number; lotSize: number; optionExpiries: string[]; futureExpiries: string[] }>> {
     return this.request(`/api/v1/paper/contracts?underlying=${encodeURIComponent(underlying)}`);
   }
-  getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean }>> {
+  getPaperQuote(symbol: string): Promise<ApiSuccessResponse<{ symbol: string; price: number; asOf: string; estimated: boolean; changePercent?: number }>> {
     return this.request(`/api/v1/paper/quote?symbol=${encodeURIComponent(symbol)}`);
+  }
+  setIndexDesk(accountId: string, settings: Partial<IndexDeskSettings>): Promise<ApiSuccessResponse<PaperAccountDto>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/index-desk`, { method: 'PATCH', body: JSON.stringify(settings) });
+  }
+
+  setComeBackDesk(accountId: string, settings: Partial<ComeBackDeskSettings>): Promise<ApiSuccessResponse<PaperAccountDto>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/comeback-desk`, { method: 'PATCH', body: JSON.stringify(settings) });
+  }
+  listPaperWaiting(accountId: string): Promise<ApiSuccessResponse<PaperWaitingDto[]>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/waiting`);
+  }
+  cancelPaperWaiting(waitingId: string): Promise<ApiSuccessResponse<void>> {
+    return this.request(`/api/v1/paper/waiting/${encodeURIComponent(waitingId)}`, { method: 'DELETE' });
+  }
+  setPaperAutoTrade(accountId: string, settings: { enabled?: boolean; approval?: boolean; priceWait?: PriceWaitMode; priceWaitBand?: number }): Promise<ApiSuccessResponse<PaperAccountDto>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/auto-trade`, {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    });
+  }
+  listPaperProposals(accountId: string): Promise<ApiSuccessResponse<PaperProposalDto[]>> {
+    return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/proposals`);
+  }
+  decidePaperProposal(proposalId: string, approve: boolean): Promise<ApiSuccessResponse<void>> {
+    return this.request(`/api/v1/paper/proposals/${proposalId}`, { method: 'POST', body: JSON.stringify({ approve }) });
   }
   setPaperInstruments(accountId: string, instruments: PaperInstrument[], sizing?: 'BALANCE' | 'RISK'): Promise<ApiSuccessResponse<PaperAccountDto>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/instruments`, {
@@ -646,10 +741,19 @@ export class AtpApiClient {
   listPaperPositions(accountId: string): Promise<ApiSuccessResponse<PaperPositionDto[]>> {
     return this.request(`/api/v1/paper/positions?accountId=${encodeURIComponent(accountId)}`);
   }
-  closePaperPosition(accountId: string, symbol: string, idempotencyKey: string, exitReason?: string): Promise<ApiSuccessResponse<PaperOrderDto>> {
+  deletePaperAccount(accountId: string): Promise<ApiSuccessResponse<void>> {
+    return this.request(`/api/v1/paper/accounts/${accountId}`, { method: 'DELETE' });
+  }
+  setPaperLevels(accountId: string, symbol: string, stopLoss: number | null, targetPrice: number | null): Promise<ApiSuccessResponse<PaperOrderDto>> {
+    return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/levels`, {
+      method: 'PATCH',
+      body: JSON.stringify({ accountId, stopLoss, targetPrice }),
+    });
+  }
+  closePaperPosition(accountId: string, symbol: string, idempotencyKey: string, exitReason?: string, quantity?: number): Promise<ApiSuccessResponse<PaperOrderDto>> {
     return this.request(`/api/v1/paper/positions/${encodeURIComponent(symbol)}/close`, {
       method: 'POST',
-      body: JSON.stringify({ accountId, idempotencyKey, exitReason }),
+      body: JSON.stringify({ accountId, idempotencyKey, exitReason, quantity }),
     });
   }
   reconcilePaperAccount(id: string): Promise<ApiSuccessResponse<{ accountId: string; expectedCash: number; actualCash: number; balanced: boolean }>> {
@@ -678,6 +782,7 @@ export class AtpApiClient {
   createTelegramLink(): Promise<ApiSuccessResponse<{ url: string; expiresInMinutes: number }>> {
     return this.request('/api/v1/messaging/telegram/link', { method: 'POST' });
   }
+  sendTestAlert(): Promise<ApiSuccessResponse<ChannelStatusDto>> { return this.request('/api/v1/messaging/test', { method: 'POST' }); }
   unlinkTelegram(): Promise<ApiSuccessResponse<ChannelStatusDto>> {
     return this.request('/api/v1/messaging/telegram', { method: 'DELETE' });
   }
@@ -732,6 +837,12 @@ export class AtpApiClient {
   }
 
   // Phase 4: Brokers, Orders, Tax Reports & Developer API Keys
+  listActivity(): Promise<ApiSuccessResponse<ActivityItemDto[]>> { return this.request('/api/v1/activity'); }
+  getLiveStatus(): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety'); }
+  updateLiveSafety(changes: Partial<LiveSafetySettingsDto>): Promise<ApiSuccessResponse<LiveStatusDto>> { return this.request('/api/v1/live/safety', { method: 'PUT', body: JSON.stringify(changes) }); }
+  checkLiveOrder(order: { symbol: string; quantity: number; orderType: 'MARKET' | 'LIMIT'; price?: number }): Promise<ApiSuccessResponse<LiveOrderCheckDto>> { return this.request('/api/v1/live/preview', { method: 'POST', body: JSON.stringify(order) }); }
+  listLiveOrders(): Promise<ApiSuccessResponse<BrokerOrderDto[]>> { return this.request('/api/v1/broker-trades'); }
+  cancelLiveOrder(id: string): Promise<ApiSuccessResponse<BrokerOrderDto>> { return this.request(`/api/v1/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST' }); }
   listBrokers(): Promise<ApiSuccessResponse<BrokerCapabilityDto[]>> {
     return this.request('/api/v1/brokers');
   }

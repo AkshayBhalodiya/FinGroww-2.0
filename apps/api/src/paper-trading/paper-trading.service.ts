@@ -1,3 +1,4 @@
+import { AlertCategory, Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import {
   BadRequestException,
   ConflictException,
@@ -12,15 +13,19 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction } from '@atp/types';
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+  paperExitText,
+} from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
+import { PaperProposal, PaperProposalDocument } from '../database/schemas/paper-proposal.schema';
+import { PaperWaiting, PaperWaitingDocument } from '../database/schemas/paper-waiting.schema';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
-import { istDayStart, realisedLossToday } from './daily-risk';
+import { istDayStart, realisedLossToday, dueForDayEndExit, isDeskOrder, pastDayEnd, intradayDue, pastSquareOff, SQUARE_OFF_DEFAULT } from './daily-risk';
 import {
   MIN_TREND_ADX,
   SHORT_TREND_SMA_DAYS,
@@ -58,6 +63,7 @@ import { StrategyLabService } from '../strategy/lab/lab.service';
 import { LAB_STRATEGIES } from '../strategy/lab/strategies';
 import { summarisePerformance } from './paper-performance';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
+import { UserPreference, UserPreferenceDocument } from '../database/schemas/user-preference.schema';
 import { JournalService } from '../journal/journal.service';
 import { NseOptionChainProvider } from '../options/nse-option-chain.provider';
 
@@ -74,7 +80,7 @@ const AUTO_TRADE_SETUP_SOURCE = 'LIVE_STRATEGY_SCANNER';
 export interface ExitEvaluation {
   checked: number;
   updatedStops: Array<{ symbol: string; oldSl: number; newSl: number; stage: string }>;
-  closed: Array<{ symbol: string; reason: string; exitPrice: number }>;
+  closed: Array<{ symbol: string; reason: string; exitPrice: number; pnl?: number }>;
   errors: Array<{ symbol: string; reason: string }>;
 }
 
@@ -84,6 +90,9 @@ export interface AutoTradeCycleResult {
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
 }
+
+const exitPnl = (average: number, order: { fillPrice?: number; quantity: number; charges: number }, ltp: number) =>
+  round2(((order.fillPrice ?? ltp) - average) * order.quantity - order.charges);
 
 function setupReason(
   setup: { strategyType: string; score: number; timeframe: string; rationale: string[] },
@@ -106,6 +115,100 @@ function labReason(strategyId: string, ltp: number): PaperEntryReason {
   };
 }
 
+interface OrderCosts {
+  brokeragePerOrder?: number;
+  intradayBrokerage?: number;
+  slippagePct?: number;
+  dpCharge?: number;
+  product?: 'NRML' | 'MIS';
+}
+
+const TIP_SOURCE = 'Pasted tip';
+export type TrailRule = 'TARGETS' | 'COST' | 'NONE';
+
+/** Orders placed by hand from a page of their own carry its name in the clientOrderId. */
+function deskOf(clientOrderId?: string): string | undefined {
+  if (clientOrderId?.startsWith('tip-')) return TIP_SOURCE;
+  if (clientOrderId?.startsWith('zth-')) return 'AI - ZTH';
+  if (clientOrderId?.startsWith('wealth-')) return 'AI - Wealth';
+  if (clientOrderId?.startsWith('cb-orb-')) return 'ComeBack ORB';
+  if (clientOrderId?.startsWith('cb-range-')) return 'ComeBack Range';
+  return clientOrderId?.startsWith('cb-') ? 'ComeBack' : undefined;
+}
+
+function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
+  const desk = deskOf(doc.clientOrderId);
+  if (desk) return desk;
+  return LAB_STRATEGIES.find((s) => s.id === doc.labStrategy)?.name ?? strategy ?? (doc.clientOrderId?.startsWith('auto-') ? 'Auto-trade' : 'Manual');
+}
+
+const INDEX_DESK_DEFAULTS: IndexDeskSettings = {
+  mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, targetPct: 60, t1SellPct: 0, t2SellPct: 0, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
+  modules: ['SQUEEZE'], expiryDayMaxLots: 0, capitalFloor: 0,
+};
+const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ ...INDEX_DESK_DEFAULTS, ...((account.indexDesk ?? {}) as Partial<IndexDeskSettings>) });
+
+/** The part sales an index desk buy starts with: in whole lots, a third and two thirds of the way to the target. */
+function bookingSteps(
+  account: { indexDesk?: unknown },
+  buy: { side: string; clientOrderId: string; quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }>; trailRule?: TrailRule },
+  symbol: string,
+  price: number,
+): Array<{ price: number; quantity: number; stop: number; done: boolean }> | undefined {
+  const contract = parseContract(symbol);
+  if (buy.side === SetupDirection.BUY && buy.clientOrderId.startsWith('tip-')) return tipSteps(buy, contract ? INDEX_CONTRACTS[contract.underlying]?.lotSize : 1, price);
+  if (buy.side !== SetupDirection.BUY || !buy.clientOrderId.startsWith('zth-') || !contract || !buy.targetPrice || buy.targetPrice <= price) return undefined;
+  const desk = indexDeskOf(account);
+  const lot = INDEX_CONTRACTS[contract.underlying].lotSize;
+  const way = buy.targetPrice - price;
+  const t1 = round2(price + way / 3);
+  const steps = [
+    { price: t1, pct: desk.t1SellPct, stop: price },
+    { price: round2(price + (way * 2) / 3), pct: desk.t2SellPct, stop: t1 },
+  ].flatMap((step) => {
+    const quantity = Math.floor(((buy.quantity / lot) * step.pct) / 100) * lot;
+    return quantity > 0 ? [{ price: step.price, quantity, stop: step.stop, done: false }] : [];
+  });
+  return steps.length ? steps : undefined;
+}
+
+/**
+ * What happens to a tip buy at the targets before its last one: a part sale, a stop move, or both.
+ * TARGETS lifts the stop to the cost at the first and then to the target before, COST lifts it to the
+ * cost and leaves it there, NONE keeps the tip's stop. Contracts whose lot size is not known here are
+ * not sold in parts.
+ */
+function tipSteps(
+  buy: { quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }>; trailRule?: TrailRule },
+  lot: number | undefined,
+  price: number,
+): Array<{ price: number; quantity: number; stop: number; done: boolean }> | undefined {
+  const last = buy.targetPrice;
+  if (!last || !buy.bookAt?.length) return undefined;
+  const early = buy.bookAt.filter((s) => s.price > price && s.price < last).sort((a, b) => a.price - b.price);
+  let left = buy.quantity;
+  const steps = early.flatMap((step, i) => {
+    const quantity = lot ? Math.min(left, Math.floor(((buy.quantity / lot) * step.pct) / 100) * lot) : 0;
+    const stop = buy.trailRule === 'NONE' ? 0 : buy.trailRule === 'COST' || i === 0 ? price : early[i - 1].price;
+    if (quantity <= 0 && !stop) return [];
+    left -= quantity;
+    return [{ price: step.price, quantity, stop, done: false }];
+  });
+  return steps.length ? steps : undefined;
+}
+
+const COMEBACK_DESK_DEFAULTS: ComeBackDeskSettings = {
+  mode: 'MANUAL', budget: 50_000, capitalCap: 0, maxSignalsPerDay: 2, dailyLossLimit: 0, moveToCost: false, indices: ['NIFTY', 'BANKNIFTY'],
+};
+const comeBackDeskOf = (account: { comeBackDesk?: unknown }): ComeBackDeskSettings => ({ ...COMEBACK_DESK_DEFAULTS, ...((account.comeBackDesk ?? {}) as Partial<ComeBackDeskSettings>) });
+/** One signal of the breakout desk: its strategy, index and side, however many legs were bought. */
+const comeBackSignalOf = (clientOrderId?: string): string | undefined =>
+  /^cb-(orb|range|manual)(?:-auto)?-([A-Z]+)-\d{8}-\d+-(CE|PE)-/.exec(clientOrderId ?? '')?.slice(1).join('|');
+/** A 5-minute bar is acted on only this long after it closed. */
+const COMEBACK_FRESH_MS = 10 * 60_000;
+
+const SENT_FOR_APPROVAL = 'Sent for your approval';
+
 @Injectable()
 export class PaperTradingService {
   private readonly logger = new Logger(PaperTradingService.name);
@@ -122,6 +225,10 @@ export class PaperTradingService {
     @Optional() private readonly lab?: StrategyLabService,
     @Optional() private readonly journal?: JournalService,
     @Optional() private readonly nseOptionChain?: NseOptionChainProvider,
+    @Optional() @InjectModel(UserPreference.name) private readonly prefModel?: Model<UserPreferenceDocument>,
+    @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
+    @Optional() @InjectModel(PaperProposal.name) private readonly proposals?: Model<PaperProposalDocument>,
+    @Optional() @InjectModel(PaperWaiting.name) private readonly waits?: Model<PaperWaitingDocument>,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -160,7 +267,7 @@ export class PaperTradingService {
    * A stock or index quote from the provider, or the model price of an index option/future. A derived price
    * keeps the index quote's time and source, so the same freshness rule applies to it.
    */
-  private async quote(symbol: string): Promise<{ price: number; asOf: Date; source: string } | null> {
+  private async quote(symbol: string): Promise<{ price: number; asOf: Date; source: string; changePercent?: number } | null> {
     const clean = symbol.toUpperCase().trim();
     const contract = parseContract(clean);
     if (contract) {
@@ -168,8 +275,9 @@ export class PaperTradingService {
         const liveOpt = await this.nseOptionChain
           .getLiveOptionQuote(contract.underlying, contract.strike, contract.optionType === 'PE' ? OptionType.PE : OptionType.CE, contract.expiry)
           .catch(() => null);
-        if (liveOpt && liveOpt.ltp > 0) {
-          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source };
+        // The chain answers with its nearest strike or expiry when it lacks the one asked for; that is another contract.
+        if (liveOpt && liveOpt.ltp > 0 && liveOpt.strike === contract.strike && liveOpt.expiry === contract.expiry) {
+          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source, changePercent: liveOpt.changePercent };
         }
       }
       const [spot, vix] = await Promise.all([
@@ -190,8 +298,8 @@ export class PaperTradingService {
       const optionType = optKind === 'PE' ? OptionType.PE : OptionType.CE;
       if (this.nseOptionChain) {
         const liveOpt = await this.nseOptionChain.getLiveOptionQuote(underlying, strike, optionType, expiryIso).catch(() => null);
-        if (liveOpt && liveOpt.ltp > 0) {
-          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source };
+        if (liveOpt && liveOpt.ltp > 0 && liveOpt.strike === strike && liveOpt.expiry === expiryIso) {
+          return { price: liveOpt.ltp, asOf: new Date(liveOpt.timestamp), source: liveOpt.source, changePercent: liveOpt.changePercent };
         }
       }
       const spot = await this.marketData.getQuote(underlying);
@@ -204,9 +312,9 @@ export class PaperTradingService {
   }
 
   /** MARKET orders need a fresh quote from the server. */
-  private async assertFreshQuote(symbol: string): Promise<{ price: number; source: string }> {
+  private async assertFreshQuote(symbol: string, allowOld = false): Promise<{ price: number; source: string }> {
     const quote = await this.quote(symbol.toUpperCase().trim());
-    if (!quote || this.isStale(quote)) {
+    if (!quote || (!allowOld && this.isStale(quote))) {
       throw new ServiceUnavailableException({
         code: 'STALE_FEED',
         message: 'Paper order rejected because market feed is stale',
@@ -225,6 +333,12 @@ export class PaperTradingService {
       realizedPnl: doc.realizedPnl,
       autoInstruments: [...(doc.autoInstruments ?? ['STOCKS'])],
       autoSizing: doc.autoSizing ?? 'BALANCE',
+      autoTrade: Boolean(doc.autoTrade),
+      approvalRequired: Boolean(doc.approvalRequired),
+      priceWait: doc.priceWait ?? 'OFF',
+      priceWaitBand: doc.priceWaitBand ?? 0.5,
+      indexDesk: indexDeskOf(doc),
+      comeBackDesk: comeBackDeskOf(doc),
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
     };
@@ -241,6 +355,9 @@ export class PaperTradingService {
       requestedPrice: doc.requestedPrice,
       fillPrice: doc.fillPrice,
       slippage: doc.slippage,
+      product: doc.product,
+      requestedQuantity: doc.requestedQuantity,
+      cancelReason: doc.cancelReason,
       charges: doc.charges,
       stopLoss: doc.stopLoss,
       targetPrice: doc.targetPrice,
@@ -248,6 +365,7 @@ export class PaperTradingService {
       trailingSl: doc.trailingSl,
       exitReason: doc.exitReason,
       why: doc.entryReason,
+      filledAt: doc.filledAt?.toISOString(),
       status: doc.status,
       label: 'SIMULATED',
       createdAt: (doc as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
@@ -259,7 +377,7 @@ export class PaperTradingService {
       throw new NotFoundException({ code: 'PAPER_ACCOUNT_NOT_FOUND', message: 'Paper account not found' });
     }
     const doc = await this.accountModel.findById(id);
-    if (!doc) {
+    if (!doc || doc.deletedAt) {
       throw new NotFoundException({ code: 'PAPER_ACCOUNT_NOT_FOUND', message: 'Paper account not found' });
     }
     if (doc.userId.toString() !== userId) {
@@ -284,7 +402,7 @@ export class PaperTradingService {
       existing.symbol === payload.symbol.toUpperCase().trim() &&
       existing.side === payload.side &&
       existing.orderType === payload.orderType &&
-      existing.quantity === payload.quantity &&
+      (existing.requestedQuantity ?? existing.quantity) === payload.quantity &&
       existing.requestedPrice === payload.requestedPrice;
     if (!matches) {
       throw new ConflictException({
@@ -299,7 +417,9 @@ export class PaperTradingService {
     return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
   }
 
-  async createAccount(userId: string, name: string, initialBalance: number): Promise<PaperAccountDto> {
+  async createAccount(userId: string, name: string, requestedBalance?: number): Promise<PaperAccountDto> {
+    const initialBalance =
+      requestedBalance ?? (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.startingCash ?? 100000;
     const doc = await this.accountModel.create({
       userId: new Types.ObjectId(userId),
       name: name.trim(),
@@ -311,9 +431,39 @@ export class PaperTradingService {
     return this.toAccountDto(doc);
   }
 
+  async renameAccount(userId: string, accountId: string, name: string): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const trimmed = name.trim();
+    if (!trimmed) throw new BadRequestException({ code: 'INVALID_NAME', message: 'Give the portfolio a name' });
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { name: trimmed } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** Hides an empty portfolio. Orders and ledger stay for the record. */
+  async deleteAccount(userId: string, accountId: string): Promise<void> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const refuse = (message: string) => new ConflictException({ code: 'PAPER_ACCOUNT_IN_USE', message });
+    if ((await this.listPositions(userId, accountId)).some((p) => p.quantity > 0)) {
+      throw refuse('Sell the open positions before deleting this portfolio');
+    }
+    if (await this.orderModel.exists({ accountId: account._id, status: 'PENDING' })) {
+      throw refuse('Cancel the waiting orders before deleting this portfolio');
+    }
+    if ((await this.listAccounts(userId)).length <= 1) throw refuse('This is your only portfolio; create another first');
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { deletedAt: new Date() } });
+  }
+
+  /** More virtual cash. It raises the starting balance too, so it never shows up as profit. */
+  async addFunds(userId: string, accountId: string, amount: number): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const value = round2(amount);
+    await this.accountModel.updateOne({ _id: account._id }, { $inc: { cashBalance: value, initialBalance: value } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
   async listAccounts(userId: string): Promise<PaperAccountDto[]> {
     const docs = await this.accountModel
-      .find({ userId: new Types.ObjectId(userId) })
+      .find({ userId: new Types.ObjectId(userId), deletedAt: null })
       .sort({ createdAt: -1 });
     return docs.map((doc) => this.toAccountDto(doc));
   }
@@ -334,6 +484,401 @@ export class PaperTradingService {
       { $set: { autoInstruments: [...new Set(instruments)], ...(sizing ? { autoSizing: sizing } : {}) } },
     );
     return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** `enabled`: the server runs auto-trade with no browser open. `approval`: auto buys wait for the owner. */
+  async setAutoTrade(
+    userId: string,
+    accountId: string,
+    settings: { enabled?: boolean; approval?: boolean; priceWait?: PriceWaitMode; priceWaitBand?: number },
+  ): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const $set = {
+      ...(settings.enabled === undefined ? {} : { autoTrade: settings.enabled }),
+      ...(settings.approval === undefined ? {} : { approvalRequired: settings.approval }),
+      ...(settings.priceWait === undefined ? {} : { priceWait: settings.priceWait }),
+      ...(settings.priceWaitBand === undefined ? {} : { priceWaitBand: settings.priceWaitBand }),
+    };
+    await this.accountModel.updateOne({ _id: account._id }, { $set });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  async setIndexDesk(userId: string, accountId: string, settings: Partial<IndexDeskSettings>): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const given = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { indexDesk: { ...indexDeskOf(account), ...given } } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  async setComeBackDesk(userId: string, accountId: string, settings: Partial<ComeBackDeskSettings>): Promise<PaperAccountDto> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const given = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+    await this.accountModel.updateOne({ _id: account._id }, { $set: { comeBackDesk: { ...comeBackDeskOf(account), ...given } } });
+    return this.toAccountDto(await this.getOwnedAccount(userId, accountId));
+  }
+
+  /** Buys, or asks about, the breakout desk's live signals for the portfolios that switched it on. */
+  async sweepComeBackDesk(open = getNseMarketSession().open): Promise<void> {
+    if (!open || !this.setupsService || pastDayEnd(new Date())) return;
+    const accounts = (await this.accountModel.find({ deletedAt: null })).filter((a) => comeBackDeskOf(a).mode !== 'MANUAL');
+    if (accounts.length === 0) return;
+    const { indices } = await this.setupsService.scanComeBack();
+    for (const account of accounts) {
+      await this.enterComeBackDesk(account, indices).catch((err: Error) => this.logger.warn(`breakout desk failed for account ${account._id}: ${err.message}`));
+    }
+  }
+
+  private async enterComeBackDesk(account: PaperAccountDocument, indices: Awaited<ReturnType<SetupsService['scanComeBack']>>['indices']): Promise<void> {
+    const userId = account.userId.toString();
+    const accountId = account._id.toString();
+    const desk = comeBackDeskOf(account);
+    const today = istDayStart(new Date());
+    for (const index of indices) {
+      const { orb, range } = index.signals;
+      const signal = orb ? { strategy: 'orb', side: orb.side } : range ? { strategy: 'range', side: range.side } : null;
+      // A model price, or a bar that closed a while ago, is good enough to look at but not to buy on.
+      const age = index.barTime ? Date.now() - new Date(index.barTime).getTime() - 5 * 60_000 : Infinity;
+      if (!signal || !index.live || age > COMEBACK_FRESH_MS || !desk.indices.includes(index.underlying)) continue;
+
+      const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED', side: SetupDirection.BUY });
+      const asked = (await this.proposals?.find({ accountId: account._id, createdAt: { $gte: today } })) ?? [];
+      const used = new Set(
+        [...orders.filter((o) => o.createdAt >= today), ...asked].flatMap((o) => comeBackSignalOf(o.clientOrderId) ?? []),
+      );
+      if (used.has(`${signal.strategy}|${index.underlying}|${signal.side}`)) continue;
+      if (used.size >= desk.maxSignalsPerDay) return;
+      if (desk.dailyLossLimit > 0) {
+        const net = (await this.getPerformance(userId, accountId)).trades
+          .filter((t) => t.strategy.startsWith('ComeBack') && new Date(t.closedAt) >= today)
+          .reduce((total, t) => total + t.netPnl, 0);
+        if (net <= -desk.dailyLossLimit) return;
+      }
+      const deskSymbols = new Set(orders.filter((o) => isDeskOrder(o.clientOrderId)).map((o) => o.symbol));
+      const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && deskSymbols.has(p.symbol));
+      if (held.some((p) => parseContract(p.symbol)?.underlying === index.underlying)) continue;
+
+      let invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+      const bought: string[] = [];
+      for (const leg of index.legs[signal.side]) {
+        const symbol = `${index.underlying}-${index.expiry.replace(/-/g, '')}-${leg.strike}-${signal.side}`;
+        const quantity = Math.floor(desk.budget / 3 / (leg.ltp * index.lotSize)) * index.lotSize;
+        if (quantity < 1) continue;
+        const cost = investedValue(symbol, quantity, leg.ltp);
+        if (desk.capitalCap > 0 && invested + cost > desk.capitalCap) continue;
+        try {
+          const order = await this.autoBuy(
+            userId,
+            {
+              accountId,
+              symbol,
+              side: SetupDirection.BUY,
+              orderType: 'MARKET',
+              quantity,
+              requestedPrice: leg.ltp,
+              clientOrderId: `cb-${signal.strategy}-auto-${symbol}-${istDateOf(new Date())}`,
+              stopLoss: leg.stopLoss,
+              targetPrice: leg.target,
+              trailingSl: true,
+            },
+            desk.mode === 'ASK',
+          );
+          invested += cost;
+          bought.push(`${paperSymbolLabel(symbol)} qty ${order.quantity} at ₹${order.fillPrice ?? leg.ltp}`);
+        } catch (err) {
+          this.logger.log(`breakout desk did not buy ${symbol}: ${(err as Error).message}`);
+        }
+      }
+      if (bought.length) this.alert(userId, 'Breakout desk entry', bought.join(', '), 'TRADES');
+    }
+  }
+
+  /** After one leg is sold at its target, the other legs on that index and side stop at their cost. */
+  private async moveDeskStopsToCost(userId: string, accountId: string, sold: string, result: ExitEvaluation): Promise<void> {
+    const from = parseContract(sold);
+    if (!from || !comeBackDeskOf(await this.getOwnedAccount(userId, accountId)).moveToCost) return;
+    for (const pos of await this.listPositions(userId, accountId)) {
+      const contract = parseContract(pos.symbol);
+      if (pos.quantity <= 0 || pos.symbol === sold || contract?.underlying !== from.underlying || !pos.symbol.endsWith(sold.slice(-3))) continue;
+      const protector = protectiveOrder(
+        await this.orderModel.find({ accountId: new Types.ObjectId(accountId), symbol: pos.symbol, status: 'FILLED' }).sort({ createdAt: 1 }),
+      );
+      if (!protector || !isDeskOrder(protector.clientOrderId) || (protector.stopLoss ?? 0) >= pos.averagePrice) continue;
+      const quote = await this.quote(pos.symbol);
+      // Below the buy price a stop at cost would sell at once, so that leg keeps its stop.
+      if (!quote || this.isStale(quote) || quote.price <= pos.averagePrice) continue;
+      const stopLoss = round2(pos.averagePrice);
+      await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss } });
+      result.updatedStops.push({ symbol: pos.symbol, oldSl: protector.stopLoss ?? 0, newSl: stopLoss, stage: 'BREAKEVEN_LOCKED' });
+    }
+  }
+
+  /** Buys, or asks about, the index desk's confirmed setups for the portfolios that switched it on. */
+  async sweepIndexDesk(open = getNseMarketSession().open): Promise<void> {
+    if (!open || !this.setupsService) return;
+    // Scanned even with nobody buying automatically, so that the day's history is complete.
+    const { indices } = await this.setupsService.scanZth();
+    const accounts = (await this.accountModel.find({ deletedAt: null })).filter((a) => indexDeskOf(a).mode !== 'MANUAL');
+    for (const account of accounts) {
+      await this.enterIndexDesk(account, indices).catch((err: Error) => this.logger.warn(`index desk failed for account ${account._id}: ${err.message}`));
+    }
+  }
+
+  private async enterIndexDesk(account: PaperAccountDocument, indices: Awaited<ReturnType<SetupsService['scanZth']>>['indices']): Promise<void> {
+    const userId = account.userId.toString();
+    const accountId = account._id.toString();
+    const desk = indexDeskOf(account);
+    for (const index of indices) {
+      const squeeze = index.status === 'SQUEEZE_CONFIRMED' && desk.modules.includes('SQUEEZE') ? index.candidate : null;
+      const c = squeeze ?? index.others?.find((o) => desk.modules.includes(o.module))?.candidate;
+      // A model price is good enough to look at, not to buy on.
+      if (!c || !index.live || !desk.indices.includes(index.underlying)) continue;
+
+      const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED' }).sort({ createdAt: 1 });
+      const mine = orders.filter((o) => o.side === SetupDirection.BUY && o.clientOrderId?.startsWith('zth-'));
+      const dayStart = istDayStart(new Date()).getTime();
+      if (mine.filter((o) => o.createdAt.getTime() >= dayStart).length >= desk.maxTradesPerDay) return;
+      if (desk.lossStop > 0) {
+        const own = (await this.getPerformance(userId, accountId)).byStrategy.find((g) => g.key === 'AI - ZTH');
+        if (own && own.netPnl <= -desk.lossStop) return;
+      }
+      const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && mine.some((o) => o.symbol === p.symbol));
+      if (held.some((p) => parseContract(p.symbol)?.underlying === index.underlying)) continue;
+
+      const symbol = `${index.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
+      const clientOrderId = `zth-auto-${symbol}-${istDateOf(new Date())}`;
+      if (orders.some((o) => o.clientOrderId === clientOrderId)) continue;
+      let lots = Math.floor(desk.amountPerTrade / (c.ltp * c.lotSize));
+      if (desk.expiryDayMaxLots > 0 && c.expiry === istDateOf(new Date())) lots = Math.min(lots, desk.expiryDayMaxLots);
+      const quantity = lots * c.lotSize;
+      if (quantity < 1) continue;
+      if (desk.capitalFloor > 0 && (await this.getOwnedAccount(userId, accountId)).cashBalance - investedValue(symbol, quantity, c.ltp) < desk.capitalFloor) continue;
+      const invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+      if (desk.capitalCap > 0 && invested + investedValue(symbol, quantity, c.ltp) > desk.capitalCap) continue;
+
+      try {
+        const order = await this.autoBuy(
+          userId,
+          {
+            accountId,
+            symbol,
+            side: SetupDirection.BUY,
+            orderType: 'MARKET',
+            quantity,
+            requestedPrice: c.ltp,
+            clientOrderId,
+            stopLoss: round2(c.ltp * (1 - desk.stopPct / 100)),
+            targetPrice: round2(c.ltp * (1 + desk.targetPct / 100)),
+            trailingSl: true,
+          },
+          desk.mode === 'ASK',
+        );
+        this.alert(userId, 'Index desk entry', `${paperSymbolLabel(symbol)} qty ${order.quantity} at ₹${order.fillPrice ?? c.ltp}`, 'TRADES');
+      } catch (err) {
+        this.logger.log(`index desk did not buy ${symbol}: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  /** Sends an auto-trade buy, or parks it for approval when `ask` or the portfolio asks for that. */
+  private async autoBuy(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1], ask?: boolean): Promise<PaperOrderDto> {
+    const account = await this.getOwnedAccount(userId, request.accountId);
+    const { autoPaused, autoCapital } = await this.risk.getSettings(userId);
+    if (autoPaused) throw new Error('Auto-trade is stopped in your limits');
+    await this.assertWithinAutoCapital(userId, request, autoCapital);
+    if (!(ask ?? account.approvalRequired) || !this.proposals) return this.submitOrder(userId, request);
+
+    const added = await this.proposals
+      .create({ userId: account.userId, accountId: account._id, clientOrderId: request.clientOrderId, request })
+      .then(() => true)
+      .catch((err) => {
+        if (this.isDuplicateKeyError(err)) return false;
+        throw err;
+      });
+    if (added) {
+      this.alert(userId, 'Auto-trade needs your approval', `${paperSymbolLabel(request.symbol)} qty ${request.quantity} at about ₹${request.requestedPrice}. Approve it on AI Radar today.`, 'TRADES');
+    }
+    throw new Error(SENT_FOR_APPROVAL);
+  }
+
+  /** Refuses a buy that would take auto-trade's holdings in this portfolio past the cap. */
+  private async assertWithinAutoCapital(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1], cap?: number): Promise<void> {
+    if (!cap) return;
+    const orders = await this.orderModel
+      .find({ accountId: new Types.ObjectId(request.accountId), status: 'FILLED', side: SetupDirection.BUY })
+      .sort({ createdAt: 1 });
+    // A holding belongs to auto-trade when its latest buy did.
+    const latest = new Map(orders.map((o) => [o.symbol, o.clientOrderId]));
+    const used = (await this.listPositions(userId, request.accountId))
+      .filter((p) => p.quantity > 0 && /^(zth-|cb-(orb|range)-)?auto-/.test(latest.get(p.symbol) ?? ''))
+      .reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
+    if (used + investedValue(request.symbol, request.quantity, request.requestedPrice) > cap) {
+      throw new ConflictException({ code: 'PAPER_AUTO_CAPITAL_CAP', message: `Over the auto-trade capital cap of ₹${cap}` });
+    }
+  }
+
+  /** Today's buys still waiting, oldest first. A signal from an earlier day is too old to act on. */
+  async listProposals(userId: string, accountId: string): Promise<PaperProposalDto[]> {
+    await this.getOwnedAccount(userId, accountId);
+    const docs =
+      (await this.proposals
+        ?.find({ accountId: new Types.ObjectId(accountId), status: 'PENDING', createdAt: { $gte: istDayStart(new Date()) } })
+        .sort({ createdAt: 1 })) ?? [];
+    return docs.map((doc) => {
+      const request = doc.request as Parameters<PaperTradingService['submitOrder']>[1];
+      return {
+        id: doc._id.toString(),
+        symbol: request.symbol,
+        quantity: request.quantity,
+        price: request.requestedPrice,
+        stopLoss: request.stopLoss,
+        targetPrice: request.targetPrice,
+        createdAt: doc.createdAt?.toISOString() ?? '',
+      };
+    });
+  }
+
+  async decideProposal(userId: string, proposalId: string, approve: boolean): Promise<void> {
+    const doc = Types.ObjectId.isValid(proposalId) ? await this.proposals?.findById(proposalId) : null;
+    if (!doc || doc.userId.toString() !== userId || doc.status !== 'PENDING' || (doc.createdAt ?? new Date(0)) < istDayStart(new Date())) {
+      throw new NotFoundException({ code: 'PAPER_PROPOSAL_NOT_FOUND', message: 'This approval was not found or is too old' });
+    }
+    if (approve) {
+      const request = doc.request as Parameters<PaperTradingService['submitOrder']>[1];
+      // The price has moved since the signal: never buy past its own stop or target.
+      const { price } = await this.assertFreshQuote(request.symbol);
+      if ((request.stopLoss && price <= request.stopLoss) || (request.targetPrice && price >= request.targetPrice)) {
+        throw new ConflictException({ code: 'PAPER_PROPOSAL_MISSED', message: `The price is now ₹${round2(price)}, outside this trade's stop-loss and target. Reject it.` });
+      }
+      await this.assertWithinAutoCapital(userId, { ...request, requestedPrice: price }, (await this.risk.getSettings(userId)).autoCapital);
+      await this.submitOrder(userId, { ...request, requestedPrice: price });
+    }
+    doc.status = approve ? 'APPROVED' : 'REJECTED';
+    await doc.save();
+  }
+
+  /** Today's setups still waiting for their price, oldest first. */
+  async listWaiting(userId: string, accountId: string): Promise<PaperWaitingDto[]> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    if ((account.priceWait ?? 'OFF') === 'OFF') return [];
+    const docs =
+      (await this.waits
+        ?.find({ accountId: new Types.ObjectId(accountId), status: 'WAITING', createdAt: { $gte: istDayStart(new Date()) } })
+        .sort({ createdAt: 1 })) ?? [];
+    return docs.map((doc) => {
+      const setup = doc.setup as unknown as SetupItem;
+      const band = account.priceWait === 'RANGE' ? (account.priceWaitBand ?? 0.5) / 100 : 0;
+      return {
+        id: doc._id.toString(),
+        symbol: doc.symbol,
+        entry: doc.entry,
+        low: round2(doc.entry * (1 - band)),
+        high: round2(doc.entry * (1 + band)),
+        stopLoss: setup.stopLoss,
+        target: setup.targets[0],
+        createdAt: doc.createdAt?.toISOString() ?? '',
+      };
+    });
+  }
+
+  async cancelWaiting(userId: string, waitingId: string): Promise<void> {
+    const found = Types.ObjectId.isValid(waitingId)
+      ? await this.waits?.findOneAndUpdate(
+          { _id: new Types.ObjectId(waitingId), userId: new Types.ObjectId(userId), status: 'WAITING' },
+          { $set: { status: 'CANCELLED' } },
+        )
+      : null;
+    if (!found) throw new NotFoundException({ code: 'PAPER_WAITING_NOT_FOUND', message: 'This waiting setup was not found' });
+  }
+
+  /** Buys the waiting setups whose price has arrived. A wait is good for the IST day it began. */
+  async fillWaitingEntries(): Promise<void> {
+    if (!this.waits) return;
+    try {
+      this.assertMarketOpen();
+    } catch {
+      return;
+    }
+    const waiting = await this.waits.find({ status: 'WAITING', createdAt: { $gte: istDayStart(new Date()) } }).sort({ createdAt: 1 });
+    for (const entry of waiting) {
+      try {
+        await this.tryWaitingEntry(entry);
+      } catch (err) {
+        this.logger.warn(`waiting entry ${entry.symbol} not bought: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  private async tryWaitingEntry(wait: PaperWaitingDocument): Promise<void> {
+    const userId = wait.userId.toString();
+    const accountId = wait.accountId.toString();
+    const account = await this.getOwnedAccount(userId, accountId);
+    const mode = account.priceWait ?? 'OFF';
+    if (mode === 'OFF') return;
+    const quote = await this.marketData.getQuote(wait.symbol).catch(() => null);
+    if (!quote || quote.price <= 0 || this.isStale(quote)) return;
+    const ltp = round2(quote.price);
+    const setup = wait.setup as unknown as SetupItem;
+    const close = async (status: 'DONE' | 'MISSED') =>
+      this.waits!.findOneAndUpdate({ _id: wait._id, status: 'WAITING' }, { $set: { status } });
+    if (ltp <= setup.stopLoss) {
+      await close('MISSED');
+      return;
+    }
+    const reached =
+      mode === 'RANGE'
+        ? Math.abs(ltp - wait.entry) <= (wait.entry * (account.priceWaitBand ?? 0.5)) / 100
+        : wait.fromAbove
+          ? ltp <= wait.entry
+          : ltp >= wait.entry;
+    if (!reached) return;
+
+    const { verdict, short } = await this.checkMarketTrend();
+    if (!verdict.allowed || !short.allowed) return;
+    const positions = await this.listPositions(userId, accountId);
+    const open = positions.filter((p) => p.quantity > 0);
+    if (open.some((p) => p.symbol.toUpperCase() === wait.symbol)) return;
+    const soldToday = await this.orderModel.find({ accountId: wait.accountId, status: 'FILLED' }).sort({ createdAt: 1 });
+    const dayStart = istDayStart(new Date()).getTime();
+    if (soldToday.some((o) => o.symbol === wait.symbol && o.side === SetupDirection.SELL && o.createdAt.getTime() >= dayStart)) return;
+    const settings = await this.risk.getSettings(userId);
+    const plan = planEntry({
+      ltp,
+      setup: { ...setup, entryZone: { min: ltp, max: ltp } },
+      equity: account.cashBalance + open.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0),
+      availableCash: account.cashBalance - (account.reservedCash ?? 0),
+      riskPercent: settings.riskPerTradePercent || 1,
+      sizing: account.autoSizing ?? 'BALANCE',
+    });
+    if (!plan.ok) return;
+
+    // Taken before buying so that a second sweep cannot buy it again.
+    if (!(await close('DONE'))) return;
+    try {
+      const order = await this.autoBuy(userId, {
+        accountId,
+        symbol: wait.symbol,
+        side: SetupDirection.BUY,
+        orderType: 'MARKET',
+        quantity: plan.quantity,
+        requestedPrice: ltp,
+        clientOrderId: wait.clientOrderId,
+        stopLoss: plan.stopLoss,
+        targetPrice: plan.target,
+        trailTarget: plan.trailTarget,
+        trailingSl: true,
+        entryReason: setupReason(setup, [
+          `Waited for the price: ₹${ltp} reached the entry ₹${wait.entry}`,
+          `The trend was clear (ADX ${wait.adx}, at least ${MIN_TREND_ADX}) and NIFTY was above its ${SHORT_TREND_SMA_DAYS}-day average`,
+        ]),
+      });
+      this.alert(userId, 'Paper auto-trade entry', `${wait.symbol} qty ${plan.quantity} at ₹${order.fillPrice ?? ltp} after waiting for its price`, 'TRADES');
+    } catch (err) {
+      // Parked for approval is the end of the wait; any other refusal keeps watching.
+      if (!account.approvalRequired || (err as Error).message !== SENT_FOR_APPROVAL) {
+        await this.waits!.updateOne({ _id: wait._id }, { $set: { status: 'WAITING' } });
+      }
+      throw err;
+    }
   }
 
   /** Expiries, lot size and at-the-money strike for the order ticket. */
@@ -360,7 +905,8 @@ export class PaperTradingService {
     const clean = symbol.toUpperCase().trim();
     const quote = await this.quote(clean);
     if (!quote) throw new ServiceUnavailableException({ code: 'STALE_FEED', message: 'No quote for this symbol' });
-    return { symbol: clean, price: quote.price, asOf: quote.asOf, estimated: Boolean(parseContract(clean)) };
+    const changePercent = 'changePercent' in quote ? quote.changePercent : undefined;
+    return { symbol: clean, price: quote.price, asOf: quote.asOf, estimated: Boolean(parseContract(clean)), changePercent };
   }
 
   /** Positions with the server's price, which the browser cannot derive for options and futures. */
@@ -379,12 +925,79 @@ export class PaperTradingService {
     );
   }
 
-  computeOrderFill(side: SetupDirection, requestedPrice: number, quantity: number, symbol = '') {
+  /**
+   * How much of a market share order the user's volume limit lets through. Exits and contracts always fill in
+   * full, and so does a symbol with no volume for today: there is nothing to measure against.
+   */
+  private async fillableQuantity(
+    userId: string,
+    symbol: string,
+    order: { orderType: 'MARKET' | 'LIMIT'; quantity: number; exitReason?: string },
+  ): Promise<number> {
+    if (order.orderType !== 'MARKET' || order.exitReason || parseContract(symbol) || /-(CE|PE)$/.test(symbol)) return order.quantity;
+    const share = (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.volumeSharePct;
+    if (!share) return order.quantity;
+    const now = new Date();
+    const bars = await this.marketData.getCandles(symbol, '1d', new Date(now.getTime() - 4 * 86_400_000), now).catch(() => null);
+    const bar = bars?.[bars.length - 1];
+    const day = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    if (!bar || !bar.volume || day(bar.time) !== day(now)) return order.quantity;
+    const limit = Math.floor((bar.volume * share) / 100);
+    if (limit < 1) {
+      throw new BadRequestException({ code: 'VOLUME_TOO_LOW', message: `Not enough traded volume in ${symbol} to fill any of this order` });
+    }
+    return Math.min(order.quantity, limit);
+  }
+
+  /** True when the market is closed and this user lets such an order fill at the last price. */
+  private async allowedAfterHours(userId: string, eligible: boolean): Promise<boolean> {
+    if (!eligible || getNseMarketSession().open) return false;
+    return (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.afterHoursOrders ?? false;
+  }
+
+  /** The user's own ceiling on what one paper buy may be worth. Sales are never held back. */
+  private async assertWithinOrderLimit(userId: string, value: number): Promise<void> {
+    const limit = (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.maxOrderValue;
+    if (limit && value > limit) {
+      const rupees = (n: number) => `₹${round2(n).toLocaleString('en-IN')}`;
+      throw new BadRequestException({ code: 'ORDER_VALUE_TOO_HIGH', message: `Order value ${rupees(value)} is above your largest order of ${rupees(limit)}` });
+    }
+  }
+
+  private async squareOffTime(userId: string): Promise<string> {
+    return (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.intradaySquareOff ?? SQUARE_OFF_DEFAULT;
+  }
+
+  private async userCosts(userId: string, product?: 'NRML' | 'MIS'): Promise<OrderCosts> {
+    const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
+    return {
+      brokeragePerOrder: pref?.brokeragePerOrder,
+      intradayBrokerage: pref?.intradayBrokerage,
+      slippagePct: pref?.slippagePct,
+      dpCharge: pref?.dpCharge,
+      product: product ?? pref?.defaultProduct,
+    };
+  }
+
+  computeOrderFill(
+    side: SetupDirection,
+    requestedPrice: number,
+    quantity: number,
+    symbol = '',
+    costs: OrderCosts = {},
+  ) {
     const rates = costRates(symbol);
-    const slippage = round2(requestedPrice * rates.slippage);
+    const slippageRate = costs.slippagePct == null ? rates.slippage : costs.slippagePct / 100;
+    const slippage = round2(requestedPrice * slippageRate);
     const fillPrice = side === SetupDirection.BUY ? round2(requestedPrice + slippage) : round2(requestedPrice - slippage);
     const turnover = round2(fillPrice * quantity);
-    const charges = round2(20 + turnover * rates.charge); // flat Rs 20 + simulated STT/exchange/GST
+    // The depository charges for taking shares out of the account, so only a share sale pays it.
+    const isShare = !parseContract(symbol) && !/-\d{8}-\d+(\.\d+)?-(CE|PE)$/.test(symbol);
+    const intraday = costs.product === 'MIS';
+    // Intraday shares never reach the demat account.
+    const dpCharge = side === SetupDirection.SELL && isShare && !intraday ? (costs.dpCharge ?? 0) : 0;
+    const brokerage = (intraday ? costs.intradayBrokerage : undefined) ?? costs.brokeragePerOrder ?? 20;
+    const charges = round2(brokerage + dpCharge + turnover * rates.charge); // brokerage + DP + simulated STT/exchange/GST
     // A future blocks margin instead of its full value; a SELL is settled against the average cost in placeOrder.
     const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * FUTURE_MARGIN_RATE) : turnover;
     const cashDelta = side === SetupDirection.BUY ? round2(-(value + charges)) : round2(value - charges);
@@ -407,16 +1020,26 @@ export class PaperTradingService {
       /** Price the trailing steps are measured against; defaults to targetPrice. */
       trailTarget?: number;
       trailingSl?: boolean;
+      product?: 'NRML' | 'MIS';
       exitReason?: string;
       labStrategy?: string;
       entryReason?: PaperEntryReason;
+      /** Tip buys only: targets before the final one, and the percent of the position sold at each. */
+      bookAt?: Array<{ price: number; pct: number }>;
+      /** How the stop moves at those targets; TARGETS when not given. */
+      trailRule?: TrailRule;
+      /** The stop follows the best price seen, this many percent below it. */
+      trailPct?: number;
     },
+    /** `manual` marks an order the user placed from the app, as opposed to one a rule or bot placed. */
+    { manual = false }: { manual?: boolean } = {},
   ): Promise<PaperOrderDto> {
-    this.assertMarketOpen();
+    const afterHours = await this.allowedAfterHours(userId, manual && payload.orderType === 'MARKET');
+    if (!afterHours) this.assertMarketOpen();
     // The client's feedFreshness is ignored (D4); only the server's quote check counts.
     let executionRefPrice = payload.requestedPrice;
     if (payload.orderType === 'MARKET') {
-      const liveQuote = await this.assertFreshQuote(payload.symbol);
+      const liveQuote = await this.assertFreshQuote(payload.symbol, afterHours);
       // Always execute MARKET orders at the live server price (keep requestedPrice in unit test mocks where source==='TEST')
       if (liveQuote.source !== 'TEST' && liveQuote.price > 0) {
         executionRefPrice = round2(liveQuote.price);
@@ -429,14 +1052,49 @@ export class PaperTradingService {
       clientOrderId: payload.clientOrderId,
     });
     if (existing) return this.resolveIdempotentOrder(existing, payload);
+    if (payload.side === SetupDirection.BUY && isDeskOrder(payload.clientOrderId) && pastDayEnd(new Date())) {
+      throw new BadRequestException({ code: 'DESK_CLOSED', message: 'ComeBack takes no new buys from 15:15 IST; its positions are being sold for the day' });
+    }
+
+    if (payload.side === SetupDirection.BUY && payload.product === 'MIS') {
+      const cutoff = await this.squareOffTime(userId);
+      if (pastSquareOff(new Date(), cutoff)) {
+        throw new BadRequestException({ code: 'INTRADAY_CLOSED', message: `Intraday (MIS) buys stop at ${cutoff} IST; positions are being squared off` });
+      }
+    }
 
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
     await this.assertContractAllowed(normalizedSymbol, payload);
+    // Only the filled part is traded; the rest of the request is dropped.
+    const quantity = await this.fillableQuantity(userId, normalizedSymbol, payload);
+    const requestedQuantity = quantity < payload.quantity ? payload.quantity : undefined;
+
+    let entryPrice: number | undefined;
+    // An exit belongs to the position it closes, whatever the user's default is today.
+    let product = payload.product;
+    if (payload.side === SetupDirection.SELL) {
+      const positions = await this.listPositions(userId, account._id.toString());
+      const position = positions.find((p) => p.symbol === normalizedSymbol);
+      entryPrice = position?.averagePrice;
+      product ??= position?.product;
+      const held = position?.quantity ?? 0;
+      const available = availableQuantity(held, await this.pendingSellQuantity(account._id, normalizedSymbol));
+      if (available < quantity) {
+        throw new BadRequestException({
+          code: 'INSUFFICIENT_HOLDINGS',
+          message: `Cannot sell ${payload.quantity} ${normalizedSymbol}; only ${available} available`,
+        });
+      }
+    }
+
+    if (payload.side === SetupDirection.BUY) await this.assertWithinOrderLimit(userId, executionRefPrice * quantity);
+
     const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
       payload.side,
       executionRefPrice,
-      payload.quantity,
+      quantity,
       normalizedSymbol,
+      await this.userCosts(userId, product),
     );
 
     const availableCash = round2(account.cashBalance - (account.reservedCash ?? 0));
@@ -447,22 +1105,7 @@ export class PaperTradingService {
       });
     }
 
-    let entryPrice: number | undefined;
-    if (payload.side === SetupDirection.SELL) {
-      const positions = await this.listPositions(userId, account._id.toString());
-      const position = positions.find((p) => p.symbol === normalizedSymbol);
-      entryPrice = position?.averagePrice;
-      const held = position?.quantity ?? 0;
-      const available = availableQuantity(held, await this.pendingSellQuantity(account._id, normalizedSymbol));
-      if (available < payload.quantity) {
-        throw new BadRequestException({
-          code: 'INSUFFICIENT_HOLDINGS',
-          message: `Cannot sell ${payload.quantity} ${normalizedSymbol}; only ${available} available`,
-        });
-      }
-    }
-
-    const order = await this.placeOrder(userId, account, payload, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
+    const order = await this.placeOrder(userId, account, { ...payload, product, quantity, requestedQuantity }, normalizedSymbol, { fillPrice, slippage, charges, cashDelta });
     if (entryPrice !== undefined && order.status === 'FILLED') await this.journalSale(userId, order, entryPrice);
     return order;
   }
@@ -529,7 +1172,7 @@ export class PaperTradingService {
   private async placeOrder(
     userId: string,
     account: PaperAccountDocument,
-    payload: Parameters<PaperTradingService['submitOrder']>[1],
+    payload: Parameters<PaperTradingService['submitOrder']>[1] & { requestedQuantity?: number },
     normalizedSymbol: string,
     fill: { fillPrice: number; slippage: number; charges: number; cashDelta: number },
   ): Promise<PaperOrderDto> {
@@ -592,9 +1235,14 @@ export class PaperTradingService {
               slippage: fill.slippage,
               charges: fill.charges,
               stopLoss: payload.stopLoss,
+              initialStop: payload.stopLoss,
               targetPrice: payload.targetPrice,
               trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
+              trailPct: payload.trailPct,
+              booking: isMarket ? bookingSteps(fresh, payload, normalizedSymbol, fill.fillPrice) : undefined,
+              product: payload.product,
+              requestedQuantity: payload.requestedQuantity,
               exitReason: payload.exitReason,
               labStrategy: payload.labStrategy,
               entryReason: payload.entryReason,
@@ -688,6 +1336,208 @@ export class PaperTradingService {
     }
   }
 
+  /**
+   * Fills waiting LIMIT orders whose price has been reached. A limit order is good for the IST day it was
+   * placed; an older one is cancelled, which releases the money it held back.
+   */
+  async fillPendingLimitOrders(): Promise<void> {
+    await this.expireLimitOrders();
+    try {
+      this.assertMarketOpen();
+    } catch {
+      return;
+    }
+    const waiting = await this.orderModel
+      .find({ status: 'PENDING', orderType: 'LIMIT', createdAt: { $gte: istDayStart(new Date()) } })
+      .sort({ createdAt: 1 });
+    for (const order of waiting) {
+      try {
+        const { price } = await this.assertFreshQuote(order.symbol);
+        const reached = order.side === SetupDirection.BUY ? price <= order.requestedPrice : price >= order.requestedPrice;
+        if (reached) await this.fillLimitOrder(order, round2(price));
+      } catch (err) {
+        this.logger.warn(`limit order ${order._id.toString()} not filled: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  private async expireLimitOrders(): Promise<void> {
+    const old = await this.orderModel.find({ status: 'PENDING', orderType: 'LIMIT', createdAt: { $lt: istDayStart(new Date()) } });
+    for (const order of old) {
+      try {
+        const cancelled = await this.cancelPendingOrder(order._id, 'Not filled on its day');
+        if (cancelled) this.realtime?.emitToUser(cancelled.userId.toString(), 'paper.order.updated', this.toOrderDto(cancelled));
+      } catch (err) {
+        this.logger.warn(`limit order ${order._id.toString()} not expired: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  /** atMarket: the owner asked to buy now, so it trades like a market order rather than at the limit. */
+  private async fillLimitOrder(order: PaperOrderDocument, price: number, atMarket = false): Promise<PaperOrderDto | undefined> {
+    const userId = order.userId.toString();
+    // A limit order never pays slippage: it trades at the market price, which is at or better than the limit.
+    const costs = { ...(await this.userCosts(userId, order.product)), ...(atMarket ? {} : { slippagePct: 0 }) };
+    const fill = this.computeOrderFill(order.side, price, order.quantity, order.symbol, costs);
+    const session = await this.accountModel.db.startSession();
+    let filled: PaperOrderDocument | null = null;
+    let entryPrice: number | undefined;
+    try {
+      await session.withTransaction(async () => {
+        filled = null;
+        const account = await this.accountModel.findById(order.accountId, null, { session });
+        if (!account) return;
+        let cashDelta = fill.cashDelta;
+        if (order.side === SetupDirection.SELL) {
+          const position = (await this.computePositions(account._id, session)).find((p) => p.symbol === order.symbol);
+          if (!position || position.quantity < order.quantity) return;
+          entryPrice = position.averagePrice;
+          if (parseContract(order.symbol)?.kind === 'FUTURE') {
+            cashDelta = round2(
+              investedValue(order.symbol, order.quantity, position.averagePrice) +
+                (fill.fillPrice - position.averagePrice) * order.quantity -
+                fill.charges,
+            );
+          }
+        } else {
+          await this.assertDailyRiskAllowed(userId, account._id, order.side, order.symbol, session);
+          // At market the price can be above what was set aside, so the other reservations must stay covered.
+          const others = atMarket ? (account.reservedCash ?? 0) - (order.reservedAmount ?? 0) : 0;
+          if (account.cashBalance - others + cashDelta < 0) return;
+        }
+
+        filled = (await this.orderModel.findOneAndUpdate(
+          { _id: order._id, status: 'PENDING' },
+          { $set: { status: 'FILLED', fillPrice: fill.fillPrice, slippage: fill.slippage, charges: fill.charges, reservedAmount: 0, filledAt: new Date(), ...(atMarket ? { orderType: 'MARKET' } : {}) } },
+          { new: true, session },
+        )) as PaperOrderDocument | null;
+        if (!filled) return;
+        await this.ledgerModel.create(
+          [
+            {
+              accountId: account._id,
+              orderId: order._id,
+              fillKey: `${account._id.toString()}:${order._id.toString()}:1`,
+              cashDelta,
+              charges: fill.charges,
+              description: `SIMULATED ${order.side} ${order.quantity} ${order.symbol} @ ${fill.fillPrice}`,
+            },
+          ],
+          { session },
+        );
+        const reserved = order.side === SetupDirection.BUY ? (order.reservedAmount ?? 0) : 0;
+        const realizedPnl =
+          order.side === SetupDirection.SELL
+            ? round2((await this.computePositions(account._id, session)).reduce((t, p) => t + p.realizedPnl, 0))
+            : account.realizedPnl;
+        const result = await this.accountModel.updateOne(
+          { _id: account._id, version: account.version },
+          {
+            $set: {
+              cashBalance: round2(account.cashBalance + cashDelta),
+              reservedCash: round2(Math.max(0, (account.reservedCash ?? 0) - reserved)),
+              totalChargesPaid: round2(account.totalChargesPaid + fill.charges),
+              realizedPnl,
+            },
+            $inc: { version: 1 },
+          },
+          { session },
+        );
+        if (result.matchedCount === 0) {
+          throw new ConflictException({ code: 'PAPER_ACCOUNT_CONCURRENT_UPDATE', message: 'Account changed during the fill' });
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
+    const done = filled as PaperOrderDocument | null;
+    if (!done) return;
+    const dto = this.toOrderDto(done);
+    this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
+    this.alert(userId, atMarket ? 'Waiting order bought' : 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'FILLS');
+    if (entryPrice !== undefined) await this.journalSale(userId, dto, entryPrice);
+    return dto;
+  }
+
+  /** The caller's own buy order that is still waiting for its price. */
+  private async waitingBuy(userId: string, orderId: string): Promise<PaperOrderDocument> {
+    const order = Types.ObjectId.isValid(orderId) ? await this.orderModel.findById(orderId) : null;
+    if (!order || order.userId.toString() !== userId) {
+      throw new NotFoundException({ code: 'PAPER_ORDER_NOT_FOUND', message: 'Order not found' });
+    }
+    if (order.status !== 'PENDING' || order.side !== SetupDirection.BUY) {
+      throw new ConflictException({ code: 'PAPER_ORDER_NOT_WAITING', message: 'This order is no longer waiting to buy' });
+    }
+    return order;
+  }
+
+  async fillOrderNow(userId: string, orderId: string): Promise<PaperOrderDto> {
+    const order = await this.waitingBuy(userId, orderId);
+    this.assertMarketOpen();
+    const { price } = await this.assertFreshQuote(order.symbol);
+    const filled = await this.fillLimitOrder(order, round2(price), true);
+    if (!filled) {
+      throw new BadRequestException({ code: 'INSUFFICIENT_VIRTUAL_CASH', message: 'Insufficient available virtual cash, or the order is no longer waiting' });
+    }
+    return filled;
+  }
+
+  /** Replaces the price, quantity, stop and target of a waiting buy. A level left out means none. */
+  async amendOrder(
+    userId: string,
+    orderId: string,
+    change: { quantity: number; requestedPrice: number; stopLoss?: number; targetPrice?: number },
+  ): Promise<PaperOrderDto> {
+    const order = await this.waitingBuy(userId, orderId);
+    const { quantity, requestedPrice, stopLoss, targetPrice } = change;
+    if (stopLoss !== undefined && stopLoss >= requestedPrice) {
+      throw new BadRequestException({ code: 'INVALID_LEVELS', message: 'The stop-loss must be below the order price' });
+    }
+    if (targetPrice !== undefined && targetPrice <= requestedPrice) {
+      throw new BadRequestException({ code: 'INVALID_LEVELS', message: 'The target must be above the order price' });
+    }
+    await this.assertWithinOrderLimit(userId, requestedPrice * quantity);
+    const costs = await this.userCosts(userId, order.product);
+    const reserve = Math.abs(this.computeOrderFill(order.side, requestedPrice, quantity, order.symbol, costs).cashDelta);
+    const session = await this.accountModel.db.startSession();
+    let amended: PaperOrderDocument | null = null;
+    try {
+      await session.withTransaction(async () => {
+        const account = await this.accountModel.findById(order.accountId, null, { session });
+        const current = await this.orderModel.findById(order._id, null, { session });
+        if (!account || !current || current.status !== 'PENDING') {
+          throw new ConflictException({ code: 'PAPER_ORDER_NOT_WAITING', message: 'This order is no longer waiting to buy' });
+        }
+        const others = (account.reservedCash ?? 0) - (current.reservedAmount ?? 0);
+        if (account.cashBalance - others < reserve) {
+          throw new BadRequestException({ code: 'INSUFFICIENT_VIRTUAL_CASH', message: 'Insufficient available virtual cash for this change' });
+        }
+        const levels = { stopLoss, initialStop: stopLoss, targetPrice, trailTarget: targetPrice };
+        amended = (await this.orderModel.findOneAndUpdate(
+          { _id: order._id, status: 'PENDING' },
+          {
+            $set: { quantity, requestedPrice, reservedAmount: reserve, ...Object.fromEntries(Object.entries(levels).filter(([, v]) => v !== undefined)) },
+            $unset: Object.fromEntries(Object.entries(levels).filter(([, v]) => v === undefined).map(([k]) => [k, 1])),
+          },
+          { new: true, session },
+        )) as PaperOrderDocument | null;
+        const result = await this.accountModel.updateOne(
+          { _id: account._id, version: account.version },
+          { $set: { reservedCash: round2(others + reserve) }, $inc: { version: 1 } },
+          { session },
+        );
+        if (result.matchedCount === 0) {
+          throw new ConflictException({ code: 'PAPER_ACCOUNT_CONCURRENT_UPDATE', message: 'Account changed while the order was being changed; retry' });
+        }
+      });
+    } finally {
+      await session.endSession();
+    }
+    const dto = this.toOrderDto(amended as unknown as PaperOrderDocument);
+    this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
+    return dto;
+  }
+
   private async pendingSellQuantity(accountId: Types.ObjectId, symbol: string, session?: ClientSession): Promise<number> {
     const pending = await this.orderModel
       .find({ accountId, symbol, side: SetupDirection.SELL, status: 'PENDING' }, null, { session })
@@ -709,14 +1559,14 @@ export class PaperTradingService {
   }
 
   /** Moves PENDING -> CANCELLED and releases any BUY reservation in one transaction; releases happen once. */
-  private async cancelPendingOrder(orderId: Types.ObjectId): Promise<PaperOrderDocument | null> {
+  private async cancelPendingOrder(orderId: Types.ObjectId, cancelReason?: string): Promise<PaperOrderDocument | null> {
     const session = await this.accountModel.db.startSession();
     let released: PaperOrderDocument | null = null;
     try {
       await session.withTransaction(async () => {
         released = (await this.orderModel.findOneAndUpdate(
           { _id: orderId, status: 'PENDING' },
-          { $set: { status: 'CANCELLED' } },
+          { $set: { status: 'CANCELLED', cancelReason } },
           { new: true, session },
         )) as PaperOrderDocument | null;
         if (!released || released.side !== SetupDirection.BUY) return;
@@ -752,7 +1602,8 @@ export class PaperTradingService {
       filter.accountId = new Types.ObjectId(accountId);
     }
     const docs = await this.orderModel.find(filter).sort({ createdAt: -1 });
-    return this.withSetupReasons(docs.map((d) => this.toOrderDto(d)), docs);
+    const dtos = await this.withSetupReasons(docs.map((d) => this.toOrderDto(d)), docs);
+    return dtos.map((dto, i) => ({ ...dto, source: sourceOf(docs[i], dto.why?.strategy) }));
   }
 
   /** Auto buys made before the reason was saved on the order still point to their setup. */
@@ -795,6 +1646,57 @@ export class PaperTradingService {
     return dto;
   }
 
+  /** Replaces the stop-loss and target watched on an open position. A missing level means none. */
+  async setLevels(
+    userId: string,
+    accountId: string,
+    symbol: string,
+    levels: { stopLoss?: number | null; targetPrice?: number | null },
+  ): Promise<PaperOrderDto> {
+    await this.getOwnedAccount(userId, accountId);
+    const name = symbol.trim().toUpperCase();
+    const orders = await this.orderModel.find({ accountId: new Types.ObjectId(accountId), symbol: name, status: 'FILLED' }).sort({ createdAt: 1 });
+
+    // The buys that make up the position held now.
+    let held = 0;
+    let open: typeof orders = [];
+    for (const order of orders) {
+      held += order.side === 'BUY' ? order.quantity : -order.quantity;
+      if (order.side === 'BUY') open.push(order);
+      if (held <= 0) open = [];
+    }
+    const latest = open[open.length - 1];
+    if (!latest) throw new NotFoundException({ code: 'PAPER_POSITION_NOT_FOUND', message: `No open position in ${name}` });
+
+    const stopLoss = levels.stopLoss ?? undefined;
+    const targetPrice = levels.targetPrice ?? undefined;
+    if (stopLoss !== undefined || targetPrice !== undefined) {
+      // A level already passed would sell at once.
+      const price = (await this.quote(name))?.price;
+      if (!price) throw new ConflictException({ code: 'PAPER_QUOTE_UNAVAILABLE', message: `No price for ${name} right now` });
+      if (stopLoss !== undefined && stopLoss >= price) {
+        throw new BadRequestException({ code: 'PAPER_LEVEL_INVALID', message: `The stop-loss must be below the current price ₹${round2(price)}` });
+      }
+      if (targetPrice !== undefined && targetPrice <= price) {
+        throw new BadRequestException({ code: 'PAPER_LEVEL_INVALID', message: `The target must be above the current price ₹${round2(price)}` });
+      }
+    } else {
+      // Otherwise an older buy's levels would take over.
+      await this.orderModel.updateMany({ _id: { $in: open.map((o) => o._id) } }, { $unset: { stopLoss: 1, targetPrice: 1, trailTarget: 1 } });
+    }
+    // Levels set by hand replace any planned part sales.
+    await this.orderModel.updateMany({ _id: { $in: open.map((o) => o._id) } }, { $unset: { booking: 1 } });
+    latest.booking = undefined;
+
+    latest.stopLoss = stopLoss;
+    latest.targetPrice = targetPrice;
+    latest.trailTarget = targetPrice;
+    await latest.save();
+    const dto = this.toOrderDto(latest);
+    this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
+    return dto;
+  }
+
   /** Compares the stored virtual cash with initial balance plus every ledger cash delta (Review: ledger integrity). */
   async reconcile(
     userId: string,
@@ -823,6 +1725,8 @@ export class PaperTradingService {
     symbol: string,
     idempotencyKey: string,
     exitReason = 'MANUAL_CLOSE',
+    quantity?: number,
+    options: { manual?: boolean; product?: 'NRML' | 'MIS' } = {},
   ): Promise<PaperOrderDto> {
     const normalizedSymbol = symbol.toUpperCase().trim();
     const positions = await this.listPositions(userId, accountId);
@@ -830,6 +1734,8 @@ export class PaperTradingService {
     if (held <= 0) {
       throw new NotFoundException({ code: 'POSITION_NOT_FOUND', message: 'No open position for this symbol' });
     }
+    const selling = quantity ?? held;
+    if (selling !== held) await this.assertPartialExit(normalizedSymbol, selling, held);
     // assertFreshQuote inside submitOrder throws STALE_FEED for a missing quote, so the ?? 0 is never used.
     const quote = await this.quote(normalizedSymbol);
     return this.submitOrder(userId, {
@@ -837,11 +1743,38 @@ export class PaperTradingService {
       symbol: normalizedSymbol,
       side: SetupDirection.SELL,
       orderType: 'MARKET',
-      quantity: held,
+      quantity: selling,
       requestedPrice: quote?.price ?? 0,
       clientOrderId: `close-${normalizedSymbol}-${idempotencyKey}`,
       exitReason,
-    });
+      product: options.product,
+    }, { manual: options.manual });
+  }
+
+  /** Part of a position may be sold in whole units, and a contract's part in whole lots. */
+  private async assertPartialExit(symbol: string, quantity: number, held: number): Promise<void> {
+    let problem: string | null = null;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > held) {
+      problem = `Sell between 1 and ${held}`;
+    } else {
+      const contract = parseContract(symbol);
+      const stockOption = /^([A-Z0-9&-]+)-\d{8}-\d+(?:\.\d+)?-(CE|PE)$/.exec(symbol);
+      const lotSize = contract
+        ? INDEX_CONTRACTS[contract.underlying].lotSize
+        : stockOption && this.nseOptionChain
+          ? await this.nseOptionChain.getLotSize(stockOption[1]).catch(() => 1)
+          : 1;
+      if (quantity % lotSize !== 0) problem = `Sell in whole lots of ${lotSize}, or the whole position`;
+    }
+    if (problem) throw new BadRequestException({ code: 'INVALID_QUANTITY', message: problem });
+  }
+
+  /** Kept in the app's alert list (which also drives browser push) and sent to the phone. */
+  private alert(userId: string, title: string, message: string, category: AlertCategory): void {
+    void this.notifications
+      ?.create({ userId: new Types.ObjectId(userId), title, message, read: false, category })
+      .catch((err: Error) => this.logger.warn(`alert not stored: ${err.message}`));
+    void this.messaging?.notify(userId, title, message, category);
   }
 
   private readonly warned = new Set<string>();
@@ -850,7 +1783,7 @@ export class PaperTradingService {
     const key = `${userId}|${symbol}|${istDayStart(new Date()).getTime()}`;
     if (this.warned.has(key)) return;
     this.warned.add(key);
-    void this.messaging?.notify(userId, `${symbol}: check this holding`, reason);
+    this.alert(userId, `${symbol}: check this holding`, reason, 'TRADES');
   }
 
   private singleFlight<T>(running: Map<string, Promise<T>>, key: string, work: () => Promise<T>): Promise<T> {
@@ -872,7 +1805,8 @@ export class PaperTradingService {
     return this.singleFlight(this.runningExits, accountId, async () => {
       const result = await this.runExitEvaluation(userId, accountId);
       for (const exit of result.closed) {
-        void this.messaging?.notify(userId, 'Paper position closed', `${exit.symbol} at ₹${exit.exitPrice} (${exit.reason})`);
+        const outcome = exit.pnl === undefined ? '' : `, about ${exit.pnl < 0 ? '-' : '+'}₹${Math.abs(exit.pnl)}`;
+        this.alert(userId, 'Paper position closed', `${exit.symbol} at ₹${exit.exitPrice} (${paperExitText(exit.reason)})${outcome}`, 'FILLS');
       }
       return result;
     });
@@ -881,6 +1815,7 @@ export class PaperTradingService {
   private async runExitEvaluation(userId: string, accountId: string): Promise<ExitEvaluation> {
     const open = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0);
     const result: ExitEvaluation = { checked: open.length, updatedStops: [], closed: [], errors: [] };
+    const squareOff = await this.squareOffTime(userId);
 
     for (const pos of open) {
       // One failing symbol (stale feed, rejected order) must not leave the others unprotected.
@@ -891,7 +1826,8 @@ export class PaperTradingService {
         const protector = protectiveOrder(orders);
         const contract = parseContract(pos.symbol);
         const expiring = contract !== null && dueForExpiryExit(contract, new Date());
-        if (!protector && !expiring) continue;
+        const intraday = Math.min(intradayDue(orders, new Date(), squareOff), pos.quantity);
+        if (!protector && !expiring && !intraday) continue;
 
         const ruleExit = protector?.labStrategy
           ? Boolean(await this.lab?.exitDue(protector.labStrategy, pos.symbol, protector.createdAt))
@@ -916,13 +1852,26 @@ export class PaperTradingService {
 
         if (expiring) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `expiry-${Date.now()}`, 'EXPIRY_SQUARE_OFF');
-          result.closed.push({ symbol: pos.symbol, reason: 'EXPIRY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp });
+          result.closed.push({ symbol: pos.symbol, reason: 'EXPIRY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+          continue;
+        }
+
+        if (protector && dueForDayEndExit(protector, new Date())) {
+          const order = await this.closePosition(userId, accountId, pos.symbol, `day-end-${Date.now()}`, 'DAY_END_EXIT');
+          result.closed.push({ symbol: pos.symbol, reason: 'DAY_END_EXIT', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+          continue;
+        }
+
+        if (intraday) {
+          const part = intraday < pos.quantity ? intraday : undefined;
+          const order = await this.closePosition(userId, accountId, pos.symbol, `square-off-${Date.now()}`, 'INTRADAY_SQUARE_OFF', part, { product: 'MIS' });
+          result.closed.push({ symbol: pos.symbol, reason: 'INTRADAY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 
         if (ruleExit) {
           const order = await this.closePosition(userId, accountId, pos.symbol, `rule-${Date.now()}`, 'STRATEGY_EXIT');
-          result.closed.push({ symbol: pos.symbol, reason: 'STRATEGY_EXIT', exitPrice: order.fillPrice ?? ltp });
+          result.closed.push({ symbol: pos.symbol, reason: 'STRATEGY_EXIT', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 
@@ -934,7 +1883,23 @@ export class PaperTradingService {
               ? 'AI_TRAILING_SL_HIT'
               : 'AI_STOP_LOSS_HIT';
           const order = await this.closePosition(userId, accountId, pos.symbol, `ai-exit-${Date.now()}`, reason);
-          result.closed.push({ symbol: pos.symbol, reason, exitPrice: order.fillPrice ?? ltp });
+          result.closed.push({ symbol: pos.symbol, reason, exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+          if (hitTarget && isDeskOrder(protector?.clientOrderId)) await this.moveDeskStopsToCost(userId, accountId, pos.symbol, result);
+          continue;
+        }
+
+        const step = protector?.booking?.find((s) => !s.done);
+        if (protector && step && ltp >= step.price) {
+          await this.bookPart(userId, accountId, pos, protector, step, ltp, result);
+          continue;
+        }
+
+        if (protector?.trailPct) {
+          const followed = round2(ltp * (1 - protector.trailPct / 100));
+          if (followed > (sl ?? 0)) {
+            await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss: followed } });
+            result.updatedStops.push({ symbol: pos.symbol, oldSl: sl ?? 0, newSl: followed, stage: 'FOLLOWING_PRICE' });
+          }
           continue;
         }
 
@@ -956,13 +1921,34 @@ export class PaperTradingService {
    * Server-side stop/target watch for every account holding a protected position, so exits do not depend on
    * a browser tab staying open. Called by PaperExitMonitor; does nothing while the market is closed.
    */
+  private async bookPart(
+    userId: string,
+    accountId: string,
+    pos: PaperPositionDto,
+    protector: PaperOrderDocument,
+    step: NonNullable<PaperOrderDocument['booking']>[number],
+    ltp: number,
+    result: ExitEvaluation,
+  ): Promise<void> {
+    const quantity = Math.min(step.quantity, pos.quantity);
+    // A step without a quantity only moves the stop.
+    if (quantity > 0) {
+      const order = await this.closePosition(userId, accountId, pos.symbol, `part-${Date.now()}`, 'AI_TARGET_BOOKED', quantity);
+      result.closed.push({ symbol: pos.symbol, reason: 'AI_TARGET_BOOKED', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+    }
+    const stopLoss = Math.max(protector.stopLoss ?? 0, Math.min(step.stop, ltp));
+    const booking = protector.booking!.map((s) => ({ price: s.price, quantity: s.quantity, stop: s.stop, done: s.done || s.price === step.price }));
+    await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss, booking } });
+    result.updatedStops.push({ symbol: pos.symbol, oldSl: protector.stopLoss ?? 0, newSl: stopLoss, stage: 'BREAKEVEN_LOCKED' });
+  }
+
   async sweepProtectiveExits(): Promise<void> {
     if (!getNseMarketSession().open) return;
     const accountIds = await this.orderModel.distinct('accountId', {
       side: SetupDirection.BUY,
       status: 'FILLED',
       // Option and future holders are included even without a stop, so expiry is always settled.
-      $or: [{ stopLoss: { $gt: 0 } }, { targetPrice: { $gt: 0 } }, { symbol: /-(CE|PE|FUT)$/ }],
+      $or: [{ stopLoss: { $gt: 0 } }, { targetPrice: { $gt: 0 } }, { symbol: /-(CE|PE|FUT)$/ }, { product: 'MIS' }],
     });
     for (const id of accountIds) {
       const account = await this.accountModel.findById(id);
@@ -1002,6 +1988,17 @@ export class PaperTradingService {
     return { verdict, short };
   }
 
+  /** One cycle for every portfolio that asked for server auto-trade. The setups are rescanned once. */
+  async sweepAutoTrades(open = getNseMarketSession().open): Promise<void> {
+    if (!open) return;
+    const accounts = await this.accountModel.find({ autoTrade: true, deletedAt: null });
+    for (const [index, account] of accounts.entries()) {
+      await this.runAiAutoTradeCycle(account.userId.toString(), account._id.toString(), { refreshScan: index === 0, maxEntriesPerCycle: 2 }).catch(
+        (err) => this.logger.warn(`auto-trade failed for account ${account._id}: ${(err as Error).message}`),
+      );
+    }
+  }
+
   /**
    * Autonomous AI Paper Trading Cycle:
    * 1) Enforces NSE market hours (Mon-Fri 09:15-15:30 IST, non-holiday)
@@ -1020,7 +2017,7 @@ export class PaperTradingService {
     return this.singleFlight(this.runningCycles, accountId, async () => {
       const result = await this.runCycle(userId, accountId, options);
       for (const entry of result.entered) {
-        void this.messaging?.notify(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, ${entry.targetPrice ? `target ₹${entry.targetPrice}` : 'exit by strategy rule'}`);
+        this.alert(userId, 'Paper auto-trade entry', `${entry.symbol} qty ${entry.quantity} at ₹${entry.fillPrice}, SL ₹${entry.stopLoss}, ${entry.targetPrice ? `target ₹${entry.targetPrice}` : 'exit by strategy rule'}`, 'TRADES');
       }
       return result;
     });
@@ -1091,6 +2088,15 @@ export class PaperTradingService {
         continue;
       }
 
+      const priceWait = (await this.getOwnedAccount(userId, accountId)).priceWait ?? 'OFF';
+      if (priceWait !== 'OFF') {
+        const known = await this.waits?.findOne({ accountId: new Types.ObjectId(accountId), clientOrderId: `auto-${setup.id}` });
+        if (known) {
+          skip(known.status === 'WAITING' ? `Waiting for ₹${known.entry}` : 'Its wait has ended');
+          continue;
+        }
+      }
+
       const now = new Date();
       const daily = await this.marketData.getCandles(sym, '1d', new Date(now.getTime() - 400 * 86_400_000), now).catch(() => null);
       const adx = trendStrength(daily, now);
@@ -1120,12 +2126,40 @@ export class PaperTradingService {
         sizing: account.autoSizing ?? 'BALANCE',
       });
       if (!plan.ok) {
+        const entry = round2((setup.entryZone.min + setup.entryZone.max) / 2);
+        const outside = ltp < setup.entryZone.min || ltp > setup.entryZone.max;
+        const readyAtEntry =
+          priceWait !== 'OFF' &&
+          outside &&
+          ltp > setup.stopLoss &&
+          planEntry({
+            ltp: entry,
+            setup,
+            equity: account.cashBalance + invested,
+            availableCash: account.cashBalance - (account.reservedCash ?? 0),
+            riskPercent: riskSettings.riskPerTradePercent || 1,
+            sizing: account.autoSizing ?? 'BALANCE',
+          }).ok;
+        if (readyAtEntry && this.waits) {
+          await this.waits.create({
+            userId: account.userId,
+            accountId: account._id,
+            clientOrderId: `auto-${setup.id}`,
+            symbol: sym,
+            setup,
+            entry,
+            fromAbove: ltp > entry,
+            adx,
+          });
+          skip(`Waiting for ₹${entry}`);
+          continue;
+        }
         skip(plan.reason);
         continue;
       }
 
       try {
-        const order = await this.submitOrder(userId, {
+        const order = await this.autoBuy(userId, {
           accountId,
           symbol: sym,
           side: SetupDirection.BUY,
@@ -1185,7 +2219,7 @@ export class PaperTradingService {
         continue;
       }
       try {
-        const order = await this.submitOrder(userId, {
+        const order = await this.autoBuy(userId, {
           accountId,
           symbol: sym,
           side: SetupDirection.BUY,
@@ -1310,7 +2344,7 @@ export class PaperTradingService {
         }
 
         try {
-          const order = await this.submitOrder(userId, {
+          const order = await this.autoBuy(userId, {
             accountId,
             symbol,
             side: SetupDirection.BUY,
@@ -1375,17 +2409,25 @@ export class PaperTradingService {
     const ids = orders.map((o) => setupIdOf(o.clientOrderId)).filter((id): id is string => Boolean(id && Types.ObjectId.isValid(id)));
     const setups = ids.length && this.setupModel ? await this.setupModel.find({ _id: { $in: ids } }, { strategyType: 1 }) : [];
     const strategies = new Map(setups.map((s) => [String(s._id), s.strategyType]));
+    // A waiting limit order trades later than it was placed, so fills are ordered by when they traded.
+    const tradedAt = (o: PaperOrderDocument) => o.filledAt ?? (o as unknown as { createdAt: Date }).createdAt;
     return summarisePerformance(
-      orders.map((o) => ({
+      [...orders].sort((a, b) => tradedAt(a).getTime() - tradedAt(b).getTime()).map((o) => ({
         symbol: o.symbol,
         side: o.side === SetupDirection.BUY ? 'BUY' : 'SELL',
         quantity: o.quantity,
         price: o.fillPrice ?? o.requestedPrice,
         charges: o.charges,
-        filledAt: ((o as unknown as { updatedAt?: Date }).updatedAt ?? o.createdAt).toISOString(),
+        filledAt: tradedAt(o).toISOString(),
         exitReason: o.exitReason,
+        stopLoss: o.stopLoss,
+        initialStop: o.initialStop,
+        targetPrice: o.targetPrice,
         origin: o.clientOrderId?.startsWith('auto-') ? 'AUTO' : 'MANUAL',
-        strategy: LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ?? strategies.get(setupIdOf(o.clientOrderId) ?? ''),
+        strategy:
+          deskOf(o.clientOrderId) ??
+          LAB_STRATEGIES.find((s) => s.id === o.labStrategy)?.name ??
+          strategies.get(setupIdOf(o.clientOrderId) ?? ''),
       })),
       account.initialBalance,
     );
@@ -1418,12 +2460,17 @@ export class PaperTradingService {
     const orders = await this.orderModel
       .find({ accountId, status: 'FILLED' }, null, { session })
       .sort({ createdAt: 1 });
+    // A limit order trades when it fills, which can be after orders placed later than it.
+    const tradedAt = (o: PaperOrderDocument) => (o.filledAt ?? (o as unknown as { createdAt?: Date }).createdAt)?.getTime() ?? 0;
+    orders.sort((a, b) => tradedAt(a) - tradedAt(b));
 
-    const map = new Map<string, { qty: number; totalCost: number; realizedPnl: number }>();
+    const map = new Map<string, { qty: number; totalCost: number; realizedPnl: number; product?: 'NRML' | 'MIS' }>();
     for (const o of orders) {
       const pos = map.get(o.symbol) ?? { qty: 0, totalCost: 0, realizedPnl: 0 };
       const price = o.fillPrice ?? o.requestedPrice;
       if (o.side === SetupDirection.BUY) {
+        // Buys of one symbol merge into one position; the latest buy names its product.
+        pos.product = o.product ?? pos.product;
         pos.qty += o.quantity;
         pos.totalCost = round2(pos.totalCost + price * o.quantity);
       } else {
@@ -1442,6 +2489,7 @@ export class PaperTradingService {
         quantity: p.qty,
         averagePrice: p.qty !== 0 ? round2(p.totalCost / Math.abs(p.qty)) : 0,
         realizedPnl: p.realizedPnl,
+        product: p.product,
       }));
   }
 }

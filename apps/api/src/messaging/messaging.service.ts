@@ -3,6 +3,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableEx
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { ChannelStatusDto } from '@atp/types';
+import { AlertCategory, Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import { UserChannel, UserChannelDocument } from '../database/schemas/user-channel.schema';
 import { UserPreference, UserPreferenceDocument } from '../database/schemas/user-preference.schema';
 import { sendExpoPush } from './expo-push';
@@ -25,6 +26,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @InjectModel(UserChannel.name) private readonly channels: Model<UserChannelDocument>,
     @InjectModel(UserPreference.name) private readonly preferences: Model<UserPreferenceDocument>,
+    @InjectModel(Notification.name) private readonly notifications: Model<NotificationDocument>,
   ) {}
 
   onModuleInit(): void {
@@ -90,13 +92,23 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
     return this.status(userId);
   }
 
+  /** Goes the way a real alert does, so the user can see which channels reach them. */
+  async testAlert(userId: string): Promise<ChannelStatusDto> {
+    const title = 'Test alert';
+    const message = 'If you can read this, alerts are reaching you here.';
+    await this.notifications.create({ userId: new Types.ObjectId(userId), title, message, read: false });
+    await this.notify(userId, title, message);
+    return this.status(userId);
+  }
+
   /** Never throws: a delivery problem must not break the trade or alert that caused it. */
-  async notify(userId: string, title: string, body: string): Promise<void> {
+  async notify(userId: string, title: string, body: string, category?: AlertCategory): Promise<void> {
     try {
       const channel = await this.channels.findOne({ userId: new Types.ObjectId(userId) });
       if (!channel) return;
       const preference = await this.preferences.findOne({ userId: new Types.ObjectId(userId) });
       if (preference?.notificationsEnabled === false) return;
+      if (category && preference?.mutedAlerts?.includes(category)) return;
       if (inQuietHours(new Date(), preference?.quietHoursStart, preference?.quietHoursEnd)) return;
 
       const sends: Array<Promise<unknown>> = [];

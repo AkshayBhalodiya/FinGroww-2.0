@@ -39,10 +39,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { InstrumentItem, MarketOverviewData, PaperAccountDto, PaperOrderDto } from '@atp/types';
+import { InstrumentItem, MarketOverviewData, PaperAccountDto } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { apiClient } from '../lib/api';
+import { playChime } from '../lib/chime';
 import { PwaInstall } from './PwaInstall';
+import { ActivityPanel } from './ActivityPanel';
 
 interface LiveMarketContextValue {
   overview: MarketOverviewData | null;
@@ -53,6 +55,14 @@ const LiveMarketContext = createContext<LiveMarketContextValue>({
   overview: null,
   connected: false,
 });
+
+/** A system pop-up for a hidden tab. With web push on, the service worker already shows one. */
+async function popUp(items: Array<{ title: string; message: string }>): Promise<void> {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const registration = await navigator.serviceWorker?.getRegistration();
+  if (await registration?.pushManager?.getSubscription()) return;
+  for (const n of items.slice(0, 3)) new Notification(n.title, { body: n.message });
+}
 
 export function useLiveMarket(): LiveMarketContextValue {
   return useContext(LiveMarketContext);
@@ -89,6 +99,7 @@ const navGroups = [
     label: 'Practice & Track',
     items: [
       { href: '/paper-trading', label: 'Paper Trading', icon: Wallet },
+      { href: '/holdings', label: 'Holdings', icon: Briefcase },
       { href: '/portfolios', label: 'Portfolios', icon: PieChart },
       { href: '/orders', label: 'Orders (OCO)', icon: Briefcase },
       { href: '/performance', label: 'Performance', icon: BarChart3 },
@@ -124,6 +135,14 @@ const moreToolItems = [
   { href: '/admin', label: 'Admin & Flags', icon: ShieldCheck },
 ];
 
+const accountItems: Array<[string, string]> = [
+  ['/account', 'My profile & 2FA'],
+  ['/settings', 'Settings'],
+  ['/portfolios', 'Portfolios'],
+  ['/alerts', 'Alerts'],
+  ['/brokers', 'Broker account'],
+];
+
 const bottomTabs = [
   { href: '/', label: 'Home', icon: Activity },
   { href: '/trade-desk', label: 'Signals', icon: Zap },
@@ -141,16 +160,60 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchResults, setSearchResults] = useState<InstrumentItem[]>([]);
   const [alertToast, setAlertToast] = useState<string | null>(null);
   const [showMoreTools, setShowMoreTools] = useState(() => moreToolItems.some((item) => item.href === pathname));
+  const [accountsVersion, setAccountsVersion] = useState(0);
   const [paperAccounts, setPaperAccounts] = useState<PaperAccountDto[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string>('');
   const [activityOpen, setActivityOpen] = useState(false);
-  const [recentActivity, setRecentActivity] = useState<PaperOrderDto[]>([]);
+  const [unread, setUnread] = useState(0);
+  const [accountOpen, setAccountOpen] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
 
+  // Chime when a notification arrives that was not there on the previous check.
+  useEffect(() => {
+    let seen: Set<string> | null = null;
+    const check = async () => {
+      if (!window.localStorage.getItem('atp_access_token')) return;
+      try {
+        const { data } = await apiClient.listNotifications();
+        setUnread(data.filter((n) => !n.read).length);
+        const fresh = seen === null ? [] : data.filter((n) => !seen!.has(n.id));
+        seen = new Set(data.map((n) => n.id));
+        if (!fresh.length) return;
+        if ((await apiClient.getPreferences()).data.soundEnabled) playChime();
+        await popUp(fresh);
+      } catch {
+        // Offline or signed out: try again on the next tick.
+      }
+    };
+    const run = () => void check();
+    run();
+    const timer = setInterval(run, 60_000);
+    window.addEventListener('atp:notifications-changed', run);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('atp:notifications-changed', run);
+    };
+  }, []);
+
   useEffect(() => {
     setMenuOpen(false);
+    setAccountOpen(false);
+    setActivityOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest('.account-menu')) setAccountOpen(false);
+    };
+    window.addEventListener('keydown', close);
+    window.addEventListener('pointerdown', close);
+    return () => {
+      window.removeEventListener('keydown', close);
+      window.removeEventListener('pointerdown', close);
+    };
+  }, [accountOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -172,12 +235,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         const saved = window.localStorage.getItem('atp_active_paper_account');
         const chosen = res.data.find((a) => a.id === saved)?.id ?? res.data[0]?.id ?? '';
         setActiveAccountId(chosen);
-        if (chosen) {
-          void apiClient.listPaperOrders(chosen).then((o) => setRecentActivity(o.data.slice(0, 15))).catch(() => {});
-        }
       })
       .catch(() => {});
-  }, [pathname]);
+  }, [pathname, accountsVersion]);
+
+  // A page that creates, renames or switches portfolios fires this so the header follows.
+  useEffect(() => {
+    const bump = () => setAccountsVersion((v) => v + 1);
+    window.addEventListener('atp:accounts-changed', bump);
+    return () => window.removeEventListener('atp:accounts-changed', bump);
+  }, []);
 
   useEffect(() => {
     const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
@@ -444,6 +511,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 />
                 <input
                   className="search-input"
+                  type="search"
+                  name="symbol-search"
+                  autoComplete="off"
                   aria-label="Search symbol"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
@@ -537,7 +607,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   value={activeAccountId}
                   onChange={(e) => {
                     setActiveAccountId(e.target.value);
-                    window.localStorage.setItem('atp_active_paper_account', e.target.value);
+                    window.localStorage.setItem('atp_active_paper_account', e.target.value); window.dispatchEvent(new Event('atp:accounts-changed'));
                   }}
                   style={{
                     height: 30,
@@ -557,7 +627,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               <button
                 type="button"
-                onClick={() => setActivityOpen((v) => !v)}
+                onClick={() => {
+                  setAccountOpen(false);
+                  setActivityOpen((v) => !v);
+                }}
                 style={{
                   height: 30,
                   padding: '0 10px',
@@ -569,13 +642,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   whiteSpace: 'nowrap',
                 }}
               >
-                Activity ({recentActivity.length})
+                Activity
               </button>
 
               <Link
                 href="/alerts"
-                aria-label="Alerts & notifications"
+                aria-label={unread ? `Alerts & notifications, ${unread} unread` : 'Alerts & notifications'}
                 style={{
+                  position: 'relative',
                   width: 30,
                   height: 30,
                   borderRadius: 6,
@@ -588,25 +662,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 }}
               >
                 <Bell size={14} strokeWidth={1.5} />
+                {unread > 0 && <span className="bell-badge tabular-nums">{unread > 99 ? '99+' : unread}</span>}
               </Link>
 
-              <Link
-                href="/account"
-                aria-label="Account & 2FA"
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 6,
-                  border: '1px solid var(--border-subtle)',
-                  backgroundColor: 'var(--bg-surface)',
-                  color: 'var(--text-secondary)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <UserCog size={14} strokeWidth={1.5} />
-              </Link>
+              <div className="account-menu" style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  aria-expanded={accountOpen}
+                  onClick={() => {
+                    setActivityOpen(false);
+                    setAccountOpen((v) => !v);
+                  }}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 6,
+                    border: '1px solid var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-secondary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <UserCog size={14} strokeWidth={1.5} />
+                </button>
+                {accountOpen && (
+                  <div className="account-list">
+                    {accountItems.map(([href, label]) => (
+                      <Link key={href} href={href} className="nav-item" onClick={() => setAccountOpen(false)}>
+                        {label}
+                      </Link>
+                    ))}
+                    {signedIn ? (
+                      <button type="button" className="nav-item" onClick={onSignOut}>Sign out</button>
+                    ) : (
+                      <Link href="/login" className="nav-item">Sign in</Link>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', flexShrink: 0 }}>
                 <span
@@ -646,41 +742,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {children}
           </main>
 
-          {activityOpen && (
-            <div
-              style={{
-                position: 'fixed',
-                top: 56,
-                right: 16,
-                width: 340,
-                maxHeight: '70vh',
-                overflowY: 'auto',
-                zIndex: 60,
-                padding: 16,
-                borderRadius: 12,
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-strong)',
-                display: 'grid',
-                gap: 8,
-              }}
-              className="tabular-nums"
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 500, fontSize: '0.875rem' }}>Live Activity Log</span>
-                <button type="button" onClick={() => setActivityOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Close</button>
-              </div>
-              {recentActivity.length === 0 ? (
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No recent paper activity.</div>
-              ) : (
-                recentActivity.map((o) => (
-                  <div key={o.id} style={{ padding: 8, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.75rem', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                    <span><strong>{o.symbol}</strong> · {o.side} x{o.quantity}</span>
-                    <span style={{ color: o.status === 'FILLED' ? 'var(--bullish)' : 'var(--text-secondary)' }}>{o.status}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
+          {activityOpen && <ActivityPanel onClose={() => setActivityOpen(false)} />}
         </div>
 
         <nav className="bottom-nav" aria-label="Main">

@@ -16,7 +16,7 @@ import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { BarList, SplitBar } from '../../components/ui/Charts';
 import { useLiveMarket } from '../../components/AppShell';
-import { apiClient } from '../../lib/api';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
 import { PaperPerformance } from '../../components/PaperPerformance';
 import { ClosedTrades, HoldingCard, HoldingView } from '../../components/paper/TradeViews';
 import { TodayCard } from '../../components/paper/TodayCard';
@@ -58,7 +58,22 @@ export default function PaperTradingPage() {
   const [showNewAccount, setShowNewAccount] = useState(false);
   const [newAccName, setNewAccName] = useState('Intraday Desk');
   const [newAccCapital, setNewAccCapital] = useState('100000');
+  // The amount saved in Settings, when there is one, is what the form starts with.
+  useEffect(() => {
+    apiClient
+      .getPreferences()
+      .then((r) => {
+        const saved = r.data.startingCash;
+        if (saved) setNewAccCapital((current) => (current === '100000' ? String(saved) : current));
+      })
+      .catch(() => {});
+  }, []);
+  const [afterHours, setAfterHours] = useState(false);
+  useEffect(() => {
+    apiClient.getPreferences().then(({ data }) => setAfterHours(data.afterHoursOrders ?? false), () => undefined);
+  }, []);
   const [marketStatus, setMarketStatus] = useState<{ open: boolean; sessionLabel: string; reason: string; istDate: string; istTime: string } | null>(null);
+  const marketClosed = marketStatus !== null && !marketStatus.open;
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -260,7 +275,7 @@ export default function PaperTradingPage() {
     };
   }, [account?.id, loadAccountData]);
 
-  async function onCreateAccount(name = 'Virtual Desk', balance = 100000) {
+  async function onCreateAccount(name = 'Virtual Desk', balance?: number) {
     setWorking(true);
     setError(null);
     try {
@@ -300,7 +315,7 @@ export default function PaperTradingPage() {
       const requestId = pendingOrderRequest.current.clientOrderId;
       const parsedSl = stopLoss.trim() ? Number(stopLoss) : undefined;
       const parsedTarget = targetPrice.trim() ? Number(targetPrice) : undefined;
-      await apiClient.submitPaperOrder({
+      await submitOrderWithConfirm({
         accountId: account.id,
         symbol: symbol.trim().toUpperCase(),
         side,
@@ -656,7 +671,7 @@ export default function PaperTradingPage() {
               </button>
             </div>
           </div>
-          <span style={{ color: 'var(--text-secondary)' }}>{marketStatus.reason}</span>
+          <span style={{ color: 'var(--text-secondary)' }}>{marketStatus.reason}{marketClosed && afterHours ? ' Your own market orders fill at the last price.' : ''}</span>
           {account && (
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', color: 'var(--text-primary)' }}>
               <span style={{ color: 'var(--text-secondary)' }}>Auto-trade buys:</span>
@@ -890,7 +905,7 @@ export default function PaperTradingPage() {
                   <HoldingCard
                     key={position.symbol}
                     h={position}
-                    closeDisabled={working || (marketStatus !== null && !marketStatus.open)}
+                    closeDisabled={working || (marketClosed && !afterHours)}
                     onClose={() => void onClosePosition(position.symbol)}
                   />
                 ))}
@@ -1111,8 +1126,8 @@ export default function PaperTradingPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={working || (marketStatus !== null && !marketStatus.open)}
-                  title={marketStatus && !marketStatus.open ? marketStatus.reason : 'Execute simulated buy at live server price'}
+                  disabled={working || (marketClosed && !(afterHours && orderType === 'MARKET'))}
+                  title={marketClosed && !(afterHours && orderType === 'MARKET') ? marketStatus.reason : marketClosed ? 'Execute simulated buy at the last price' : 'Execute simulated buy at live server price'}
                   style={{
                     height: 36,
                     padding: '0 16px',
@@ -1128,8 +1143,8 @@ export default function PaperTradingPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={working || (marketStatus !== null && !marketStatus.open)}
-                  title={marketStatus && !marketStatus.open ? marketStatus.reason : 'Execute simulated sell at live server price'}
+                  disabled={working || (marketClosed && !(afterHours && orderType === 'MARKET'))}
+                  title={marketClosed && !(afterHours && orderType === 'MARKET') ? marketStatus.reason : marketClosed ? 'Execute simulated sell at the last price' : 'Execute simulated sell at live server price'}
                   onClick={() => void onSubmitOrder(SetupDirection.SELL)}
                   style={{
                     height: 36,
@@ -1238,7 +1253,7 @@ export default function PaperTradingPage() {
                         <td style={{ padding: '8px 12px', color: order.side === SetupDirection.BUY ? 'var(--bullish)' : 'var(--bearish)' }}>
                           {order.side} ({order.orderType})
                         </td>
-                        <td style={{ padding: '8px 12px' }}>{order.quantity}</td>
+                        <td style={{ padding: '8px 12px' }}>{order.requestedQuantity ? `${order.quantity} of ${order.requestedQuantity}` : order.quantity}</td>
                         <td style={{ padding: '8px 12px' }}>
                           ₹{(order.fillPrice ?? order.requestedPrice).toLocaleString('en-IN')}
                         </td>

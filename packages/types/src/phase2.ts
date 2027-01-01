@@ -1,3 +1,4 @@
+import type { MarketCandleDto } from './trading';
 import { DataFreshness, OptionType, SetupDirection } from './trading';
 
 export enum LogicalOperator {
@@ -53,6 +54,8 @@ export interface OptionGreeks {
 
 export interface OptionLegQuote {
   ltp: number;
+  /** Premium change from the previous close; only exchange chains have it. */
+  changePercent?: number;
   bid: number;
   ask: number;
   oi: number;
@@ -420,4 +423,145 @@ export interface HomeSummaryDto {
   freshness: DataFreshness;
   source: string;
   timestamp: string;
+}
+
+export type ComeBackSide = 'CE' | 'PE';
+/** A: cleared the five-day level; B: the previous day's; C: only the opening range. */
+export type ComeBackTier = 'A' | 'B' | 'C';
+
+export interface ComeBackLevels {
+  orbHigh: number;
+  orbLow: number;
+  dayHigh: number;
+  dayLow: number;
+  prevDayHigh: number | null;
+  prevDayLow: number | null;
+  fiveDayHigh: number | null;
+  fiveDayLow: number | null;
+}
+
+export interface ComeBackSignals {
+  orb: { side: ComeBackSide; tier: ComeBackTier } | null;
+  range: { side: ComeBackSide } | null;
+}
+
+export interface ComeBackLogEntry {
+  time: string;
+  close: number;
+  orb: ComeBackSide | null;
+  tier: ComeBackTier | null;
+  range: ComeBackSide | null;
+  sideways: boolean;
+  efficiency: number;
+  barFlips: number;
+}
+
+export interface ComeBackLeg {
+  label: 'ITM1' | 'ATM' | 'OTM1';
+  strike: number;
+  optionType: OptionType;
+  ltp: number;
+  stopLoss: number;
+  target: number;
+}
+
+export interface ComeBackIndexDto {
+  underlying: string;
+  spot: number;
+  pcr: number | null;
+  expiry: string;
+  lotSize: number;
+  minRange: number;
+  /** The contract prices come from the live exchange chain, not a model. */
+  live: boolean;
+  sessionDate: string | null;
+  barTime: string | null;
+  levels: ComeBackLevels | null;
+  signals: ComeBackSignals;
+  efficiency: number;
+  barFlips: number;
+  sideways: boolean;
+  log: ComeBackLogEntry[];
+  legs: Record<ComeBackSide, ComeBackLeg[]>;
+}
+
+export interface ComeBackScanDto {
+  evaluatedAt: string;
+  indices: ComeBackIndexDto[];
+}
+
+export type LongTermZone = 'NEAR_HIGH' | 'PULLBACK' | 'BELOW_AVERAGE';
+
+/** Measured from daily prices only; no company fundamentals. Percentages are in percent. */
+export interface LongTermMetrics {
+  lastPrice: number;
+  return1y: number;
+  /** Null with under two years of history. */
+  cagr: number | null;
+  years: number;
+  high52: number;
+  offHigh: number;
+  /** Distance from the 200-day average. */
+  aboveAverage: number;
+  volatility: number;
+  maxDrawdown: number;
+  /** 0-100: trend, growth, steadiness and drawdown, 25 each. */
+  score: number;
+  parts: { trend: number; growth: number; steadiness: number; drawdown: number };
+  zone: LongTermZone;
+}
+
+export interface LongTermPickDto extends LongTermMetrics {
+  symbol: string;
+  name: string;
+  sector: string;
+  nifty50: boolean;
+  /** Null when the index lists could not be read. */
+  capBand: CapBand | null;
+}
+
+export type CapBand = 'LARGE' | 'MID' | 'SMALL';
+
+export interface LongTermPicksDto {
+  asOf: string;
+  source: string;
+  label?: string;
+  picks: LongTermPickDto[];
+  /** Stocks left out for short or suspect history. */
+  skipped: number;
+}
+
+/** A stock that ranked in the top ten at one day's close. */
+export interface LongTermRecordDto {
+  /** IST trading date, YYYY-MM-DD. */
+  day: string;
+  symbol: string;
+  name: string;
+  score: number;
+  price: number;
+  /** Null when the stock has no price in the latest scan. */
+  priceNow: number | null;
+  changePercent: number | null;
+}
+
+export interface OptionMoverDto {
+  /** Paper contract symbol, e.g. NIFTY-20270105-25250-CE. */
+  symbol: string;
+  underlying: string;
+  lastPrice: number;
+  changePercent: number;
+}
+
+/** Today's premium of one option contract, built from the prices NSE samples every few seconds. */
+export interface OptionChartDto {
+  symbol: string;
+  underlying: string;
+  previousClose: number | null;
+  candles: MarketCandleDto[];
+  source: string;
+}
+
+export interface OptionMoversDto {
+  gainers: OptionMoverDto[];
+  losers: OptionMoverDto[];
 }

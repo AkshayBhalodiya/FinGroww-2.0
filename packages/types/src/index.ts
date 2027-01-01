@@ -149,7 +149,33 @@ export interface PaperPerformanceGroupDto extends PaperPerformanceSummaryDto {
   key: string;
 }
 
+/** One exit of a paper position, with its share of the entry that it closed. */
+export interface PaperClosedTradeDto {
+  symbol: string;
+  instrument: string;
+  origin: string;
+  strategy: string;
+  exit: string;
+  quantity: number;
+  entryPrice: number;
+  exitPrice: number;
+  /** Cash the closed quantity tied up: margin for a future, full cost otherwise. */
+  invested: number;
+  charges: number;
+  grossPnl: number;
+  netPnl: number;
+  openedAt: string;
+  closedAt: string;
+  /** Protection set on the last buy of the position this sell reduced. */
+  stopLoss?: number;
+  targetPrice?: number;
+  /** Net result over the money the stops given at entry put at risk; absent without such a stop. */
+  rMultiple?: number;
+}
+
 export interface PaperPerformanceDto {
+  /** Closed trades, oldest first. */
+  trades: PaperClosedTradeDto[];
   label: 'SIMULATED';
   overall: PaperPerformanceSummaryDto;
   maxDrawdown: number;
@@ -161,6 +187,7 @@ export interface PaperPerformanceDto {
   byExit: PaperPerformanceGroupDto[];
 }
 export * from './indicators';
+export * from './chart-drawings';
 
 export interface BriefingDto {
   date: string;

@@ -22,6 +22,7 @@ export enum DataFreshness {
 
 export enum CandleInterval {
   M1 = '1m',
+  M3 = '3m',
   M5 = '5m',
   M15 = '15m',
   H1 = '1h',
@@ -93,6 +94,23 @@ export interface UserPreferencesDto {
   preferredIndices: string[];
   experienceLevel: string;
   notificationsEnabled: boolean;
+  defaultProduct: 'NRML' | 'MIS';
+  confirmBeforeOrder: boolean;
+  soundEnabled: boolean;
+  /** Your own market orders fill at the last price while NSE is closed. */
+  afterHoursOrders: boolean;
+  /** Largest value of one paper buy; unset has no limit. */
+  maxOrderValue?: number | null;
+  /** IST time, HH:MM from 09:30 to 15:20, for the intraday square-off; unset means 15:20. */
+  intradaySquareOff?: string | null;
+  mutedAlerts: string[];
+  /** null or absent: the built-in rate applies. */
+  brokeragePerOrder?: number | null;
+  slippagePct?: number | null;
+  dpCharge?: number | null;
+  volumeSharePct?: number | null;
+  intradayBrokerage?: number | null;
+  startingCash?: number | null;
   quietHoursStart?: string;
   quietHoursEnd?: string;
 }
@@ -272,6 +290,10 @@ export interface RiskSettings {
   dailyLossLimit: number;
   weeklyLossLimit: number;
   maxOpenPositions: number;
+  /** No new auto-trade buys while true. */
+  autoPaused?: boolean;
+  /** Cap on money auto-trade has invested per paper portfolio; 0 means none. */
+  autoCapital?: number;
 }
 
 export interface PositionSizeRequest {
@@ -386,4 +408,41 @@ export interface JournalSummary {
   winRatePercent: number;
   totalNetPnl: number;
   assumptionsNote: string;
+}
+
+export interface LiveSafetySettingsDto {
+  killSwitch: boolean;
+  maxOrderValue: number;
+  maxOrdersPerDay: number;
+  dailyLossLimit: number;
+}
+
+export interface LiveCheckDto {
+  id: 'SERVER' | 'BROKER' | 'KILL_SWITCH' | 'SENDING';
+  label: string;
+  ok: boolean;
+  detail?: string;
+}
+
+export interface LiveOrderCheckDto {
+  estimatedValue: number | null;
+  /** The day's profit or loss in Upstox; null when not connected or not readable. */
+  todayPnl: number | null;
+  /** Why the order is refused. */
+  reasons: string[];
+  /** Checks that were not run. */
+  notes: string[];
+}
+
+export interface LiveStatusDto {
+  settings: LiveSafetySettingsDto;
+  checks: LiveCheckDto[];
+  ready: boolean;
+}
+
+export interface ActivityItemDto {
+  at: string;
+  group: 'RADAR' | 'TIPS' | 'ORDERS';
+  title: string;
+  detail: string;
 }

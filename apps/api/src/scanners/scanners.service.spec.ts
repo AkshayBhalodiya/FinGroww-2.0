@@ -125,4 +125,27 @@ describe('ScannersService custom scanner rows', () => {
     expect(rows).toHaveLength(UNIVERSE.length);
     expect(rows[0]).toEqual({ symbol: UNIVERSE[0], lastPrice: 129, changePercent: 0.78, rsi14: 100, volumeRatio: 2 });
   });
+
+  it('ranks long-term picks by score, skips thin history and reuses the result for an hour', async () => {
+    const series = (growth: number, length = 756) =>
+      Array.from({ length }, (_, i) => {
+        const close = 100 * growth ** i;
+        return { time: new Date(Date.UTC(2023, 0, 1) + i * 1.45 * 86_400_000), open: close, high: close, low: close, close, volume: 1000 };
+      });
+    const daily = {
+      getDailyBars: jest.fn(async (symbol: string) => ({
+        bars: symbol === UNIVERSE[0] ? series(0.999) : symbol === UNIVERSE[1] ? series(1.0007) : series(1, 100),
+        source: 'YAHOO_DEV',
+        label: 'DEVELOPMENT',
+      })),
+    };
+    const service = new ScannersService({} as never, {} as never, daily as never);
+
+    const first = await service.longTermPicks();
+    await service.longTermPicks();
+
+    expect(first.picks.map((p) => p.symbol)).toEqual([UNIVERSE[1], UNIVERSE[0]]);
+    expect(first.skipped).toBe(UNIVERSE.length - 2);
+    expect(daily.getDailyBars).toHaveBeenCalledTimes(UNIVERSE.length);
+  });
 });

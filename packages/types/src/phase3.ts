@@ -6,6 +6,16 @@ export interface PaperAccountDto {
   /** What the auto-trade loop may buy. */
   autoInstruments?: PaperInstrument[];
   autoSizing?: 'BALANCE' | 'RISK';
+  /** Auto-trade runs from the server. */
+  autoTrade?: boolean;
+  /** Auto buys wait for approval. */
+  approvalRequired?: boolean;
+  /** Watch a setup that fails only on price. */
+  priceWait?: PriceWaitMode;
+  /** Percent either side of the entry, for RANGE. */
+  priceWaitBand?: number;
+  indexDesk?: IndexDeskSettings;
+  comeBackDesk?: ComeBackDeskSettings;
   id: string;
   name: string;
   initialBalance: number;
@@ -37,6 +47,11 @@ export interface PaperOrderDto {
   requestedPrice: number;
   fillPrice?: number;
   slippage: number;
+  /** Set only on a partial fill; quantity is what traded. */
+  requestedQuantity?: number;
+  product?: 'NRML' | 'MIS';
+  /** When a waiting limit order traded. */
+  filledAt?: string;
   charges: number;
   stopLoss?: number;
   targetPrice?: number;
@@ -44,12 +59,17 @@ export interface PaperOrderDto {
   trailingSl?: boolean;
   exitReason?: string;
   why?: PaperEntryReason;
+  /** Where the order came from: a strategy name, 'Pasted tip', 'Auto-trade' or 'Manual'. */
+  source?: string;
   status: 'FILLED' | 'PENDING' | 'CANCELLED' | 'REJECTED' | 'PARTIALLY_FILLED';
+  /** Why the server cancelled it; absent when the owner did. */
+  cancelReason?: string;
   label: 'SIMULATED';
   createdAt: string;
 }
 
 export interface PaperPositionDto {
+  product?: 'NRML' | 'MIS';
   symbol: string;
   quantity: number;
   averagePrice: number;
@@ -160,4 +180,131 @@ export interface AutoTradeResult {
   exits: { checked: number; updatedStops: number; closed: number };
   entered: Array<{ symbol: string; quantity: number; fillPrice: number; stopLoss: number; targetPrice: number; score: number }>;
   skipped: Array<{ symbol: string; reason: string }>;
+}
+
+/** The breakout desk's own switches. Zero means no limit for capitalCap and dailyLossLimit. */
+export interface ComeBackDeskSettings {
+  /** MANUAL: the owner places each buy. ASK: each leg waits for approval. AUTO: bought at once. */
+  mode: 'MANUAL' | 'ASK' | 'AUTO';
+  /** Shared equally between the three legs of a signal. */
+  budget: number;
+  capitalCap: number;
+  maxSignalsPerDay: number;
+  /** No more automatic buying once today's closed desk trades have lost this much. */
+  dailyLossLimit: number;
+  /** When a leg is sold at its target, the stop of the others in profit moves up to their buy price. */
+  moveToCost: boolean;
+  indices: string[];
+}
+
+export interface LiveHoldingDto {
+  symbol: string;
+  exchange: string;
+  kind: 'HOLDING' | 'POSITION';
+  quantity: number;
+  /** Bought but not yet delivered; Upstox does not say whether `quantity` includes it. */
+  t1Quantity: number;
+  averagePrice: number | null;
+  lastPrice: number | null;
+  pnl: number | null;
+}
+
+export interface LiveHoldingsDto {
+  connected: boolean;
+  /** Null when not connected or Upstox could not be read. */
+  holdings: LiveHoldingDto[] | null;
+}
+
+export interface UpstoxStatusDto {
+  /** The app keys, redirect address and owner are set on the server. */
+  configured: boolean;
+  /** This user is the owner who may connect. */
+  allowed: boolean;
+  connected: boolean;
+  expiresAt: string | null;
+}
+
+/** True when a chain's prices came from an exchange or broker feed, not a model. */
+export function isLiveChain(source: string | undefined): boolean {
+  return source === 'NSE_LIVE_OPTION_CHAIN' || source === 'UPSTOX_LIVE_OPTION_CHAIN';
+}
+
+export interface SentimentFactorDto {
+  key: 'average' | 'ema' | 'day' | 'pcr' | 'breadth';
+  weight: number;
+  /** The reading itself: a percentage, except the PCR ratio. Null when not known. */
+  value: number | null;
+  /** Between -weight and +weight. */
+  score: number | null;
+}
+
+export interface SentimentIndexDto {
+  underlying: string;
+  score: number;
+  label: string;
+  factors: SentimentFactorDto[];
+  /** The last 5-minute bar read. */
+  barTime: string | null;
+}
+
+export interface SentimentDto {
+  evaluatedAt: string;
+  indices: SentimentIndexDto[];
+}
+
+/** One 5-minute bar of one index as the index option desk saw it. */
+export interface ZthScanRowDto {
+  underlying: string;
+  barTime: string;
+  signal: boolean;
+  reason: string;
+  spot: number;
+  pcr: number | null;
+}
+
+/** The index option desk's own switches. Zero means no limit for capitalCap and lossStop. */
+export interface IndexDeskSettings {
+  /** MANUAL: the owner places each buy. ASK: each one waits for approval. AUTO: bought at once. */
+  mode: 'MANUAL' | 'ASK' | 'AUTO';
+  amountPerTrade: number;
+  capitalCap: number;
+  maxTradesPerDay: number;
+  stopPct: number;
+  targetPct: number;
+  /** Percent of the lots sold a third, and two thirds, of the way to the target. Zero holds them. */
+  t1SellPct: number;
+  t2SellPct: number;
+  indices: string[];
+  /** Stops buying once the desk's closed trades have lost this much. */
+  lossStop: number;
+  /** Which setup modules may buy: SQUEEZE, TRAP (wall reversal), GAMMA (afternoon breakout). */
+  modules: string[];
+  /** Most lots on a contract that expires today. */
+  expiryDayMaxLots: number;
+  /** No automatic buy may leave the portfolio's cash below this. */
+  capitalFloor: number;
+}
+
+export type PriceWaitMode = 'OFF' | 'RANGE' | 'FIXED';
+
+/** A setup waiting for its price. low and high equal entry when the price is fixed. */
+export interface PaperWaitingDto {
+  id: string;
+  symbol: string;
+  entry: number;
+  low: number;
+  high: number;
+  stopLoss: number;
+  target: number;
+  createdAt: string;
+}
+
+export interface PaperProposalDto {
+  id: string;
+  symbol: string;
+  quantity: number;
+  price: number;
+  stopLoss?: number;
+  targetPrice?: number;
+  createdAt: string;
 }

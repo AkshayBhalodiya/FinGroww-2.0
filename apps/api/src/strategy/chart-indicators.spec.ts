@@ -1,4 +1,4 @@
-import { ema, rsi, supertrend, vwap } from '@atp/types';
+import { chartReadings, ema, macd, rsi, supertrend, vwap } from '@atp/types';
 
 const bar = (close: number, extra: Partial<{ high: number; low: number; volume: number; openTime: string }> = {}) => ({
   openTime: '2026-01-05T03:45:00.000Z',
@@ -39,5 +39,56 @@ describe('chart indicators', () => {
     expect(out[17]).toMatchObject({ up: false });
     expect(out[17]!.value).toBeGreaterThan(closes[17]);
     expect(out[8]).toBeNull();
+  });
+});
+
+describe('MACD', () => {
+  it('is flat for a flat series and positive while prices keep rising faster', () => {
+    const flat = macd(Array(40).fill(100));
+    expect([flat.line[39], flat.signal[39], flat.histogram[39]]).toEqual([0, 0, 0]);
+
+    const rising = macd(Array.from({ length: 60 }, (_, i) => 100 + i * i * 0.05));
+    expect(rising.line[59]!).toBeGreaterThan(0);
+    expect(rising.histogram[59]!).toBeGreaterThan(0);
+    expect(rising.line[24]).toBeNull();
+    expect(rising.signal[32]).toBeNull();
+    expect(rising.signal[33]).not.toBeNull();
+  });
+});
+
+describe('chart readings', () => {
+  const series = (closes: number[]) =>
+    closes.map((close, i) => bar(close, { openTime: new Date(Date.UTC(2026, 0, 5, 3, 45) + i * 300_000).toISOString() }));
+  const rising = series(Array.from({ length: 50 }, (_, i) => 100 + i));
+  const falling = series(Array.from({ length: 50 }, (_, i) => 200 - i));
+
+  it('reads a steady rise as bullish, with the stop below and the target above', () => {
+    const read = chartReadings(rising)!;
+
+    expect(read.bias).toBe('BULL');
+    expect(read.readings.map((r) => r.name)).toEqual(['Trend', 'VWAP', 'Structure', 'Momentum']);
+    expect(read.agree).toBe(4);
+    expect(read.stop!).toBeLessThan(149);
+    expect(read.target!).toBeGreaterThan(149);
+  });
+
+  it('mirrors that for a steady fall', () => {
+    const read = chartReadings(falling)!;
+
+    expect(read.bias).toBe('BEAR');
+    expect(read.stop!).toBeGreaterThan(151);
+    expect(read.target!).toBeLessThan(151);
+  });
+
+  it('leaves VWAP out of daily bars and offers no levels when nothing leans', () => {
+    const daily = series(Array(50).fill(100)).map((b, i) => ({ ...b, openTime: new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString() }));
+    const read = chartReadings(daily)!;
+
+    expect(read.readings.map((r) => r.name)).toEqual(['Trend', 'Structure', 'Momentum']);
+    expect(read).toMatchObject({ bias: 'NEUTRAL', score: 0, stop: null, target: null });
+  });
+
+  it('needs 35 bars', () => {
+    expect(chartReadings(rising.slice(0, 34))).toBeNull();
   });
 });

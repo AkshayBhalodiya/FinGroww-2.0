@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowUpRight,
@@ -12,6 +12,8 @@ import {
 import { Card, LoadingState } from '../components/ui/Primitives';
 import { MarketHeatmap } from '../components/ui/MarketHeatmap';
 import { useLiveMarket } from '../components/AppShell';
+import { MarketOverviewData, OptionMoversDto, paperSymbolLabel } from '@atp/types';
+import { apiClient } from '../lib/api';
 import { TelegramBanner } from '../components/TelegramBanner';
 import { HomeSummary } from '../components/HomeSummary';
 import { MorningBriefing } from '../components/MorningBriefing';
@@ -174,75 +176,7 @@ export default function HomePage() {
             })}
           </div>
 
-          <DashboardPortfolioStrip
-            rightColumn={
-              <>
-                <Card title="Top gainers" subtitle={`Advancing · ${overview.freshness}`}>
-                  <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
-                    {overview.gainers.slice(0, 5).map((g) => (
-                      <Link
-                        key={g.symbol}
-                        href={`/markets?symbol=${encodeURIComponent(g.symbol)}`}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          height: 36,
-                          padding: '0 12px',
-                          borderRadius: 8,
-                          backgroundColor: 'var(--bg-elevated)',
-                          color: 'var(--text-primary)',
-                          textDecoration: 'none',
-                          fontSize: '0.8125rem',
-                        }}
-                      >
-                        <span style={{ fontWeight: 500, color: '#60a5fa' }}>{g.symbol}</span>
-                        <span>
-                          ₹{g.lastPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                          <span style={{ color: 'var(--bullish)', fontWeight: 500 }}>
-                            {g.changePercent >= 0 ? '+' : ''}
-                            {g.changePercent.toFixed(2)}%
-                          </span>
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
-                </Card>
-
-                <Card title="Top losers" subtitle={`Declining · ${overview.freshness}`}>
-                  <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
-                    {overview.losers.slice(0, 5).map((l) => (
-                      <Link
-                        key={l.symbol}
-                        href={`/markets?symbol=${encodeURIComponent(l.symbol)}`}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          height: 36,
-                          padding: '0 12px',
-                          borderRadius: 8,
-                          backgroundColor: 'var(--bg-elevated)',
-                          color: 'var(--text-primary)',
-                          textDecoration: 'none',
-                          fontSize: '0.8125rem',
-                        }}
-                      >
-                        <span style={{ fontWeight: 500, color: '#60a5fa' }}>{l.symbol}</span>
-                        <span>
-                          ₹{l.lastPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                          <span style={{ color: 'var(--bearish)', fontWeight: 500 }}>
-                            {l.changePercent >= 0 ? '+' : ''}
-                            {l.changePercent.toFixed(2)}%
-                          </span>
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
-                </Card>
-              </>
-            }
-          />
+          <DashboardPortfolioStrip rightColumn={<Movers overview={overview} />} />
 
           <MorningBriefing />
           <HomeSummary />
@@ -340,5 +274,93 @@ export default function HomePage() {
         </>
       )}
     </div>
+  );
+}
+
+const fmtPrice = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function MoverList({ title, subtitle, rows }: { title: string; subtitle: string; rows: Array<{ key: string; label: string; href: string; price: number; change: number }> }) {
+  return (
+    <Card title={title} subtitle={subtitle}>
+      <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
+        {rows.length === 0 && <div style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>Nothing to show right now.</div>}
+        {rows.map((r) => (
+          <Link
+            key={r.key}
+            href={r.href}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              minHeight: 36,
+              padding: '4px 12px',
+              borderRadius: 8,
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              textDecoration: 'none',
+              fontSize: '0.8125rem',
+            }}
+          >
+            <span style={{ fontWeight: 500, color: '#60a5fa' }}>{r.label}</span>
+            <span style={{ whiteSpace: 'nowrap' }}>
+              ₹{fmtPrice(r.price)}{' '}
+              <span style={{ color: r.change >= 0 ? 'var(--bullish)' : 'var(--bearish)', fontWeight: 500 }}>
+                {r.change >= 0 ? '+' : ''}
+                {r.change.toFixed(2)}%
+              </span>
+            </span>
+          </Link>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+/** Top gainers and losers, for shares or for index option contracts. */
+function Movers({ overview }: { overview: MarketOverviewData }) {
+  const [kind, setKind] = useState<'SHARES' | 'OPTIONS'>('SHARES');
+  const [options, setOptions] = useState<OptionMoversDto | null>(null);
+
+  useEffect(() => {
+    if (kind !== 'OPTIONS') return;
+    const load = () => void apiClient.getOptionMovers().then((res) => setOptions(res.data)).catch(() => setOptions({ gainers: [], losers: [] }));
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => clearInterval(timer);
+  }, [kind]);
+
+  const share = (s: MarketOverviewData['gainers'][number]) => ({ key: s.symbol, label: s.symbol, href: `/markets?symbol=${encodeURIComponent(s.symbol)}`, price: s.lastPrice, change: s.changePercent });
+  const contract = (m: OptionMoversDto['gainers'][number]) => ({ key: m.symbol, label: paperSymbolLabel(m.symbol), href: `/chart/option?contract=${encodeURIComponent(m.symbol)}`, price: m.lastPrice, change: m.changePercent });
+  const gainers = kind === 'SHARES' ? overview.gainers.slice(0, 5).map(share) : (options?.gainers ?? []).map(contract);
+  const losers = kind === 'SHARES' ? overview.losers.slice(0, 5).map(share) : (options?.losers ?? []).map(contract);
+  const note = kind === 'SHARES' ? overview.freshness : options ? 'NIFTY and BANKNIFTY, near the money' : 'Loading';
+
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 8 }}>
+        {([['SHARES', 'Shares'], ['OPTIONS', 'Index options']] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={kind === key}
+            onClick={() => setKind(key)}
+            style={{
+              height: 30,
+              padding: '0 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-subtle)',
+              backgroundColor: kind === key ? 'var(--bg-elevated)' : 'transparent',
+              color: kind === key ? 'var(--text-primary)' : 'var(--text-secondary)',
+              fontSize: '0.75rem',
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <MoverList title="Top gainers" subtitle={note} rows={gainers} />
+      <MoverList title="Top losers" subtitle={note} rows={losers} />
+    </>
   );
 }

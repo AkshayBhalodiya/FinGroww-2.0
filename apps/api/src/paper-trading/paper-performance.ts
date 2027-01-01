@@ -1,4 +1,5 @@
-import type { PaperPerformanceDto, PaperPerformanceGroupDto, PaperPerformanceSummaryDto } from '@atp/types';
+import type { PaperClosedTradeDto, PaperPerformanceDto, PaperPerformanceGroupDto, PaperPerformanceSummaryDto } from '@atp/types';
+import { investedValue } from './derivatives';
 
 /** One filled paper order, oldest first. */
 export interface PerformanceFill {
@@ -11,18 +12,14 @@ export interface PerformanceFill {
   exitReason?: string;
   origin?: 'AUTO' | 'MANUAL';
   strategy?: string;
+  stopLoss?: number;
+  targetPrice?: number;
+  /** Stop given with the order, before any trailing or edit. */
+  initialStop?: number;
 }
 
 /** A sell matched against the average cost of the position it reduced. */
-interface ClosedTrade {
-  netPnl: number;
-  charges: number;
-  closedAt: string;
-  instrument: string;
-  origin: string;
-  strategy: string;
-  exit: string;
-}
+type ClosedTrade = PaperClosedTradeDto;
 
 interface OpenPosition {
   quantity: number;
@@ -30,6 +27,11 @@ interface OpenPosition {
   buyCharges: number;
   origin: string;
   strategy: string;
+  openedAt: string;
+  stopLoss?: number;
+  targetPrice?: number;
+  /** Money the entry stops put at risk; unknown once any buy came without one. */
+  risk?: number;
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -40,6 +42,7 @@ const EXIT_LABELS: Record<string, string> = {
   AI_STOP_LOSS_HIT: 'Stop loss',
   STRATEGY_EXIT: 'Strategy exit',
   EXPIRY_SQUARE_OFF: 'Expiry square-off',
+  INTRADAY_SQUARE_OFF: 'Intraday square-off',
   MANUAL_CLOSE: 'Closed by you',
 };
 
@@ -56,10 +59,16 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
     if (fill.side === 'BUY') {
       const origin = fill.origin === 'AUTO' ? 'Auto-trade' : 'Manual';
       // Adding to a position keeps the label of the order that opened it.
-      const position = held ?? { quantity: 0, cost: 0, buyCharges: 0, origin, strategy: fill.strategy ?? origin };
+      const position = held ?? { quantity: 0, cost: 0, buyCharges: 0, risk: 0, origin, strategy: fill.strategy ?? origin, openedAt: fill.filledAt };
       position.quantity += fill.quantity;
       position.cost += fill.price * fill.quantity;
       position.buyCharges += fill.charges;
+      position.risk =
+        position.risk !== undefined && fill.initialStop && fill.initialStop < fill.price
+          ? position.risk + (fill.price - fill.initialStop) * fill.quantity
+          : undefined;
+      position.stopLoss = fill.stopLoss;
+      position.targetPrice = fill.targetPrice;
       open.set(fill.symbol, position);
       continue;
     }
@@ -69,18 +78,31 @@ function closedTrades(fills: PerformanceFill[]): ClosedTrade[] {
     const cost = held.cost * share;
     const buyCharges = held.buyCharges * share;
     const charges = buyCharges + fill.charges;
+    const entryPrice = cost / quantity;
+    const risk = held.risk === undefined ? undefined : held.risk * share;
     closed.push({
+      symbol: fill.symbol,
+      quantity,
+      entryPrice: round2(entryPrice),
+      exitPrice: fill.price,
+      invested: investedValue(fill.symbol, quantity, entryPrice),
+      grossPnl: round2(fill.price * quantity - cost),
+      openedAt: held.openedAt,
       netPnl: round2(fill.price * quantity - cost - charges),
       charges: round2(charges),
       closedAt: fill.filledAt,
       instrument: instrumentOf(fill.symbol),
       origin: held.origin,
       strategy: held.strategy,
+      stopLoss: held.stopLoss,
+      targetPrice: held.targetPrice,
+      rMultiple: risk ? round2((fill.price * quantity - cost - charges) / risk) : undefined,
       exit: EXIT_LABELS[fill.exitReason ?? ''] ?? 'Sold by you',
     });
     held.quantity -= quantity;
     held.cost -= cost;
     held.buyCharges -= buyCharges;
+    if (held.risk !== undefined && risk !== undefined) held.risk -= risk;
     if (held.quantity <= 0) open.delete(fill.symbol);
   }
   return closed;
@@ -133,6 +155,7 @@ export function summarisePerformance(fills: PerformanceFill[], initialBalance: n
     maxDrawdown,
     maxDrawdownPercent: initialBalance > 0 ? round2((maxDrawdown / initialBalance) * 100) : 0,
     equityCurve,
+    trades,
     byStrategy: groupBy(trades, 'strategy'),
     byOrigin: groupBy(trades, 'origin'),
     byInstrument: groupBy(trades, 'instrument'),

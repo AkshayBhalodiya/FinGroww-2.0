@@ -286,6 +286,55 @@ button:disabled {
   align-items: start;
 }
 
+.header-panel,
+.account-list {
+  z-index: 60;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+}
+
+.header-panel {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.account-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 190px;
+  padding: 6px;
+}
+
+button.nav-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bell-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background-color: var(--bearish);
+  color: #fff;
+  font-size: 0.625rem;
+  line-height: 16px;
+}
+
 .header-tools {
   display: flex;
   align-items: center;

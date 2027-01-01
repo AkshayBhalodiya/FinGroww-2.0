@@ -13,6 +13,7 @@ import { BrokerOrder, BrokerOrderDocument } from '../database/schemas/broker-ord
 import { BrokersService } from '../brokers/brokers.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { LiveSafetyService } from './live-safety.service';
 
 @Injectable()
 export class OrdersService {
@@ -22,6 +23,7 @@ export class OrdersService {
     private readonly configService: ConfigService,
     private readonly auditService: AuditService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly safety?: LiveSafetyService,
   ) {}
 
   isExecutionEnabled(): boolean {
@@ -48,7 +50,7 @@ export class OrdersService {
     };
   }
 
-  async submit(userId: string, dto: SubmitBrokerOrderRequest): Promise<BrokerOrderDto> {
+  async submit(userId: string, dto: SubmitBrokerOrderRequest, email?: string): Promise<BrokerOrderDto> {
     if (!dto.explicitConfirmation) {
       throw new BadRequestException({
         code: 'EXPLICIT_CONFIRMATION_REQUIRED',
@@ -84,6 +86,17 @@ export class OrdersService {
         status: existing.status,
         createdAt: (existing as unknown as { createdAt: Date }).createdAt?.toISOString() ?? new Date().toISOString(),
       };
+    }
+
+    const refused = await this.safety?.refusals(userId, dto, { email });
+    if (refused?.reasons.length) {
+      await this.auditService.record({
+        actorId: userId,
+        action: 'BROKER_ORDER_BLOCKED_BY_LIMIT',
+        targetType: 'BrokerOrder',
+        metadata: { symbol: dto.symbol, quantity: dto.quantity, reasons: refused.reasons },
+      });
+      throw new ForbiddenException({ code: 'LIVE_LIMIT_REFUSED', message: refused.reasons.join('. ') });
     }
 
     const doc = await this.orderModel.create({

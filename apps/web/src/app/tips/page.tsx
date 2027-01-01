@@ -1,319 +1,459 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { OptionType, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
-import { apiClient } from '../../lib/api';
+import { WaitingOrders } from '../../components/WaitingOrders';
+import { apiClient, submitOrderWithConfirm } from '../../lib/api';
+import { ParsedTip, TipActivity, TipLimits, bookAtOf, parseTip, riskBlock, sizeTip, tipScore } from '../../lib/tips';
+import { tradingAccount } from '../../lib/trading-account';
 
-interface TipFeedItem {
+interface InboxItem {
   id: string;
-  channel: 'AI-ZTH' | 'COMEBACK' | 'PASTED';
   text: string;
   createdAt: string;
+  outcome?: string;
 }
 
-const DEFAULT_TIPS: TipFeedItem[] = [
-  { id: 't1', channel: 'AI-ZTH', text: 'BUY NIFTY 25100 CE @ 145 SL 110 T1 190 T2 230', createdAt: 'Today 09:42' },
-  { id: 't2', channel: 'COMEBACK', text: 'BUY RELIANCE @ 1320 SL 1295 T1 1360 T2 1395', createdAt: 'Today 10:15' },
+/** What the tip would trade right now, or why it cannot. */
+type Lookup = { symbol: string; price: number; lotSize: number; held: number; accountId: string; accountName: string; activity: TipActivity } | { problem: string };
+
+const INBOX_KEY = 'atp_tip_history';
+const SETTINGS_KEY = 'atp_tip_settings';
+
+/** How one portfolio acts on a pasted tip. */
+interface TipSettings extends TipLimits {
+  amount: number;
+  trailMode: 'OFF' | 'AUTO' | 'TARGETS' | 'COST' | 'PERCENT';
+  /** How far below the best price the stop follows, when trailMode is PERCENT. */
+  trailPct: number;
+  sizing: 'AMOUNT' | 'FIXED';
+  /** Lots of a contract, or shares, when sizing is FIXED. */
+  fixed: number;
+  requireStop: boolean;
+  /** Percent sold at each target before the last, e.g. "50, 25". */
+  book: string;
+}
+const DEFAULTS: TipSettings = { amount: 25000, trailMode: 'AUTO', trailPct: 10, sizing: 'AMOUNT', fixed: 1, requireStop: false, book: '', maxPrice: 0, abovePct: 0, offPct: 0, maxPerDay: 0, maxOpen: 0, lossStop: 0 };
+
+const TRAIL_MODES: Array<[TipSettings['trailMode'], string, string]> = [
+  ['OFF', "Off: the tip's stop-loss stays", 'The stop-loss stays where the tip put it.'],
+  ['AUTO', 'Automatic as the price rises', 'Moves to cost halfway to the target, then keeps part of the gain.'],
+  ['TARGETS', 'Step up at each target', 'To cost at the 1st target, then to the target before. Market buys only.'],
+  ['COST', 'To cost at the 1st target, then stay', 'Market buys only.'],
+  ['PERCENT', 'Follow the price by a percent', 'Stays that far below the best price seen. Needs a stop-loss to start from.'],
 ];
 
-interface ParsedTip {
-  side: SetupDirection;
-  symbol: string;
-  strike?: number;
-  optionType?: OptionType;
-  entry?: number;
-  stopLoss?: number;
-  targets: number[];
+const LIMIT_FIELDS: Array<[keyof TipLimits, string]> = [
+  ['maxPrice', 'Max entry price (₹)'],
+  ['abovePct', '"Above" tips: pay at most (% over)'],
+  ['offPct', 'Skip if the price is off the tip by (% or more)'],
+  ['maxPerDay', 'Max tip buys a day'],
+  ['maxOpen', 'Max open tip trades'],
+  ['lossStop', 'Pause after losing (₹ in a day)'],
+];
+
+/** A portfolio without settings of its own starts from the ones saved before they were split. */
+function readSettings(accountId: string): TipSettings {
+  try {
+    const saved = localStorage.getItem(`${SETTINGS_KEY}:${accountId}`) ?? localStorage.getItem(SETTINGS_KEY);
+    // Settings saved before there were trailing modes only said whether to trail.
+    const { trail, ...rest } = JSON.parse(saved ?? '{}') as Partial<TipSettings> & { trail?: boolean };
+    return { ...DEFAULTS, ...(trail === false ? { trailMode: 'OFF' as const } : {}), ...rest };
+  } catch {
+    return DEFAULTS;
+  }
 }
 
-function parseTipText(raw: string): ParsedTip | null {
-  const clean = raw.toUpperCase().replace(/₹|,/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!clean) return null;
-  const side = /\bSELL\b/.test(clean) ? SetupDirection.SELL : SetupDirection.BUY;
-  const optMatch = /\b([A-Z]{2,15})\s+(\d{2,6})\s+(CE|PE)\b/.exec(clean);
-  const symMatch = /\b(?:BUY|SELL)\s+([A-Z]{2,15})\b/.exec(clean);
-  const symbol = optMatch?.[1] ?? symMatch?.[1] ?? '';
-  if (!symbol) return null;
+const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const field = { height: 34, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
+const button = { height: 34, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
+const muted = { color: 'var(--text-muted)', fontSize: '0.8125rem' } as const;
 
-  const entryMatch = /(?:@|AT|ABOVE|AROUND|ENTRY)\s*(\d+(?:\.\d+)?)/.exec(clean);
-  const slMatch = /(?:SL|STOP\s*LOSS)\s*[:=-]?\s*(\d+(?:\.\d+)?)/.exec(clean);
-  const tMatches = [...clean.matchAll(/(?:T\d*|TARGET\d*|TGT\d*)\s*[:=-]?\s*(\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
+const istDay = (at: string | number) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
+/** What this portfolio has done with tips, for the risk limits. */
+async function tipActivity(accountId: string): Promise<TipActivity> {
+  const [orders, report, positions] = await Promise.all([
+    apiClient.listPaperOrders(accountId),
+    apiClient.getPaperPerformance(accountId),
+    apiClient.listPaperPositions(accountId),
+  ]);
+  const today = istDay(Date.now());
+  const buys = orders.data.filter((o) => o.source === 'Pasted tip' && o.side === SetupDirection.BUY && o.status !== 'CANCELLED' && o.status !== 'REJECTED');
+  const bought = new Set(buys.map((o) => o.symbol));
+  const open = positions.data.filter((p) => p.quantity > 0 && bought.has(p.symbol));
+  const unrealised = await Promise.all(open.map(async (p) => {
+    const last = p.lastPrice ?? (await apiClient.getPaperQuote(p.symbol)).data.price;
+    return (last - p.averagePrice) * p.quantity;
+  }));
+  const closed = report.data.trades.filter((t) => t.strategy === 'Pasted tip' && istDay(t.closedAt) === today);
   return {
-    side,
-    symbol,
-    strike: optMatch ? Number(optMatch[2]) : undefined,
-    optionType: optMatch ? (optMatch[3] as OptionType) : undefined,
-    entry: entryMatch ? Number(entryMatch[1]) : undefined,
-    stopLoss: slMatch ? Number(slMatch[1]) : undefined,
-    targets: tMatches.filter((n) => Number.isFinite(n) && n > 0),
+    boughtToday: buys.filter((o) => istDay(o.createdAt) === today).length,
+    openSymbols: [...new Set([...open.map((p) => p.symbol), ...buys.filter((o) => o.status === 'PENDING').map((o) => o.symbol)])],
+    pnlToday: closed.reduce((total, t) => total + t.netPnl, 0) + unrealised.reduce((total, n) => total + n, 0),
   };
 }
 
+async function lookUp(tip: ParsedTip): Promise<Lookup> {
+  const account = await tradingAccount();
+  let symbol = tip.symbol;
+  let price: number;
+  let lotSize = 1;
+  if (tip.strike && tip.optionType) {
+    const quote = (await apiClient.getOptionQuote(tip.symbol, tip.strike, tip.optionType as OptionType, tip.expiry)).data;
+    // The data source answers with the nearest strike it has, which is not the contract the tip named.
+    if (!quote || !(quote.ltp > 0) || quote.strike !== tip.strike || (tip.expiry && quote.expiry !== tip.expiry)) {
+      return { problem: `No live price for ${tip.symbol} ${tip.strike} ${tip.optionType}${tip.expiry ? ` expiring ${tip.expiry}` : ''}, so it cannot be traded.` };
+    }
+    symbol = `${tip.symbol}-${quote.expiry.replace(/-/g, '')}-${tip.strike}-${tip.optionType}`;
+    price = quote.ltp;
+    lotSize = quote.lotSize;
+  } else {
+    price = (await apiClient.getPaperQuote(symbol)).data.price;
+  }
+  const held = (await apiClient.listPaperPositions(account.id)).data.find((p) => p.symbol === symbol)?.quantity ?? 0;
+  const activity = await tipActivity(account.id);
+  return { symbol, price, lotSize, held, accountId: account.id, accountName: account.name, activity };
+}
+
 export default function TipsPage() {
-  const [rawTip, setRawTip] = useState('BUY NIFTY 25100 CE @ 145 SL 110 T1 190 T2 230');
-  const [autoExecute, setAutoExecute] = useState(false);
-  const [amountPerTrade, setAmountPerTrade] = useState(25000);
-  const [trailingMode, setTrailingMode] = useState<'OFF' | 'STEP_UP' | 'TO_COST_T1'>('TO_COST_T1');
-  const [channelTab, setChannelTab] = useState<'ALL' | 'AI-ZTH' | 'COMEBACK' | 'PASTED'>('ALL');
-  const [tipFeed, setTipFeed] = useState<TipFeedItem[]>(DEFAULT_TIPS);
-  const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [settings, setSettings] = useState<TipSettings>(DEFAULTS);
+  const [book, setBook] = useState<{ id: string; name: string } | null>(null);
+  const [stop, setStop] = useState('');
+  const [target, setTarget] = useState('');
+  const [atTipPrice, setAtTipPrice] = useState(false);
+  const [lookup, setLookup] = useState<Lookup | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
+  const [results, setResults] = useState<Array<Parameters<typeof tipScore>[0][number] & { accountId: string }>>([]);
+  const [allPortfolios, setAllPortfolios] = useState(true);
+  const [screenshot, setScreenshot] = useState<string | null>(null);
+
+  const tip = useMemo(() => parseTip(text), [text]);
+  const key = tip ? JSON.stringify([tip.symbol, tip.strike, tip.optionType, tip.expiry]) : '';
+
+  async function loadResults() {
+    const accounts = (await apiClient.listPaperAccounts()).data;
+    setResults(await Promise.all(accounts.map(async (a) => {
+      const [report, orders, positions] = await Promise.all([apiClient.getPaperPerformance(a.id), apiClient.listPaperOrders(a.id), apiClient.listPaperPositions(a.id)]);
+      const fromTips = new Set(orders.data.filter((o) => o.source === 'Pasted tip').map((o) => o.symbol));
+      const priced = await Promise.all(positions.data.filter((p) => p.quantity > 0 && fromTips.has(p.symbol)).map(async (p) => ({ ...p, last: p.lastPrice ?? (await apiClient.getPaperQuote(p.symbol)).data.price })));
+      return { accountId: a.id, orders: orders.data, trades: report.data.trades, positions: priced };
+    })));
+  }
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('atp_tip_history');
-      if (saved) setTipFeed(JSON.parse(saved) as TipFeedItem[]);
+      // The first two entries of older versions were built-in examples, not tips anyone sent.
+      const saved = JSON.parse(localStorage.getItem(INBOX_KEY) ?? '[]') as InboxItem[];
+      setInbox(saved.filter((item) => item.id !== 't1' && item.id !== 't2'));
     } catch {
-      // ignore
+      // A damaged saved value leaves the defaults.
     }
+    void loadResults().catch(() => {});
   }, []);
 
-  const parsed = useMemo(() => parseTipText(rawTip), [rawTip]);
-  const visibleFeed = useMemo(
-    () => (channelTab === 'ALL' ? tipFeed : tipFeed.filter((t) => t.channel === channelTab)),
-    [tipFeed, channelTab],
-  );
+  // With part sales the final order target is the tip's last one, else its first.
+  const stepping = settings.trailMode === 'TARGETS' || settings.trailMode === 'COST';
+  const splits = Boolean(tip && bookAtOf(settings.book, tip.targets, stepping).length);
 
-  async function onPlaceParsedTip() {
-    if (!parsed) return;
+  useEffect(() => {
+    setStop(tip?.stopLoss !== undefined ? String(tip.stopLoss) : '');
+    const final = splits ? Math.max(...(tip?.targets ?? [])) : tip?.targets[0];
+    setTarget(final !== undefined ? String(final) : '');
+    setAtTipPrice(false);
+    setMessage(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, splits]);
+
+  // Bumped when the header switches portfolio, so holdings and the order follow it.
+  const [portfolio, setPortfolio] = useState(0);
+  useEffect(() => {
+    const changed = () => setPortfolio((n) => n + 1);
+    window.addEventListener('atp:accounts-changed', changed);
+    return () => window.removeEventListener('atp:accounts-changed', changed);
+  }, []);
+
+  useEffect(() => {
+    apiClient
+      .listPaperAccounts()
+      .then((res) => {
+        const chosen = res.data.find((a) => a.id === localStorage.getItem('atp_active_paper_account')) ?? res.data[0];
+        setBook(chosen ? { id: chosen.id, name: chosen.name } : null);
+        setSettings(readSettings(chosen?.id ?? ''));
+      })
+      .catch(() => {});
+  }, [portfolio]);
+
+  // Bumped after an order, so holdings and the limits count it.
+  const [placed, setPlaced] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setLookup(null);
+    if (!tip) return;
+    // Wait for typing to settle before asking for a price.
+    const timer = setTimeout(() => {
+      lookUp(tip)
+        .then((found) => alive && setLookup(found))
+        .catch((err) => alive && setLookup({ problem: (err as Error).message }));
+    }, 500);
+    return () => { alive = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, portfolio, placed]);
+
+  function saveSettings(change: Partial<TipSettings>) {
+    const next = { ...settings, ...change };
+    setSettings(next);
+    localStorage.setItem(book ? `${SETTINGS_KEY}:${book.id}` : SETTINGS_KEY, JSON.stringify(next));
+  }
+
+  function remember(outcome: string) {
+    const item: InboxItem = {
+      id: `tip-${Date.now()}`,
+      text: text.trim(),
+      createdAt: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+      outcome,
+    };
+    const next = [item, ...inbox].slice(0, 50);
+    setInbox(next);
+    localStorage.setItem(INBOX_KEY, JSON.stringify(next));
+  }
+
+  const found = lookup && !('problem' in lookup) ? lookup : null;
+  const buying = tip?.side !== 'SELL';
+  // A resting order exists for shares and NIFTY / BANKNIFTY options, and cannot express "buy once it rises to X".
+  const limitAllowed = Boolean(tip && found && buying && !tip.trigger && tip.entry !== undefined && tip.entry < found.price && (!tip.strike || /^(NIFTY|BANKNIFTY)$/.test(tip.symbol)));
+  const useLimit = limitAllowed && atTipPrice;
+  const price = found ? (useLimit ? tip!.entry! : found.price) : 0;
+  const noStop = buying && settings.requireStop && !(Number(stop) > 0);
+  const wanted = !found ? 0 : !buying ? found.held : settings.sizing === 'FIXED' ? Math.floor(settings.fixed) * found.lotSize : sizeTip(settings.amount, price, found.lotSize);
+  const limited = found && tip && buying ? riskBlock(settings, tip, found.symbol, price, found.activity) : null;
+  const refused = noStop ? 'This tip has no stop-loss. Enter one, or turn the rule off in the settings.' : limited;
+  const quantity = refused ? 0 : wanted;
+  const blocker = !found ? null : refused ? refused : quantity > 0 ? null : buying
+    ? settings.sizing === 'FIXED' ? 'Set how many to buy in the settings.' : `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
+    : 'Nothing held in this symbol to sell.';
+  // Part sales work on a market buy; a waiting limit order is sold whole.
+  const bookAt = buying && !useLimit && tip ? bookAtOf(settings.book, tip.targets, stepping).filter((s) => s.price < Number(target)) : [];
+  const sales = bookAt.filter((s) => s.pct > 0);
+  const protectedBuy = buying && Number(stop) > 0;
+
+  async function place() {
+    if (!tip || !found || quantity <= 0) return;
     setPlacing(true);
-    setStatusMsg(null);
+    setMessage(null);
     try {
-      const accRes = await apiClient.listPaperAccounts();
-      let acc = accRes.data[0];
-      if (!acc) acc = (await apiClient.createPaperAccount('Virtual Desk', 100000)).data;
-
-      let orderSymbol = parsed.symbol;
-      let lotSize = 1;
-      let price = parsed.entry ?? 100;
-
-      if (parsed.strike && parsed.optionType) {
-        const oq = await apiClient.getOptionQuote(parsed.symbol, parsed.strike, parsed.optionType).then((r) => r.data).catch(() => null);
-        const expiryIso = oq?.expiry ?? new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
-        orderSymbol = `${parsed.symbol}-${expiryIso.replace(/-/g, '')}-${parsed.strike}-${parsed.optionType}`;
-        lotSize = oq?.lotSize ?? (parsed.symbol === 'NIFTY' ? 65 : parsed.symbol === 'BANKNIFTY' ? 30 : 1);
-        if (oq && oq.ltp > 0) price = oq.ltp;
-      }
-
-      const lots = Math.max(1, Math.floor(amountPerTrade / Math.max(1, price * lotSize)));
-      const qty = lots * lotSize;
-      const res = await apiClient.submitPaperOrder({
-        accountId: acc.id,
-        symbol: orderSymbol,
-        side: parsed.side,
-        orderType: 'MARKET',
-        quantity: qty,
+      const res = await submitOrderWithConfirm({
+        accountId: found.accountId,
+        symbol: found.symbol,
+        side: buying ? SetupDirection.BUY : SetupDirection.SELL,
+        orderType: useLimit ? 'LIMIT' : 'MARKET',
+        quantity,
         requestedPrice: price,
-        stopLoss: parsed.stopLoss,
-        targetPrice: parsed.targets[0],
-        trailingSl: trailingMode !== 'OFF',
-        clientOrderId: `tip-${orderSymbol}-${Date.now()}`,
+        stopLoss: buying && Number(stop) > 0 ? Number(stop) : undefined,
+        targetPrice: buying && Number(target) > 0 ? Number(target) : undefined,
+        trailingSl: protectedBuy && settings.trailMode === 'AUTO',
+        trailPct: protectedBuy && settings.trailMode === 'PERCENT' && settings.trailPct > 0 ? settings.trailPct : undefined,
+        bookAt: bookAt.length ? bookAt : undefined,
+        // Only a stepping mode or the automatic one lifts the stop at a target.
+        trailRule: !bookAt.length ? undefined : settings.trailMode === 'COST' ? 'COST' : settings.trailMode === 'TARGETS' || settings.trailMode === 'AUTO' ? 'TARGETS' : 'NONE',
+        clientOrderId: `tip-${found.symbol}-${Date.now()}`,
       });
-      setStatusMsg(`Tip order ${res.data.status}: ${parsed.side} ${orderSymbol} x${qty} @ ₹${res.data.fillPrice ?? price}`);
-      const newEntry: TipFeedItem = {
-        id: `tip-${Date.now()}`,
-        channel: 'PASTED',
-        text: rawTip.trim(),
-        createdAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-      };
-      const nextFeed: TipFeedItem[] = [newEntry, ...tipFeed].slice(0, 20);
-      setTipFeed(nextFeed);
-      try {
-        localStorage.setItem('atp_tip_history', JSON.stringify(nextFeed));
-      } catch {
-        // ignore
-      }
+      const summary = `${res.data.side} ${found.symbol} x${res.data.quantity} ${res.data.status} at ₹${fmt2(res.data.fillPrice ?? price)}`;
+      setMessage(summary);
+      remember(summary);
+      setPlaced((n) => n + 1);
+      void loadResults().catch(() => {});
     } catch (err) {
-      setStatusMsg(`Error: ${(err as Error).message}`);
+      setMessage(`Error: ${(err as Error).message}`);
     } finally {
       setPlacing(false);
     }
   }
 
+  const score = tipScore(results.filter((r) => allPortfolios || r.accountId === book?.id));
+  const total = score.realised + score.unrealised;
+  const signed = (n: number) => `${n < 0 ? '-' : n > 0 ? '+' : ''}₹${fmt2(Math.abs(n))}`;
+  const tone = (n: number) => ({ color: n < 0 ? 'var(--bearish)' : n > 0 ? 'var(--bullish)' : 'var(--text-primary)' });
+
   return (
-    <div style={{ display: 'grid', gap: 20 }}>
+    <div style={{ display: 'grid', gap: 16 }}>
       <div>
         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Trading tips</div>
         <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Trading tips</h1>
         <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-          Paste any Telegram/WhatsApp tip to parse symbol, strike, SL, targets and execute in Paper Trading
+          Paste a tip from Telegram or WhatsApp, check what was read, then place it as a paper order
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-        <Card title="Paste a Tip" subtitle="Auto-extracts BUY/SELL, strike, entry, SL & targets">
-          <div style={{ display: 'grid', gap: 12 }}>
-            <textarea
-              rows={4}
-              value={rawTip}
-              onChange={(e) => setRawTip(e.target.value)}
-              placeholder="e.g. BUY NIFTY 25100 CE @ 145 SL 110 T1 190 T2 230"
-              style={{
-                width: '100%',
-                padding: 12,
-                borderRadius: 8,
-                backgroundColor: 'var(--bg-elevated)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-subtle)',
-                fontSize: '0.875rem',
-              }}
-            />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, alignItems: 'start' }}>
+        <Card title="Paste a tip" subtitle="Nothing is traded until you place it">
+          <div style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }}>
+            <textarea aria-label="Tip text" rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. BUY RELIANCE above 1340 SL 1315 TGT 1365/1390" style={{ ...field, height: 'auto', padding: 12 }} />
 
-            {parsed ? (
-              <div style={{ padding: 12, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', display: 'grid', gap: 6, fontSize: '0.8125rem' }} className="tabular-nums">
+            {text.trim() && !tip && <div style={muted}>No BUY or SELL with a symbol was found in this text.</div>}
+
+            {tip && (
+              <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border-subtle)', display: 'grid', gap: 8 }} className="tabular-nums">
                 <div style={{ fontWeight: 500 }}>
-                  Parsed: {parsed.side} {parsed.symbol} {parsed.strike ? `${parsed.strike} ${parsed.optionType}` : '(Spot)'}
+                  {tip.side} {tip.symbol} {tip.strike ? `${tip.strike} ${tip.optionType}` : 'shares'}{tip.expiry ? ` · expiry ${tip.expiry}` : ''}
                 </div>
                 <div style={{ color: 'var(--text-secondary)' }}>
-                  Entry: {parsed.entry ?? 'Market'} · SL: {parsed.stopLoss ?? '—'} · Targets: {parsed.targets.join(' / ') || '—'}
+                  Tip price {tip.entry === undefined ? 'not given' : `${tip.trigger ? 'above ' : ''}₹${fmt2(tip.entry)}`} · targets {tip.targets.join(' / ') || '—'}
                 </div>
+                {!lookup && <div style={muted}>Reading the live price…</div>}
+                {lookup && 'problem' in lookup && <div style={{ color: 'var(--bearish)' }}>{lookup.problem}</div>}
+                {found && (
+                  <>
+                    <div>
+                      Price now <strong>₹{fmt2(found.price)}</strong>
+                      {buying ? ` · ${quantity} units, about ₹${fmt2(quantity * price)}` : ` · you hold ${found.held}`} · in {found.accountName}
+                    </div>
+                    {tip.trigger && tip.entry !== undefined && found.price < tip.entry && (
+                      <div style={{ color: 'var(--bearish)' }}>The price has not reached ₹{fmt2(tip.entry)} yet. Placing now buys before the tip says to.</div>
+                    )}
+                    {limitAllowed && (
+                      <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <input type="checkbox" checked={atTipPrice} onChange={(e) => setAtTipPrice(e.target.checked)} />
+                        Wait for the tip price (limit order at ₹{fmt2(tip.entry!)}, today only)
+                      </label>
+                    )}
+                    {buying && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                        <label style={{ display: 'grid', gap: 4 }}><span>Stop-loss</span><input type="number" value={stop} onChange={(e) => setStop(e.target.value)} style={field} /></label>
+                        <label style={{ display: 'grid', gap: 4 }}><span>Target</span><input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={field} /></label>
+                      </div>
+                    )}
+                    {sales.length > 0 && (
+                      <div style={muted}>Sells {sales.map((s) => `${s.pct}% at ₹${fmt2(s.price)}`).join(', ')} (in whole lots), the rest at the target.</div>
+                    )}
+                    {stepping && bookAt.length > 0 && (
+                      <div style={muted}>
+                        {settings.trailMode === 'COST' ? `Moves the stop to your cost at ₹${fmt2(bookAt[0].price)}.` : `Moves the stop up at ${bookAt.map((s) => `₹${fmt2(s.price)}`).join(', ')}.`}
+                      </div>
+                    )}
+                    {blocker && <div style={{ color: 'var(--bearish)' }}>{blocker}</div>}
+                  </>
+                )}
               </div>
-            ) : (
-              <div style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Enter a tip above to parse</div>
             )}
 
-            {statusMsg && <div style={{ fontSize: '0.8125rem', color: 'var(--bullish)' }}>{statusMsg}</div>}
+            {message && <div style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border-strong)' }}>{message}</div>}
 
-            <button
-              type="button"
-              disabled={!parsed || placing}
-              onClick={() => void onPlaceParsedTip()}
-              style={{
-                height: 36,
-                padding: '0 16px',
-                borderRadius: 8,
-                border: 'none',
-                backgroundColor: '#ededed',
-                color: '#141415',
-                fontWeight: 500,
-                fontSize: '0.875rem',
-                justifySelf: 'start',
-              }}
-            >
-              {placing ? 'Placing...' : 'Place Paper Order'}
-            </button>
-
-            <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 10, display: 'grid', gap: 8 }}>
-              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                Upload Tip Screenshot (Telegram / WhatsApp)
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) setScreenshotUrl(URL.createObjectURL(file));
-                  }}
-                  style={{ display: 'block', marginTop: 6, fontSize: '0.75rem', color: 'var(--text-primary)' }}
-                />
-              </label>
-              {screenshotUrl && (
-                <img
-                  src={screenshotUrl}
-                  alt="Uploaded tip preview"
-                  style={{ maxHeight: 160, borderRadius: 8, border: '1px solid var(--border-subtle)', objectFit: 'contain' }}
-                />
-              )}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" style={button} disabled={placing || quantity <= 0} onClick={() => void place()}>{placing ? 'Placing…' : 'Place paper order'}</button>
+              <button type="button" style={button} disabled={!tip} onClick={() => { remember('Saved, not traded'); setText(''); }}>Save without trading</button>
             </div>
+
+            <label style={{ display: 'grid', gap: 6, color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+              Screenshot to read from while you type (the text in it is not read for you)
+              <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) setScreenshot(URL.createObjectURL(file)); }} />
+            </label>
+            {screenshot && <img src={screenshot} alt="Tip screenshot" style={{ maxHeight: 220, maxWidth: '100%', borderRadius: 8, objectFit: 'contain' }} />}
           </div>
         </Card>
 
-        <Card title="Follow Settings" subtitle="Automation & risk controls for incoming tips">
-          <div style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }}>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Execution mode</span>
-              <select
-                value={autoExecute ? 'AUTO' : 'ASK'}
-                onChange={(e) => setAutoExecute(e.target.value === 'AUTO')}
-                style={{ height: 32, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-              >
-                <option value="ASK">Ask me first</option>
-                <option value="AUTO">Trade automatically</option>
-              </select>
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Amount per trade (₹)</span>
-              <input
-                type="number"
-                min={5000}
-                step={5000}
-                value={amountPerTrade}
-                onChange={(e) => setAmountPerTrade(Math.max(5000, Number(e.target.value)))}
-                style={{ height: 32, width: 120, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-              />
-            </label>
-            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Trailing stop-loss</span>
-              <select
-                value={trailingMode}
-                onChange={(e) => setTrailingMode(e.target.value as 'OFF' | 'STEP_UP' | 'TO_COST_T1')}
-                style={{ height: 32, padding: '0 10px', borderRadius: 8, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
-              >
-                <option value="TO_COST_T1">To cost at T1</option>
-                <option value="STEP_UP">Step up at each target</option>
-                <option value="OFF">Off</option>
-              </select>
-            </label>
-          </div>
-        </Card>
+        <div style={{ display: 'grid', gap: 16 }}>
+          <Card title="Settings for tips" subtitle={`${book ? `For ${book.name}; ` : ''}saved on this browser`}>
+            <div style={{ display: 'grid', gap: 12, fontSize: '0.8125rem' }}>
+              <label style={{ display: 'grid', gap: 4 }}>
+                <span>How many to buy</span>
+                <select value={settings.sizing} onChange={(e) => saveSettings({ sizing: e.target.value as TipSettings['sizing'] })} style={field}>
+                  <option value="AMOUNT">As many as the amount buys</option>
+                  <option value="FIXED">A fixed number each time</option>
+                </select>
+              </label>
+              {settings.sizing === 'AMOUNT' ? (
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span>Amount per trade (₹)</span>
+                  <input type="number" min={1000} step={1000} value={settings.amount} onChange={(e) => saveSettings({ amount: Math.max(0, Number(e.target.value)) })} style={field} />
+                </label>
+              ) : (
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span>Lots (contracts) or shares per trade</span>
+                  <input type="number" min={1} step={1} value={settings.fixed} onChange={(e) => saveSettings({ fixed: Math.max(0, Math.floor(Number(e.target.value))) })} style={field} />
+                </label>
+              )}
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="checkbox" checked={settings.requireStop} onChange={(e) => saveSettings({ requireStop: e.target.checked })} />
+                Do not buy a tip without a stop-loss
+              </label>
+              <label style={{ display: 'grid', gap: 4 }}>
+                <span>Trailing stop-loss</span>
+                <select value={settings.trailMode} onChange={(e) => saveSettings({ trailMode: e.target.value as TipSettings['trailMode'] })} style={field}>
+                  {TRAIL_MODES.map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+                </select>
+                <span style={muted}>{TRAIL_MODES.find(([mode]) => mode === settings.trailMode)?.[2]}</span>
+              </label>
+              {settings.trailMode === 'PERCENT' && (
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span>Percent below the best price</span>
+                  <input type="number" min={0.5} max={50} step={0.5} value={settings.trailPct || ''} onChange={(e) => saveSettings({ trailPct: Math.min(50, Math.max(0, Number(e.target.value))) })} style={field} />
+                </label>
+              )}
+              <label style={{ display: 'grid', gap: 4 }}>
+                <span>Sell part at earlier targets (%)</span>
+                <input placeholder="e.g. 50 or 50, 25" value={settings.book} onChange={(e) => saveSettings({ book: e.target.value.replace(/[^0-9, ]/g, '') })} style={field} />
+                <span style={muted}>Shares and NIFTY / BANKNIFTY options, on market buys. Empty sells nothing early.</span>
+              </label>
+              <details>
+                <summary style={{ cursor: 'pointer' }}>Risk limits</summary>
+                <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                  {LIMIT_FIELDS.map(([name, label]) => (
+                    <label key={name} style={{ display: 'grid', gap: 4 }}>
+                      <span>{label}</span>
+                      <input type="number" min={0} placeholder="no limit" value={settings[name] || ''} onChange={(e) => saveSettings({ [name]: Math.max(0, Number(e.target.value)) })} style={field} />
+                    </label>
+                  ))}
+                  <span style={muted}>Checked when you place a buy, not again when a waiting order fills. Empty means no limit.</span>
+                </div>
+              </details>
+            </div>
+          </Card>
+          <Card title="How your tips did" subtitle="Trades opened from a pasted tip, from first buy until all sold">
+            <div style={{ fontSize: '0.8125rem', display: 'grid', gap: 6 }} className="tabular-nums">
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {([[true, 'All portfolios'], [false, book?.name ?? 'This portfolio']] as Array<[boolean, string]>).map(([all, label]) => (
+                  <button key={String(all)} type="button" aria-pressed={allPortfolios === all} onClick={() => setAllPortfolios(all)} style={{ ...button, borderColor: allPortfolios === all ? 'var(--text-primary)' : 'var(--border-subtle)' }}>{label}</button>
+                ))}
+              </div>
+              {score.closed + score.open === 0 && score.realised === 0 ? (
+                <div style={muted}>No tip has been traded yet.</div>
+              ) : (
+                <>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 500, ...tone(total) }}>{signed(total)}</div>
+                  <div>Realised <span style={tone(score.realised)}>{signed(score.realised)}</span> · open <span style={tone(score.unrealised)}>{signed(score.unrealised)}</span></div>
+                  <div>{score.closed} closed · {score.wins} won · {score.closed - score.wins} lost{score.closed ? ` · win rate ${Math.round((score.wins / score.closed) * 100)}%` : ''}</div>
+                  <div>{score.open} open{score.avgReturn === null ? '' : ` · average return ${score.avgReturn > 0 ? '+' : ''}${score.avgReturn}% a closed trade`}</div>
+                </>
+              )}
+              <Link href="/holdings" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Open and waiting trades</Link>
+              <Link href="/performance" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Full performance</Link>
+            </div>
+          </Card>
+        </div>
       </div>
 
-      <Card title="Channel Feed & Tip History" subtitle="Click any tip to load it into the parser">
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-          {(['ALL', 'AI-ZTH', 'COMEBACK', 'PASTED'] as const).map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setChannelTab(c)}
-              style={{
-                height: 30,
-                padding: '0 10px',
-                borderRadius: 6,
-                border: `1px solid ${channelTab === c ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-                backgroundColor: channelTab === c ? 'var(--bg-elevated)' : 'transparent',
-                color: channelTab === c ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontSize: '0.75rem',
-              }}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: 'grid', gap: 8 }} className="tabular-nums">
-          {visibleFeed.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setRawTip(item.text)}
-              style={{
-                textAlign: 'left',
-                padding: 10,
-                borderRadius: 8,
-                backgroundColor: 'var(--bg-elevated)',
-                border: '1px solid var(--border-subtle)',
-                color: 'var(--text-primary)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                gap: 12,
-                fontSize: '0.8125rem',
-              }}
-            >
-              <span>
-                <strong style={{ fontWeight: 500, color: 'var(--text-secondary)' }}>[{item.channel}]</strong> {item.text}
-              </span>
-              <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{item.createdAt}</span>
-            </button>
-          ))}
-        </div>
-      </Card>
-      <Card title="How tips become orders" subtitle="Parser & risk rules">
-        <div style={{ display: 'grid', gap: 6, fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
-          <div>• <strong>@ / near / above X</strong> sets the reference entry price (or uses live option LTP when available).</div>
-          <div>• <strong>SL</strong> and <strong>T1 / T2 / T3</strong> automatically attach bracket protection and trailing SL.</div>
-          <div>• <strong>Quantity</strong> is calculated in whole NSE lots from your Amount per trade setting.</div>
-        </div>
+      {book && <WaitingOrders accountId={book.id} refresh={placed} onChange={() => { setPlaced((n) => n + 1); void loadResults().catch(() => {}); }} />}
+
+      <Card title="Inbox" subtitle="Tips you have placed or saved. Pick one to read it again.">
+        {inbox.length === 0 ? (
+          <div style={muted}>Nothing yet.</div>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {inbox.map((item) => (
+              <button key={item.id} type="button" onClick={() => setText(item.text)} style={{ ...button, height: 'auto', padding: 10, textAlign: 'left', display: 'grid', gap: 4 }}>
+                <span>{item.text}</span>
+                <span style={muted}>{item.createdAt}{item.outcome ? ` · ${item.outcome}` : ''}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </Card>
     </div>
   );
