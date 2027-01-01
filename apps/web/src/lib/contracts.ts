@@ -1,25 +1,9 @@
 import { isLiveChain } from '@atp/types';
-import type { OptionChainSnapshotDto } from '@atp/types';
+import type { ContractRow, ContractSet, OptionChainSnapshotDto } from '@atp/types';
 
-export interface ContractSet {
-  underlying: string;
-  atmStrike: number;
-  strikeStep: number;
-  lotSize: number;
-  optionExpiries: string[];
-  futureExpiries: string[];
-}
+export type { ContractRow, ContractSet };
 
-export type ContractType = 'ALL' | 'FUT' | 'CE' | 'PE';
-
-export interface ContractRow {
-  symbol: string;
-  underlying: string;
-  expiry: string;
-  type: Exclude<ContractType, 'ALL'>;
-  strike?: number;
-  lotSize: number;
-}
+export type ContractType = 'ALL' | ContractRow['type'];
 
 /** Strikes listed on each side of the at-the-money one. */
 const STRIKES_EACH_SIDE = 5;

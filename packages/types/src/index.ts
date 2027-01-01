@@ -205,3 +205,4 @@ export interface ChannelStatusDto {
   morningBriefing: boolean;
 }
 export * from './strategies';
+export * from './contract-search';

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
-import { SetupDirection } from '@atp/types';
+import { contractIndices, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { ContractFinder } from '../../components/ContractFinder';
@@ -31,6 +31,10 @@ export default function MarketsPage() {
   const [target, setTarget] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
+
+  // Naming an index searches its contracts, whichever view is open.
+  const contractQuery = contractIndices(search).length > 0 ? search : '';
+  const shownView = contractQuery ? 'CONTRACTS' : view;
 
   const rows = useMemo(() => {
     const stocks = overview?.stocks ?? [];
@@ -122,19 +126,38 @@ export default function MarketsPage() {
         </div>
       )}
 
+      <input
+        aria-label="Search shares and contracts"
+        type="text"
+        placeholder="Search RELIANCE, NIFTY 25300 CE, BANKNIFTY FUT"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        style={{
+          height: 36,
+          width: '100%',
+          maxWidth: 420,
+          padding: '0 12px',
+          borderRadius: 8,
+          backgroundColor: 'var(--bg-elevated)',
+          color: 'var(--text-primary)',
+          border: '1px solid var(--border-subtle)',
+          fontSize: '0.875rem',
+        }}
+      />
+
       <div style={{ display: 'flex', gap: 8 }}>
         {([['SHARES', 'Shares'], ['CONTRACTS', 'Index futures & options']] as const).map(([key, label]) => (
           <button
             key={key}
             type="button"
-            onClick={() => setView(key)}
+            onClick={() => { setView(key); if (contractQuery) setSearch(''); }}
             style={{
               height: 36,
               padding: '0 14px',
               borderRadius: 8,
-              border: `1px solid ${view === key ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
-              backgroundColor: view === key ? 'var(--bg-elevated)' : 'transparent',
-              color: view === key ? 'var(--text-primary)' : 'var(--text-secondary)',
+              border: `1px solid ${shownView === key ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+              backgroundColor: shownView === key ? 'var(--bg-elevated)' : 'transparent',
+              color: shownView === key ? 'var(--text-primary)' : 'var(--text-secondary)',
               fontSize: '0.8125rem',
               fontWeight: 500,
             }}
@@ -144,27 +167,11 @@ export default function MarketsPage() {
         ))}
       </div>
 
-      {view === 'CONTRACTS' && <ContractFinder product={product} />}
+      {shownView === 'CONTRACTS' && <ContractFinder product={product} query={contractQuery} />}
 
-      {view === 'SHARES' && (
+      {shownView === 'SHARES' && (
         <>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <input
-          type="text"
-          placeholder="Search symbol (e.g. RELIANCE, TCS)"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{
-            height: 36,
-            width: 240,
-            padding: '0 12px',
-            borderRadius: 8,
-            backgroundColor: 'var(--bg-elevated)',
-            color: 'var(--text-primary)',
-            border: '1px solid var(--border-subtle)',
-            fontSize: '0.875rem',
-          }}
-        />
         {(['ALL', 'NIFTY50', 'BANKNIFTY', 'SENSEX', 'FNO'] as const).map((f) => (
           <button
             key={f}

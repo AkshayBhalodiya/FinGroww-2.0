@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LineChart } from 'lucide-react';
-import { PAPER_INDICES, PaperIndex, SetupDirection } from '@atp/types';
+import { contractIndices, PAPER_INDICES, PaperIndex, searchContracts, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from './ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../lib/api';
 import { ContractPrice, ContractRow, ContractSet, ContractType, chainPrices, contractRows } from '../lib/contracts';
@@ -18,8 +18,11 @@ const name = (r: ContractRow) => `${r.underlying} ${r.strike ? `${r.strike} ${r.
 const field = { height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
 const chip = (on: boolean) => ({ height: 32, padding: '0 12px', borderRadius: 8, border: `1px solid ${on ? 'var(--border-strong)' : 'var(--border-subtle)'}`, backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.8125rem' });
 
+/** A search over every expiry can match many contracts; only this many are listed and priced. */
+const MAX_FOUND = 24;
+
 /** Index futures and options that the paper engine can trade, with a ticket in whole lots. */
-export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
+export function ContractFinder({ product, query = '' }: { product: 'NRML' | 'MIS'; query?: string }) {
   const [underlying, setUnderlying] = useState<PaperIndex>('NIFTY');
   const [set, setSet] = useState<ContractSet | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +37,42 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
   const [message, setMessage] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
   const [prices, setPrices] = useState<Record<string, ContractPrice>>({});
+  const [found, setFound] = useState<ContractSet[] | null>(null);
+  const wanted = contractIndices(query).join(',');
+
+  useEffect(() => {
+    let alive = true;
+    setFound(null);
+    setPicked(null);
+    setError(null);
+    if (!wanted) return;
+    Promise.all(wanted.split(',').map((u) => apiClient.getPaperContracts(u).then((r) => r.data)))
+      .then((sets) => alive && setFound(sets))
+      .catch((err) => alive && setError((err as Error).message));
+    return () => { alive = false; };
+  }, [wanted]);
+
+  const matches = wanted && found ? searchContracts(query, found).filter((r) => type === 'ALL' || r.type === type) : [];
+  const shown = matches.slice(0, MAX_FOUND);
+  const shownKey = shown.map((r) => r.symbol).join(',');
+
+  // Search results span expiries, so each row is priced with the quote the order would fill around.
+  useEffect(() => {
+    let alive = true;
+    if (!shownKey) return;
+    setPrices({});
+    const load = async () => {
+      const quotes = await Promise.all(
+        shownKey.split(',').map((symbol) =>
+          apiClient.getPaperQuote(symbol).then((r) => [symbol, { price: r.data.price, changePercent: r.data.changePercent }] as const).catch(() => null),
+        ),
+      );
+      if (alive) setPrices(Object.fromEntries(quotes.filter((q) => q !== null)));
+    };
+    void load();
+    const timer = setInterval(() => void load(), 10_000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [shownKey]);
 
   useEffect(() => {
     let alive = true;
@@ -65,6 +104,7 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
   // Option prices and day change come from the exchange chain; a future has only the engine's model price.
   useEffect(() => {
     let alive = true;
+    if (wanted) return;
     setPrices({});
     if (!set || set.underlying !== underlying || !expiry) return;
     const load = async () => {
@@ -79,7 +119,7 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
     void load();
     const timer = setInterval(() => void load(), 10_000);
     return () => { alive = false; clearInterval(timer); };
-  }, [set, underlying, expiry]);
+  }, [set, underlying, expiry, wanted]);
 
   async function place(side: SetupDirection) {
     if (!picked || price === null) return;
@@ -109,31 +149,37 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
     }
   }
 
-  const rows = set ? contractRows(set, expiry, type, strike) : [];
+  const rows = wanted ? shown : set ? contractRows(set, expiry, type, strike) : [];
+  const ready = wanted ? found !== null : set !== null;
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        {PAPER_INDICES.map((u) => (
+        {!wanted && PAPER_INDICES.map((u) => (
           <button key={u} type="button" onClick={() => setUnderlying(u)} style={chip(underlying === u)}>{u}</button>
         ))}
-        <select aria-label="Option expiry" value={expiry} onChange={(e) => { setExpiry(e.target.value); setPicked(null); }} style={{ ...field, width: 150 }}>
+        {!wanted && <select aria-label="Option expiry" value={expiry} onChange={(e) => { setExpiry(e.target.value); setPicked(null); }} style={{ ...field, width: 150 }}>
           {set?.optionExpiries.map((d) => <option key={d} value={d}>{shortDate(d)}</option>)}
-        </select>
+        </select>}
         {TYPES.map(([key, label]) => (
           <button key={key} type="button" onClick={() => setType(key)} style={chip(type === key)}>{label}</button>
         ))}
-        <input aria-label="Strike" inputMode="numeric" placeholder="Strike" value={strike} onChange={(e) => setStrike(e.target.value)} style={{ ...field, width: 110 }} />
+        {!wanted && <input aria-label="Strike" inputMode="numeric" placeholder="Strike" value={strike} onChange={(e) => setStrike(e.target.value)} style={{ ...field, width: 110 }} />}
       </div>
 
       {message && <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: '0.8125rem' }}>{message}</div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 16, alignItems: 'start' }}>
-        <Card title="Index contracts" subtitle="Pick a contract to see its price and trade it">
+        <Card
+          title={wanted ? 'Search results' : 'Index contracts'}
+          subtitle={matches.length > MAX_FOUND ? `First ${MAX_FOUND} of ${matches.length}; add a strike or CE/PE to narrow it` : 'Pick a contract to see its price and trade it'}
+        >
           {error ? (
             <ErrorState message={error} />
-          ) : !set ? (
+          ) : !ready ? (
             <LoadingState label="Loading contracts" />
+          ) : rows.length === 0 ? (
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>No contract matches.</div>
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }} className="tabular-nums">
               <thead>
@@ -152,7 +198,7 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
                       <button type="button" onClick={() => { setPicked(r); setLots(1); setStop(''); setTarget(''); setMessage(null); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--text-primary)', fontWeight: 500, cursor: 'pointer' }}>
                         {name(r)}
                       </button>
-                      {r.strike === set.atmStrike && <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>at the money</span>}
+                      {r.strike === (wanted ? found?.find((s) => s.underlying === r.underlying) : set)?.atmStrike && <span style={{ marginLeft: 6, fontSize: '0.6875rem', color: 'var(--text-muted)' }}>at the money</span>}
                     </td>
                     <td style={{ padding: 8, color: 'var(--text-secondary)' }}>{shortDate(r.expiry)}</td>
                     <td style={{ padding: 8, textAlign: 'right' }}>{r.lotSize}</td>
