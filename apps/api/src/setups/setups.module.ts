@@ -1,5 +1,7 @@
 import { RadarRejection, RadarRejectionSchema } from '../database/schemas/radar-rejection.schema';
 import { Module } from '@nestjs/common';
+import { DeskRefusal, DeskRefusalSchema } from '../database/schemas/desk-refusal.schema';
+import { DeskRefusalsService } from './desk-refusals.service';
 import { ZthScan, ZthScanSchema } from '../database/schemas/zth-scan.schema';
 import { ScanRun, ScanRunSchema } from '../database/schemas/scan-run.schema';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -32,6 +34,7 @@ import { RiskModule } from '../risk/risk.module';
       { name: Notification.name, schema: NotificationSchema },
       { name: RadarRejection.name, schema: RadarRejectionSchema },
       { name: ZthScan.name, schema: ZthScanSchema },
+      { name: DeskRefusal.name, schema: DeskRefusalSchema },
       { name: ScanRun.name, schema: ScanRunSchema },
       { name: Setup.name, schema: SetupSchema },
       { name: SetupEvent.name, schema: SetupEventSchema },
@@ -40,7 +43,7 @@ import { RiskModule } from '../risk/risk.module';
     ]),
   ],
   controllers: [SetupsController],
-  providers: [SetupsService, SetupMonitor],
-  exports: [SetupsService],
+  providers: [SetupsService, SetupMonitor, DeskRefusalsService],
+  exports: [SetupsService, DeskRefusalsService],
 })
 export class SetupsModule {}

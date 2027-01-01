@@ -21,6 +21,7 @@ import { SetupsService } from '../setups/setups.service';
 import { availableQuantity, reconcileAccount } from './paper-fill';
 import { PaperProposal, PaperProposalDocument } from '../database/schemas/paper-proposal.schema';
 import { PaperWaiting, PaperWaitingDocument } from '../database/schemas/paper-waiting.schema';
+import { DeskRefusalsService, Refusal } from '../setups/desk-refusals.service';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
@@ -244,6 +245,7 @@ export class PaperTradingService {
     @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
     @Optional() @InjectModel(PaperProposal.name) private readonly proposals?: Model<PaperProposalDocument>,
     @Optional() @InjectModel(PaperWaiting.name) private readonly waits?: Model<PaperWaitingDocument>,
+    @Optional() private readonly deskRefusals?: DeskRefusalsService,
   ) {}
 
   private readonly maxQuoteAgeSeconds = Number(process.env.PAPER_MAX_QUOTE_AGE_SECONDS ?? 60);
@@ -558,7 +560,18 @@ export class PaperTradingService {
       // A model price, or a bar that closed a while ago, is good enough to look at but not to buy on.
       const age = index.barTime ? Date.now() - new Date(index.barTime).getTime() - 5 * 60_000 : Infinity;
       if (!signal || !index.live || age > COMEBACK_FRESH_MS || !desk.indices.includes(index.underlying)) continue;
-      if (!desk.expiryDayTrades && index.expiry === istDateOf(new Date())) continue;
+      const symbolOf = (strike: number) => `${index.underlying}-${index.expiry.replace(/-/g, '')}-${strike}-${signal.side}`;
+      const refuse = async (gate: string, reason: string, legs = index.legs[signal.side]) => {
+        for (const leg of legs) {
+          const { stopLoss, target } = comeBackLegLevels(leg.ltp, desk);
+          const refusal: Refusal = { desk: 'COMEBACK', symbol: symbolOf(leg.strike), gate, reason, entry: leg.ltp, stop: stopLoss, target };
+          await this.deskRefusals?.record(account, refusal);
+        }
+      };
+      if (!desk.expiryDayTrades && index.expiry === istDateOf(new Date())) {
+        await refuse('EXPIRY_OFF', 'Buying on the expiry day is off');
+        continue;
+      }
 
       const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED', side: SetupDirection.BUY });
       const asked = (await this.proposals?.find({ accountId: account._id, createdAt: { $gte: today } })) ?? [];
@@ -566,12 +579,18 @@ export class PaperTradingService {
         [...orders.filter((o) => o.createdAt >= today), ...asked].flatMap((o) => comeBackSignalOf(o.clientOrderId) ?? []),
       );
       if (used.has(`${signal.strategy}|${index.underlying}|${signal.side}`)) continue;
-      if (used.size >= desk.maxSignalsPerDay) return;
+      if (used.size >= desk.maxSignalsPerDay) {
+        await refuse('DAILY_LIMIT', `${desk.maxSignalsPerDay} signals a day already taken`);
+        continue;
+      }
       if (desk.dailyLossLimit > 0) {
         const net = (await this.getPerformance(userId, accountId)).trades
           .filter((t) => t.strategy.startsWith('ComeBack') && new Date(t.closedAt) >= today)
           .reduce((total, t) => total + t.netPnl, 0);
-        if (net <= -desk.dailyLossLimit) return;
+        if (net <= -desk.dailyLossLimit) {
+          await refuse('LOSS_STOP', `Today's loss of ₹${-net} reaches the desk's limit of ₹${desk.dailyLossLimit}`);
+          continue;
+        }
       }
       const deskSymbols = new Set(orders.filter((o) => isDeskOrder(o.clientOrderId)).map((o) => o.symbol));
       const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && deskSymbols.has(p.symbol));
@@ -583,18 +602,30 @@ export class PaperTradingService {
         .sort((a, b) => b.at.getTime() - a.at.getTime());
       // The latest exit of each side decides its own wait.
       const cooling = (['CE', 'PE'] as const).some((side) => comeBackCooling(sold.find((e) => e.side === side) ?? null, signal.side, new Date(), desk));
-      if (cooling) continue;
+      if (cooling) {
+        await refuse('COOLING', 'Still waiting after the last exit');
+        continue;
+      }
       let openLegs = held.length;
 
       let invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
       const bought: string[] = [];
       for (const leg of index.legs[signal.side]) {
-        const symbol = `${index.underlying}-${index.expiry.replace(/-/g, '')}-${leg.strike}-${signal.side}`;
+        const symbol = symbolOf(leg.strike);
         const quantity = Math.floor(desk.budget / 3 / (leg.ltp * index.lotSize)) * index.lotSize;
-        if (quantity < 1) continue;
+        if (quantity < 1) {
+          await refuse('BUDGET', `A third of ₹${desk.budget} does not buy one lot`, [leg]);
+          continue;
+        }
         const cost = investedValue(symbol, quantity, leg.ltp);
-        if (desk.capitalCap > 0 && invested + cost > desk.capitalCap) continue;
-        if (desk.maxOpenLegs > 0 && openLegs >= desk.maxOpenLegs) break;
+        if (desk.capitalCap > 0 && invested + cost > desk.capitalCap) {
+          await refuse('CAPITAL_CAP', `The desk's capital cap of ₹${desk.capitalCap} would be passed`, [leg]);
+          continue;
+        }
+        if (desk.maxOpenLegs > 0 && openLegs >= desk.maxOpenLegs) {
+          await refuse('OPEN_LEGS', `${desk.maxOpenLegs} legs already open`, [leg]);
+          continue;
+        }
         const levels = comeBackLegLevels(leg.ltp, desk);
         try {
           const order = await this.autoBuy(
@@ -617,7 +648,9 @@ export class PaperTradingService {
           openLegs++;
           bought.push(`${paperSymbolLabel(symbol)} qty ${order.quantity} at ₹${order.fillPrice ?? leg.ltp}`);
         } catch (err) {
-          this.logger.log(`breakout desk did not buy ${symbol}: ${(err as Error).message}`);
+          const why = (err as Error).message;
+          if (why !== SENT_FOR_APPROVAL) await refuse('ORDER_REFUSED', why, [leg]);
+          this.logger.log(`breakout desk did not buy ${symbol}: ${why}`);
         }
       }
       if (bought.length) this.alert(userId, 'Breakout desk entry', bought.join(', '), 'TRADES');
@@ -668,26 +701,48 @@ export class PaperTradingService {
       const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED' }).sort({ createdAt: 1 });
       const mine = orders.filter((o) => o.side === SetupDirection.BUY && o.clientOrderId?.startsWith('zth-'));
       const dayStart = istDayStart(new Date()).getTime();
-      if (mine.filter((o) => o.createdAt.getTime() >= dayStart).length >= desk.maxTradesPerDay) return;
-      if (desk.lossStop > 0) {
-        const own = (await this.getPerformance(userId, accountId)).byStrategy.find((g) => g.key === 'AI - ZTH');
-        if (own && own.netPnl <= -desk.lossStop) return;
-      }
       const held = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && mine.some((o) => o.symbol === p.symbol));
       if (held.some((p) => parseContract(p.symbol)?.underlying === index.underlying)) continue;
 
       const symbol = `${index.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
       const clientOrderId = `zth-auto-${symbol}-${istDateOf(new Date())}`;
       if (orders.some((o) => o.clientOrderId === clientOrderId)) continue;
+      const module = squeeze ? 'SQUEEZE' : index.others!.find((o) => o.candidate === c)!.module;
+      const levels = indexDeskLevels(c.ltp, module, desk);
+      const refuse = (gate: string, reason: string) =>
+        this.deskRefusals?.record(account, { desk: 'ZTH', symbol, gate, reason, entry: c.ltp, stop: levels.stopLoss, target: levels.targetPrice });
+      if (mine.filter((o) => o.createdAt.getTime() >= dayStart).length >= desk.maxTradesPerDay) {
+        await refuse('DAILY_LIMIT', `${desk.maxTradesPerDay} trades a day already taken`);
+        continue;
+      }
+      if (desk.lossStop > 0) {
+        const own = (await this.getPerformance(userId, accountId)).byStrategy.find((g) => g.key === 'AI - ZTH');
+        if (own && own.netPnl <= -desk.lossStop) {
+          await refuse('LOSS_STOP', `The desk has lost ₹${-own.netPnl}, which reaches its stop of ₹${desk.lossStop}`);
+          continue;
+        }
+      }
       const expiresToday = c.expiry === istDateOf(new Date());
-      if (expiresToday && !desk.expiryDayTrades) continue;
+      if (expiresToday && !desk.expiryDayTrades) {
+        await refuse('EXPIRY_OFF', 'Buying on the expiry day is off');
+        continue;
+      }
       let lots = Math.floor(desk.amountPerTrade / (c.ltp * c.lotSize));
       if (desk.expiryDayMaxLots > 0 && expiresToday) lots = Math.min(lots, desk.expiryDayMaxLots);
       const quantity = lots * c.lotSize;
-      if (quantity < 1) continue;
-      if (desk.capitalFloor > 0 && (await this.getOwnedAccount(userId, accountId)).cashBalance - investedValue(symbol, quantity, c.ltp) < desk.capitalFloor) continue;
+      if (quantity < 1) {
+        await refuse('BUDGET', `₹${desk.amountPerTrade} does not buy one lot`);
+        continue;
+      }
+      if (desk.capitalFloor > 0 && (await this.getOwnedAccount(userId, accountId)).cashBalance - investedValue(symbol, quantity, c.ltp) < desk.capitalFloor) {
+        await refuse('CASH_FLOOR', `Cash would fall below ₹${desk.capitalFloor}`);
+        continue;
+      }
       const invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
-      if (desk.capitalCap > 0 && invested + investedValue(symbol, quantity, c.ltp) > desk.capitalCap) continue;
+      if (desk.capitalCap > 0 && invested + investedValue(symbol, quantity, c.ltp) > desk.capitalCap) {
+        await refuse('CAPITAL_CAP', `The desk's capital cap of ₹${desk.capitalCap} would be passed`);
+        continue;
+      }
 
       try {
         const order = await this.autoBuy(
@@ -700,14 +755,16 @@ export class PaperTradingService {
             quantity,
             requestedPrice: c.ltp,
             clientOrderId,
-            ...indexDeskLevels(c.ltp, squeeze ? 'SQUEEZE' : index.others!.find((o) => o.candidate === c)!.module, desk),
+            ...levels,
             trailingSl: true,
           },
           desk.mode === 'ASK',
         );
         this.alert(userId, 'Index desk entry', `${paperSymbolLabel(symbol)} qty ${order.quantity} at ₹${order.fillPrice ?? c.ltp}`, 'TRADES');
       } catch (err) {
-        this.logger.log(`index desk did not buy ${symbol}: ${(err as Error).message}`);
+        const why = (err as Error).message;
+        if (why !== SENT_FOR_APPROVAL) await refuse('ORDER_REFUSED', why);
+        this.logger.log(`index desk did not buy ${symbol}: ${why}`);
       }
     }
   }

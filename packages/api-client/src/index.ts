@@ -130,7 +130,7 @@ export interface RejectionTotals {
 /** A setup the scanner refused, and what the candles after it did. */
 export interface RejectionItem {
   symbol: string;
-  service: 'DIRECTIONAL' | 'SWING' | 'POSITIONAL';
+  service: 'DIRECTIONAL' | 'SWING' | 'POSITIONAL' | 'ZTH' | 'COMEBACK';
   gate: string;
   reason: string;
   direction: 'BUY' | 'SELL';

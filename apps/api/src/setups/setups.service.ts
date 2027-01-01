@@ -17,7 +17,7 @@ import { computeAtr, computeEma, round2 } from '../strategy/indicators';
 import { computeMacd, computeRsi } from '../strategy/indicators-extended';
 import { evaluateRadarGates } from '../strategy/radar-gates';
 import { RadarRejection, RadarRejectionDocument } from '../database/schemas/radar-rejection.schema';
-import { buildRejectionReport, istDay, RejectionRecord, RejectionService, ReplayBar, replayRejection } from './rejection-replay';
+import { buildRejectionReport, istDay, RejectionRecord, ReplayBar, ReplayedRejection, replayRejection } from './rejection-replay';
 import { CandidateCheck, PrecomputedSetup, ScanBar, ScanMode, verifyCandidate } from './verify-candidate';
 import { detectMarketRegime, TrendRegime } from '../strategy/market-regime.engine';
 import { OhlcvBar } from '../strategy/indicators';
@@ -59,6 +59,9 @@ import {
   UserSetupPreferenceDocument,
 } from '../database/schemas/user-setup-preference.schema';
 import { TradesService } from '../trades/trades.service';
+
+/** The scanner's own refusals; the desks' are kept apart, per owner. */
+type ScannerRejection = RejectionRecord & { service: RadarRejection['service'] };
 
 const SCANNER_SOURCE = 'LIVE_STRATEGY_SCANNER';
 const OPEN_STATUSES = [SetupStatus.ACTIVE, SetupStatus.TRIGGERED];
@@ -137,7 +140,7 @@ export class SetupsService implements OnModuleInit {
   }
 
   /** Replays the setups the scanner refused over the last `days` days. */
-  async rejectionReport(days = 30, now = new Date()) {
+  async rejectionReport(days = 30, now = new Date(), deskRows?: (since: Date) => Promise<ReplayedRejection[]>) {
     const span = Math.min(180, Math.max(1, Math.floor(days) || 30));
     const since = new Date(now.getTime() - span * 86_400_000);
     const stored = this.rejectionModel
@@ -155,7 +158,7 @@ export class SetupsService implements OnModuleInit {
       );
     }
 
-    const rows = stored.map((r) => {
+    const replayed = stored.map((r) => {
       const record: RejectionRecord = {
         symbol: r.symbol,
         service: r.service,
@@ -170,6 +173,8 @@ export class SetupsService implements OnModuleInit {
       return { ...record, ...replayRejection(record, barsBySymbol.get(r.symbol) ?? []) };
     });
 
+    const rows = [...replayed, ...((await deskRows?.(since)) ?? [])].sort((a, b) => b.rejectedAt.getTime() - a.rejectedAt.getTime());
+
     return {
       days: span,
       ...buildRejectionReport(rows),
@@ -182,7 +187,7 @@ export class SetupsService implements OnModuleInit {
     };
   }
 
-  private async saveRejections(rejections: RejectionRecord[]) {
+  private async saveRejections(rejections: ScannerRejection[]) {
     if (!this.rejectionModel || !rejections.length) return;
     await this.rejectionModel
       .bulkWrite(
@@ -770,10 +775,10 @@ export class SetupsService implements OnModuleInit {
     let scanned = 0;
     let candidatesFound = 0;
     let rejectedLowProb = 0;
-    const refused: RejectionRecord[] = [];
+    const refused: ScannerRejection[] = [];
     const keepRefused = (
       symbol: string,
-      service: RejectionService,
+      service: RadarRejection['service'],
       gate: string,
       reason: string,
       setup: {

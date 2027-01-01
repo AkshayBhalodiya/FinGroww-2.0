@@ -648,6 +648,7 @@ describe('PaperTradingService ledger (replica set)', () => {
       ...extra,
     });
     let indices = [index('NIFTY', 25300), index('BANKNIFTY', 62900, { live: false })];
+    const refusals = { record: jest.fn() };
     const bot = new PaperTradingService(
       accountModel as never,
       orderModel as never,
@@ -658,6 +659,8 @@ describe('PaperTradingService ledger (replica set)', () => {
       { scanZth: async () => ({ indices }) } as never,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       proposals as never,
+      undefined,
+      refusals as never,
     );
     jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
     jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: 100, asOf: new Date(), source: 'TEST' })) as never);
@@ -701,6 +704,8 @@ describe('PaperTradingService ledger (replica set)', () => {
     await bot.setIndexDesk(userId, account.id, { modules: ['TRAP'], capitalFloor: 10_000_000 });
     await bot.sweepIndexDesk(true);
     expect(await bought()).toEqual([]);
+    // What a limit turned down is noted with the levels it would have had.
+    expect(refusals.record.mock.calls.at(-1)![1]).toMatchObject({ desk: 'ZTH', symbol: `NIFTY-${niftyExpiry.replace(/-/g, '')}-25250-PE`, gate: 'CASH_FLOOR', entry: 100, stop: 80, target: 150 });
 
     // A wall reversal has its own stop.
     await bot.setIndexDesk(userId, account.id, { capitalFloor: 0, trapStopPct: 30 });

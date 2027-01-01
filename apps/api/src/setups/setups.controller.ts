@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsEnum, IsInt, IsString, Min, MinLength } from 'class-validator';
 import { SetupCategory, SetupDirection, SetupStatus, TradeMode } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard, OptionalJwtAuthGuard } from '../common/guards/auth.guards';
+import { DeskRefusalsService } from './desk-refusals.service';
 import { SetupsService } from './setups.service';
 
 class ApplySetupDto {
@@ -15,7 +16,10 @@ class ApplySetupDto {
 @ApiTags('Setups & Trade Desk')
 @Controller('api/v1')
 export class SetupsController {
-  constructor(private readonly setupsService: SetupsService) {}
+  constructor(
+    private readonly setupsService: SetupsService,
+    private readonly deskRefusals: DeskRefusalsService,
+  ) {}
 
   @Get('setups')
   @UseGuards(OptionalJwtAuthGuard)
@@ -66,8 +70,10 @@ export class SetupsController {
   @Get('setups/rejection-backtrack')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Replay the setups the scanner refused against the daily bars that followed' })
-  getRejectionBacktrack(@Query('days') days?: string) {
-    return this.setupsService.rejectionReport(Number(days ?? 30));
+  getRejectionBacktrack(@Req() req: { user?: AuthenticatedUser }, @Query('days') days?: string) {
+    // The scanner's refusals are the same for everyone; a desk's are the signed-in owner's own.
+    const userId = req.user?.sub;
+    return this.setupsService.rejectionReport(Number(days ?? 30), new Date(), userId ? (since) => this.deskRefusals.rows(userId, since) : undefined);
   }
 
   @Get('setups/zth/scan')

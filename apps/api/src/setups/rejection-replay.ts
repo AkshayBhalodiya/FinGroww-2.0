@@ -2,7 +2,7 @@
  * Replays a scanner rejection against the daily candles that came after it, to
  * see whether refusing the trade avoided a loss or gave up a win.
  */
-export type RejectionService = 'DIRECTIONAL' | 'SWING' | 'POSITIONAL';
+export type RejectionService = 'DIRECTIONAL' | 'SWING' | 'POSITIONAL' | 'ZTH' | 'COMEBACK';
 
 export type RejectionVerdict = 'SAVED_LOSS' | 'MISSED_WINNER' | 'NEUTRAL' | 'PENDING' | 'NO_DATA';
 
@@ -89,6 +89,29 @@ export function replayRejection(rejection: RejectionRecord, bars: ReplayBar[]): 
 
   const last = later[later.length - 1];
   return closed(later.length >= MAX_SESSIONS ? 'NEUTRAL' : 'PENDING', last.close, last.time);
+}
+
+/**
+ * The same question answered inside the day: minute bars after the refusal, on its own IST day. A trade
+ * that reaches neither level is closed at that day's last price.
+ */
+export function replayIntraday(
+  trade: Pick<RejectionRecord, 'direction' | 'entry' | 'stop' | 'target' | 'rejectedAt'>,
+  bars: ReplayBar[],
+): ReplayResult {
+  const { entry, stop, target, direction, rejectedAt } = trade;
+  const sign = direction === 'BUY' ? 1 : -1;
+  const risk = (entry - stop) * sign;
+  const later = bars.filter((b) => b.time > rejectedAt && istDay(b.time) === istDay(rejectedAt));
+  if (!(risk > 0) || !((target - entry) * sign > 0) || !later.length) return { verdict: 'NO_DATA', r: 0, exit: null, exitAt: null };
+
+  const closed = (verdict: RejectionVerdict, exit: number, exitAt: Date): ReplayResult => ({ verdict, r: round2(((exit - entry) * sign) / risk), exit, exitAt });
+  for (const bar of later) {
+    if (((sign === 1 ? bar.low : bar.high) - stop) * sign <= 0) return closed('SAVED_LOSS', (bar.open - stop) * sign < 0 ? bar.open : stop, bar.time);
+    if (((sign === 1 ? bar.high : bar.low) - target) * sign >= 0) return closed('MISSED_WINNER', (bar.open - target) * sign > 0 ? bar.open : target, bar.time);
+  }
+  const last = later[later.length - 1];
+  return closed('NEUTRAL', last.close, last.time);
 }
 
 function totals(rows: ReplayedRejection[]): RejectionTotals {

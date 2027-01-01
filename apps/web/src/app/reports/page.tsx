@@ -11,13 +11,13 @@ type Group = Report['byGate'][number];
 type Verdict = RejectionItem['verdict'];
 
 const PERIODS: Array<[number, string]> = [[1, 'Last 24 hours'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
-const SERVICE: Record<string, string> = { DIRECTIONAL: 'Directional', SWING: 'Swing', POSITIONAL: 'Positional' };
+const SERVICE: Record<string, string> = { DIRECTIONAL: 'Directional', SWING: 'Swing', POSITIONAL: 'Positional', ZTH: 'AI - ZTH', COMEBACK: 'ComeBack' };
 const VERDICT: Record<Verdict, [string, string]> = {
   SAVED_LOSS: ['Saved a loss', 'var(--bullish)'],
   MISSED_WINNER: ['Missed a winner', 'var(--warning)'],
   NEUTRAL: ['Neither level', 'var(--text-secondary)'],
   PENDING: ['Still running', 'var(--text-secondary)'],
-  NO_DATA: ['Awaiting candles', 'var(--text-muted)'],
+  NO_DATA: ['No candles yet', 'var(--text-muted)'],
 };
 const GATE: Record<string, string> = {
   RSI_EXHAUSTED: 'RSI exhausted',
@@ -28,6 +28,15 @@ const GATE: Record<string, string> = {
   RR_BELOW_MIN: 'Reward below risk',
   HISTORY_CHECK: 'Weak history',
   OPTION_CONTRACT: 'No option contract',
+  DAILY_LIMIT: 'Daily trade limit',
+  LOSS_STOP: 'Loss limit reached',
+  EXPIRY_OFF: 'Expiry day off',
+  BUDGET: 'Budget below one lot',
+  CASH_FLOOR: 'Cash floor',
+  CAPITAL_CAP: 'Capital cap',
+  OPEN_LEGS: 'Open leg limit',
+  COOLING: 'Wait after an exit',
+  ORDER_REFUSED: 'Order refused',
 };
 
 const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -161,7 +170,7 @@ export default function ReportsPage() {
         <div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Rejection report</h1>
           <div style={{ ...muted, color: 'var(--text-secondary)', marginTop: 4 }}>
-            Setups the scanner turned down, replayed on the daily candles that followed
+            Scanner setups replayed on the daily candles that followed; what your AI - ZTH and ComeBack limits turned down, on that day&rsquo;s option prices
           </div>
         </div>
         <div style={row}>
@@ -183,7 +192,7 @@ export default function ReportsPage() {
         <ErrorState message={error} />
       ) : !report || !s?.total ? (
         <Card title="Nothing to replay yet">
-          <div style={muted}>No setup has been rejected in this period. Rejections are recorded every time the Radar scan runs, and can be judged from the next trading session.</div>
+          <div style={muted}>No setup has been rejected in this period. Radar rejections are recorded on every scan and judged from the next session. Desk refusals are recorded while a desk buys by itself or asks first, and judged after the close.</div>
         </Card>
       ) : (
         <>
@@ -200,7 +209,7 @@ export default function ReportsPage() {
           <Card title="By scan">
             <GroupTable first="Scan" groups={report.byService} name={(k) => SERVICE[k] ?? k} />
           </Card>
-          <Card title="By gate" subtitle="Which check refused the setup">
+          <Card title="By gate" subtitle="Which check or limit refused it">
             <GroupTable first="Gate" groups={report.byGate} name={(k) => GATE[k] ?? k} />
           </Card>
 
