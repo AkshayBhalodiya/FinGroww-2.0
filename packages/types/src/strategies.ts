@@ -17,6 +17,14 @@ export const STRATEGY_TEMPLATES: Array<{ value: StrategyTemplate; label: string;
   { value: 'IRON_CONDOR', label: 'Iron condor', view: 'Expect a range, with limited loss', legs: [['SELL', 'CE', 2], ['BUY', 'CE', 4], ['SELL', 'PE', -2], ['BUY', 'PE', -4]] },
 ];
 
+/** Used when a calculated chain names no lot size. */
+const FALLBACK_LOTS: Record<string, number> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 60, MIDCPNIFTY: 120 };
+
+/** Units in one lot of the chain's contracts. */
+export function chainLotSize(chain: { underlying: string; lotSize?: number }): number {
+  return chain.lotSize && chain.lotSize > 1 ? chain.lotSize : (FALLBACK_LOTS[chain.underlying] ?? 1);
+}
+
 /** Legs priced from the chain. null when the chain lacks a needed strike or premium. */
 export function buildStrategy(
   template: StrategyTemplate,

@@ -1025,7 +1025,7 @@ export default function PaperTradingPage() {
                   </button>
                 ))}
                 <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
-                  {(segment === 'STOCK' ? ['1', '10', '25', '50'] : [1, 2, 5].map((n) => String(n * (contracts?.lotSize ?? 0)))).map((q) => (
+                  {(segment === 'STOCK' ? ['1', '10', '25', '50'] : contracts ? [1, 2, 5].map((n) => String(n * contracts.lotSize)) : []).map((q) => (
                     <button
                       key={q}
                       type="button"

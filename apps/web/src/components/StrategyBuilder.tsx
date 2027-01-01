@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { buildStrategy, OptionChainSnapshotDto, PayoffLegInput, STRATEGY_TEMPLATES, StrategyPayoffResponse, StrategyTemplate } from '@atp/types';
+import { buildStrategy, chainLotSize, OptionChainSnapshotDto, PayoffLegInput, STRATEGY_TEMPLATES, StrategyPayoffResponse, StrategyTemplate } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { LiveAreaChart } from './ui/LiveChart';
 import { Card } from './ui/Primitives';
@@ -24,7 +24,7 @@ export function StrategyBuilder({ chain }: { chain: OptionChainSnapshotDto }) {
   const [result, setResult] = useState<{ legs: PayoffLegInput[]; payoff: StrategyPayoffResponse; key: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const lotSize = chain.underlying === 'BANKNIFTY' ? 30 : 65;
+  const lotSize = chainLotSize(chain);
   const legs = buildStrategy(template, chain.strikes, chain.spotPrice, lotSize, Math.max(1, lots));
   // A result belongs to the chain and choices it was calculated from.
   const key = [chain.underlying, chain.expiry, chain.timestamp, template, lots].join('|');

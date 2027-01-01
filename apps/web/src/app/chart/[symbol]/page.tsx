@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Layers, ShieldCheck, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
-import { CandleInterval, InstrumentItem, InstrumentType, MarketCandleDto, SetupItem, chartReadings } from '@atp/types';
+import { PAPER_INDICES, CandleInterval, InstrumentItem, InstrumentType, MarketCandleDto, SetupItem, chartReadings } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card } from '../../../components/ui/Primitives';
 import { CandlestickChart, ChartSetupOverlay, ChartStyle } from '../../../components/ui/CandlestickChart';
@@ -334,7 +334,7 @@ export default function SymbolChartPage() {
             <button type="button" style={chip(false)} onClick={() => setTick((n) => n + 1)}>Refresh</button>
             <Link href="/replay" style={{ ...chip(false), textDecoration: 'none' }}>Replay</Link>
             <Link
-              href={`/options?symbol=${encodeURIComponent(rawSymbol === 'BANKNIFTY' || rawSymbol === 'NIFTY' ? rawSymbol : 'NIFTY')}`}
+              href={`/options?symbol=${encodeURIComponent((PAPER_INDICES as readonly string[]).includes(rawSymbol) ? rawSymbol : 'NIFTY')}`}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',

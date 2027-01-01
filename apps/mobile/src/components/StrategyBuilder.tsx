@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { buildStrategy, OptionChainSnapshotDto, STRATEGY_TEMPLATES, StrategyPayoffResponse, StrategyTemplate } from '@atp/types';
+import { buildStrategy, chainLotSize, OptionChainSnapshotDto, STRATEGY_TEMPLATES, StrategyPayoffResponse, StrategyTemplate } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { mobileApiClient } from '../lib/secure-api';
 import { BarList } from './MobileCharts';
@@ -13,7 +13,7 @@ export function StrategyBuilder({ chain }: { chain: OptionChainSnapshotDto }) {
   const [result, setResult] = useState<{ payoff: StrategyPayoffResponse; key: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const lotSize = chain.underlying === 'BANKNIFTY' ? 30 : 65;
+  const lotSize = chainLotSize(chain);
   const count = Math.max(1, Math.floor(Number(lots)) || 1);
   const legs = buildStrategy(template, chain.strikes, chain.spotPrice, lotSize, count);
   // A result belongs to the chain and choices it was calculated from.

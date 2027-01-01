@@ -52,20 +52,32 @@ export default function OptionsPage() {
   const [orderError, setOrderError] = useState<string | null>(null);
   const [placingOrder, setPlacingOrder] = useState(false);
 
+  // Other pages link here with ?symbol=.
+  useEffect(() => {
+    const symbol = new URLSearchParams(window.location.search).get('symbol')?.toUpperCase();
+    if (symbol) setUnderlying(symbol);
+  }, []);
+
   useEffect(() => {
     apiClient.getOptionUnderlyings().then((r) => setUnderlyings(r.data)).catch(() => {});
     apiClient.getPreferences().then((r) => setProduct(r.data.defaultProduct)).catch(() => {});
   }, []);
 
   useEffect(() => {
+    // A late answer for the previous underlying must not replace this one's expiries.
+    let alive = true;
     setExpiry(undefined);
     apiClient
       .getOptionContracts(underlying)
       .then((res) => {
+        if (!alive) return;
         setExpiries(res.data.expiries);
         setExpiry(res.data.expiries[0]);
       })
-      .catch((err) => setError((err as Error).message));
+      .catch((err) => alive && setError((err as Error).message));
+    return () => {
+      alive = false;
+    };
   }, [underlying]);
 
   useEffect(() => {

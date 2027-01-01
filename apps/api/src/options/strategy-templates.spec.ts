@@ -1,4 +1,4 @@
-import { buildStrategy, OptionStrikeRow } from '@atp/types';
+import { chainLotSize, buildStrategy, OptionStrikeRow } from '@atp/types';
 
 const rows: OptionStrikeRow[] = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((i) => ({
   strike: 100 + i * 10,
@@ -20,5 +20,16 @@ describe('buildStrategy', () => {
     expect(buildStrategy('IRON_CONDOR', rows.slice(2, 7), 100, 65, 1)).toBeNull();
     expect(buildStrategy('LONG_CALL', [{ strike: 100 }], 100, 65, 1)).toBeNull();
     expect(buildStrategy('LONG_CALL', [], 100, 65, 1)).toBeNull();
+  });
+});
+
+describe('chainLotSize', () => {
+  it.each([
+    ['the lot the chain reports', 'RELIANCE', 500, 500],
+    ['the FINNIFTY lot when the chain reports none', 'FINNIFTY', undefined, 60],
+    ['the MIDCPNIFTY lot when the chain reports only 1', 'MIDCPNIFTY', 1, 120],
+    ['one unit for a symbol with no known lot', 'SOMESTOCK', undefined, 1],
+  ])('uses %s', (_label, underlying, lotSize, expected) => {
+    expect(chainLotSize({ underlying, lotSize })).toBe(expected);
   });
 });
