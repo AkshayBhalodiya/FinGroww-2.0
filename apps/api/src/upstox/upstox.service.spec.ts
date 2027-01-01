@@ -166,3 +166,83 @@ describe('Upstox market data', () => {
     expect((await service.status(owner)).connected).toBe(false);
   });
 });
+
+describe('Upstox keys entered in the app', () => {
+  const alice = { sub: 'u1', email: 'alice@example.test' };
+  const bob = { sub: 'u2', email: 'bob@example.test' };
+  const keys = { apiKey: 'b40e12345678942e', apiSecret: 'ui-secret', redirectUri: 'http://localhost:3000/brokers' };
+  const onlyCrypto = { MFA_ENCRYPTION_KEY: key };
+  let fetchMock: jest.Mock;
+
+  beforeEach(() => {
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as never;
+  });
+
+  it('lets the first user who saves them connect, and nobody else after that', async () => {
+    const { service } = build(onlyCrypto);
+    expect(await service.status(alice)).toMatchObject({ configured: false, canSave: true, keyHint: null });
+
+    await service.saveKeys(alice, keys);
+
+    expect(await service.status(alice)).toMatchObject({ configured: true, allowed: true, canSave: true, keyHint: 'b40••••42e', redirectUri: keys.redirectUri });
+    expect(await service.status(bob)).toMatchObject({ allowed: false, canSave: false, keyHint: null, redirectUri: null });
+    await expect(service.saveKeys(bob, keys)).rejects.toThrow('Another');
+    await expect(service.removeKeys(bob)).rejects.toThrow('owner');
+  });
+
+  it('keeps the secret encrypted and never reports it', async () => {
+    const { service, stored } = build(onlyCrypto);
+    await service.saveKeys(alice, keys);
+    expect(JSON.stringify(stored())).not.toContain('ui-secret');
+    expect(JSON.stringify(await service.status(alice))).not.toContain('ui-secret');
+  });
+
+  it('logs in with the saved keys', async () => {
+    const { service } = build(onlyCrypto);
+    await service.saveKeys(alice, keys);
+    const url = new URL(await service.authorizeUrl(alice));
+    expect(url.searchParams.get('client_id')).toBe(keys.apiKey);
+    fetchMock.mockResolvedValueOnce(reply({ access_token: 'token-abc' }));
+    await service.connect(alice, 'code-1', url.searchParams.get('state')!);
+    expect(String(fetchMock.mock.calls[0][1].body)).toContain('client_secret=ui-secret');
+    expect((await service.status(alice)).connected).toBe(true);
+  });
+
+  it('keeps the saved secret when an edit leaves it blank, and asks for a new login', async () => {
+    const { service } = build(onlyCrypto);
+    await service.saveKeys(alice, keys);
+    const state = new URL(await service.authorizeUrl(alice)).searchParams.get('state')!;
+    fetchMock.mockResolvedValueOnce(reply({ access_token: 'token-abc' }));
+    await service.connect(alice, 'code-1', state);
+
+    await service.saveKeys(alice, { apiKey: 'new-key-0000000', redirectUri: keys.redirectUri });
+
+    expect((await service.status(alice)).connected).toBe(false);
+    const again = new URL(await service.authorizeUrl(alice)).searchParams.get('state')!;
+    fetchMock.mockResolvedValueOnce(reply({ access_token: 'token-def' }));
+    await service.connect(alice, 'code-2', again);
+    expect(String(fetchMock.mock.calls[1][1].body)).toContain('client_secret=ui-secret');
+  });
+
+  it('needs a secret the first time and an encryption key on the server', async () => {
+    await expect(build(onlyCrypto).service.saveKeys(alice, { apiKey: 'k', redirectUri: keys.redirectUri })).rejects.toThrow('secret');
+    await expect(build({}).service.saveKeys(alice, keys)).rejects.toThrow('MFA_ENCRYPTION_KEY');
+  });
+
+  it('leaves saving to the named owner when the server names one', async () => {
+    const { service } = build({ MFA_ENCRYPTION_KEY: key, UPSTOX_OWNER_EMAIL: 'alice@example.test' });
+    expect((await service.status(bob)).canSave).toBe(false);
+    await expect(service.saveKeys(bob, keys)).rejects.toThrow('owner');
+    await service.saveKeys(alice, keys);
+    expect((await service.status(alice)).allowed).toBe(true);
+  });
+
+  it('forgets the keys and the login when removed', async () => {
+    const { service, stored } = build(onlyCrypto);
+    await service.saveKeys(alice, keys);
+    await service.removeKeys(alice);
+    expect(await service.status(bob)).toMatchObject({ configured: false, canSave: true });
+    expect(JSON.stringify(stored())).not.toContain(keys.apiKey);
+  });
+});

@@ -218,6 +218,11 @@ export interface LiveHoldingsDto {
 }
 
 export interface UpstoxStatusDto {
+  /** This user may enter or change the app keys. */
+  canSave: boolean;
+  /** Start and end of the key saved in the app; null when none is saved or it is not yours. */
+  keyHint: string | null;
+  redirectUri: string | null;
   /** The app keys, redirect address and owner are set on the server. */
   configured: boolean;
   /** This user is the owner who may connect. */

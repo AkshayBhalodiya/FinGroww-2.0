@@ -86,56 +86,126 @@ export class UpstoxService {
     @InjectModel(UpstoxSession.name) private readonly sessions: Model<UpstoxSessionDocument>,
   ) {}
 
-  private settings() {
-    const read = (name: string) => this.config.get<string>(name)?.trim() || '';
+  private env(name: string): string {
+    return this.config.get<string>(name)?.trim() || '';
+  }
+
+  /** Keys saved in the app win over .env; the owner named in .env still decides who may save them. */
+  private async settings() {
+    const row = await this.sessions.findOne({ key: KEY });
+    const cryptoKey = this.env('MFA_ENCRYPTION_KEY');
+    const namedOwner = this.env('UPSTOX_OWNER_EMAIL').toLowerCase();
+    let secret = '';
+    if (row?.appKey && row.appSecret) {
+      try {
+        secret = decryptSecret(row.appSecret, cryptoKey);
+      } catch {
+        secret = '';
+      }
+      return { apiKey: row.appKey, secret, redirectUri: row.redirectUri ?? '', owner: namedOwner || (row.appOwner ?? ''), cryptoKey, namedOwner, saved: true };
+    }
     return {
-      apiKey: read('UPSTOX_API_KEY'),
-      secret: read('UPSTOX_API_SECRET'),
-      redirectUri: read('UPSTOX_REDIRECT_URI'),
-      owner: read('UPSTOX_OWNER_EMAIL').toLowerCase(),
-      cryptoKey: read('MFA_ENCRYPTION_KEY'),
+      apiKey: this.env('UPSTOX_API_KEY'),
+      secret: this.env('UPSTOX_API_SECRET'),
+      redirectUri: this.env('UPSTOX_REDIRECT_URI'),
+      owner: namedOwner,
+      cryptoKey,
+      namedOwner,
+      saved: false,
     };
   }
 
-  private configured(): boolean {
-    return Object.values(this.settings()).every(Boolean);
+  private static complete(s: { apiKey: string; secret: string; redirectUri: string; owner: string; cryptoKey: string }): boolean {
+    return Boolean(s.apiKey && s.secret && s.redirectUri && s.owner && s.cryptoKey);
   }
 
-  private owns(user: UpstoxUser): boolean {
-    const { owner } = this.settings();
+  private static owns(user: UpstoxUser, owner: string): boolean {
     return Boolean(owner) && user.email.toLowerCase() === owner;
   }
 
-  private assertOwner(user: UpstoxUser): void {
-    if (!this.configured()) {
-      throw new BadRequestException({ code: 'UPSTOX_NOT_CONFIGURED', message: 'Upstox keys are not set on the server' });
+  private async owner(user: UpstoxUser): Promise<boolean> {
+    return UpstoxService.owns(user, (await this.settings()).owner);
+  }
+
+  private async assertOwner(user: UpstoxUser) {
+    const settings = await this.settings();
+    if (!UpstoxService.complete(settings)) {
+      throw new BadRequestException({ code: 'UPSTOX_NOT_CONFIGURED', message: 'Upstox keys are not set up yet' });
     }
-    if (!this.owns(user)) {
-      throw new ForbiddenException({ code: 'UPSTOX_NOT_OWNER', message: 'Only the owner named on the server can connect Upstox' });
+    if (!UpstoxService.owns(user, settings.owner)) {
+      throw new ForbiddenException({ code: 'UPSTOX_NOT_OWNER', message: 'Only the owner of the Upstox keys can connect it' });
     }
+    return settings;
+  }
+
+  /** Saves the app keys from the Upstox developer console. Changing them drops the current login. */
+  async saveKeys(user: UpstoxUser, keys: { apiKey: string; apiSecret?: string; redirectUri: string }): Promise<UpstoxStatusDto> {
+    const email = user.email.toLowerCase();
+    const cryptoKey = this.env('MFA_ENCRYPTION_KEY');
+    if (!cryptoKey) {
+      throw new BadRequestException({ code: 'UPSTOX_NO_ENCRYPTION_KEY', message: "Set MFA_ENCRYPTION_KEY in the server's .env first; the secret is stored encrypted with it" });
+    }
+    const named = this.env('UPSTOX_OWNER_EMAIL').toLowerCase();
+    if (named && named !== email) {
+      throw new ForbiddenException({ code: 'UPSTOX_NOT_OWNER', message: 'Only the owner named on the server can save Upstox keys' });
+    }
+    const row = await this.sessions.findOne({ key: KEY });
+    if (!named && row?.appOwner && row.appOwner !== email) {
+      throw new ForbiddenException({ code: 'UPSTOX_NOT_OWNER', message: 'Another user has already set up Upstox on this server' });
+    }
+    const appSecret = keys.apiSecret ? encryptSecret(keys.apiSecret, cryptoKey) : row?.appSecret;
+    if (!appSecret) throw new BadRequestException({ code: 'UPSTOX_SECRET_MISSING', message: 'Enter the API secret as well' });
+    await this.forget();
+    await this.sessions.updateOne(
+      { key: KEY },
+      { $set: { key: KEY, appKey: keys.apiKey, appSecret, redirectUri: keys.redirectUri, appOwner: email } },
+      { upsert: true },
+    );
+    return this.status(user);
+  }
+
+  /** Forgets the keys entered in the app and the login made with them. */
+  async removeKeys(user: UpstoxUser): Promise<UpstoxStatusDto> {
+    if (!(await this.owner(user))) {
+      throw new ForbiddenException({ code: 'UPSTOX_NOT_OWNER', message: 'Only the owner of the Upstox keys can remove them' });
+    }
+    await this.forget();
+    await this.sessions.updateOne({ key: KEY }, { $unset: { appKey: 1, appSecret: 1, redirectUri: 1, appOwner: 1 } });
+    return this.status(user);
   }
 
   private async token(): Promise<{ value: string; expiresAt: Date } | null> {
-    if (!this.configured()) return null;
+    const settings = await this.settings();
+    if (!UpstoxService.complete(settings)) return null;
     const row = await this.sessions.findOne({ key: KEY });
     if (!row?.token || !row.expiresAt || row.expiresAt.getTime() <= Date.now()) return null;
     try {
-      return { value: decryptSecret(row.token, this.settings().cryptoKey), expiresAt: row.expiresAt };
+      return { value: decryptSecret(row.token, settings.cryptoKey), expiresAt: row.expiresAt };
     } catch {
       return null;
     }
   }
 
   async status(user: UpstoxUser): Promise<UpstoxStatusDto> {
-    const allowed = this.owns(user);
+    const settings = await this.settings();
+    const allowed = UpstoxService.owns(user, settings.owner);
     const token = allowed ? await this.token() : null;
-    return { configured: this.configured(), allowed, connected: token !== null, expiresAt: token?.expiresAt.toISOString() ?? null };
+    // With no owner named or saved yet, whoever saves keys first becomes the owner.
+    const canSave = Boolean(settings.cryptoKey) && (allowed || !settings.owner);
+    return {
+      configured: UpstoxService.complete(settings),
+      allowed,
+      connected: token !== null,
+      expiresAt: token?.expiresAt.toISOString() ?? null,
+      canSave,
+      keyHint: allowed && settings.saved ? `${settings.apiKey.slice(0, 3)}••••${settings.apiKey.slice(-3)}` : null,
+      redirectUri: allowed && settings.saved ? settings.redirectUri : null,
+    };
   }
 
   /** Where to send the owner to log in. */
   async authorizeUrl(user: UpstoxUser): Promise<string> {
-    this.assertOwner(user);
-    const { apiKey, redirectUri } = this.settings();
+    const { apiKey, redirectUri } = await this.assertOwner(user);
     const state = randomBytes(24).toString('hex');
     await this.sessions.updateOne({ key: KEY }, { $set: { key: KEY, state, stateExpiresAt: new Date(Date.now() + STATE_MS) } }, { upsert: true });
     const query = new URLSearchParams({ response_type: 'code', client_id: apiKey, redirect_uri: redirectUri, state });
@@ -144,13 +214,12 @@ export class UpstoxService {
 
   /** Exchanges the code Upstox sent back for a token. */
   async connect(user: UpstoxUser, code: string, state: string): Promise<UpstoxStatusDto> {
-    this.assertOwner(user);
+    const { apiKey, secret, redirectUri, cryptoKey } = await this.assertOwner(user);
     const row = await this.sessions.findOne({ key: KEY });
     if (!row?.state || row.state !== state || (row.stateExpiresAt?.getTime() ?? 0) <= Date.now()) {
       throw new BadRequestException({ code: 'UPSTOX_STATE', message: 'This login has expired or was already used; start it again' });
     }
     await this.sessions.updateOne({ key: KEY }, { $unset: { state: 1, stateExpiresAt: 1 } });
-    const { apiKey, secret, redirectUri, cryptoKey } = this.settings();
     const res = await fetch(`${API}/login/authorization/token`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -164,7 +233,7 @@ export class UpstoxService {
   }
 
   async disconnect(user: UpstoxUser): Promise<UpstoxStatusDto> {
-    this.assertOwner(user);
+    await this.assertOwner(user);
     await this.forget();
     return this.status(user);
   }
@@ -191,7 +260,7 @@ export class UpstoxService {
 
   /** The owner's profit or loss for the day. `pnl` is null when connected but Upstox did not give a usable answer. */
   async todayPnl(user: UpstoxUser): Promise<{ connected: false } | { connected: true; pnl: number | null }> {
-    const token = this.owns(user) ? await this.token() : null;
+    const token = (await this.owner(user)) ? await this.token() : null;
     if (!token) return { connected: false };
     const body = await this.read<{ data?: Array<{ realised?: number; unrealised?: number }> }>('/portfolio/short-term-positions', {}, token.value)
       .catch(() => null);
@@ -203,7 +272,7 @@ export class UpstoxService {
 
   /** What the owner holds in Upstox. `holdings` is null when not connected or either list could not be read. */
   async holdings(user: UpstoxUser): Promise<LiveHoldingsDto> {
-    const token = this.owns(user) ? await this.token() : null;
+    const token = (await this.owner(user)) ? await this.token() : null;
     if (!token) return { connected: false, holdings: null };
     const list = (path: string) => this.read<{ data?: UpstoxHeld[] }>(path, {}, token.value).then((body) => body?.data).catch(() => undefined);
     const held = await list('/portfolio/long-term-holdings');

@@ -483,6 +483,12 @@ export class AtpApiClient {
   getUpstoxStatus(): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
     return this.request('/api/v1/upstox/status');
   }
+  saveUpstoxKeys(body: { apiKey: string; apiSecret?: string; redirectUri: string }): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/keys', { method: 'PUT', body: JSON.stringify(body) });
+  }
+  removeUpstoxKeys(): Promise<ApiSuccessResponse<UpstoxStatusDto>> {
+    return this.request('/api/v1/upstox/keys', { method: 'DELETE' });
+  }
   getUpstoxLoginUrl(): Promise<ApiSuccessResponse<{ url: string }>> {
     return this.request('/api/v1/upstox/login-url', { method: 'POST' });
   }

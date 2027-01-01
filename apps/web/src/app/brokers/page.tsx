@@ -15,6 +15,80 @@ import { apiClient } from '../../lib/api';
 
 const upstoxButton = { padding: '7px 12px', borderRadius: 6, border: 'none', backgroundColor: colors.brandPrimary, color: '#fff', fontWeight: 600 } as const;
 
+const upstoxField = { height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
+
+/** Where the user pastes the key and secret of their own Upstox developer app. The secret is never sent back. */
+function UpstoxKeys({ status, onSaved, onError }: { status: UpstoxStatusDto; onSaved: (s: UpstoxStatusDto) => void; onError: (message: string | null) => void }) {
+  const [editing, setEditing] = useState(!status.keyHint);
+  const [apiKey, setApiKey] = useState('');
+  const [apiSecret, setApiSecret] = useState('');
+  const [redirect, setRedirect] = useState(status.redirectUri ?? '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!status.redirectUri) setRedirect(`${window.location.origin}/brokers`);
+  }, [status.redirectUri]);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    onError(null);
+    setSaving(true);
+    try {
+      const res = await apiClient.saveUpstoxKeys({ apiKey: apiKey.trim(), apiSecret: apiSecret.trim() || undefined, redirectUri: redirect });
+      setApiKey('');
+      setApiSecret('');
+      setEditing(false);
+      onSaved(res.data);
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: 10, width: '100%', maxWidth: 520 }}>
+      <ol style={{ margin: 0, paddingLeft: 18, color: colors.textSecondary, display: 'grid', gap: 4 }}>
+        <li>
+          Open <a href="https://account.upstox.com/developer/apps" target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>account.upstox.com/developer/apps</a> and make a new app.
+        </li>
+        <li>Give it this Redirect URL: <code style={{ userSelect: 'all' }}>{redirect}</code></li>
+        <li>Copy its API key and secret here, save, then log in.</li>
+      </ol>
+      {!editing ? (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span>API key {status.keyHint} · secret saved</span>
+          <button type="button" style={upstoxButton} onClick={() => setEditing(true)}>Edit keys</button>
+          <button
+            type="button"
+            style={{ ...upstoxButton, backgroundColor: colors.bearish }}
+            onClick={() => void apiClient.removeUpstoxKeys().then((res) => { setEditing(true); onSaved(res.data); }).catch((err) => onError((err as Error).message))}
+          >
+            Remove keys
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={(e) => void save(e)} style={{ display: 'grid', gap: 8 }}>
+          <label style={{ display: 'grid', gap: 4 }}>
+            <span>API key</span>
+            <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} required autoComplete="off" spellCheck={false} style={upstoxField} />
+          </label>
+          <label style={{ display: 'grid', gap: 4 }}>
+            <span>API secret{status.keyHint ? ' (leave blank to keep the saved one)' : ''}</span>
+            <input type="password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} required={!status.keyHint} autoComplete="new-password" style={upstoxField} />
+          </label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="submit" disabled={saving} style={upstoxButton}>{saving ? 'Saving' : 'Save keys'}</button>
+            {status.keyHint && (
+              <button type="button" style={{ ...upstoxButton, backgroundColor: 'transparent', color: 'var(--text-secondary)' }} onClick={() => setEditing(false)}>Cancel</button>
+            )}
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 /** Log in to Upstox for live option prices. Upstox sends the owner back here with a one-time code. */
 function UpstoxCard() {
   const [status, setStatus] = useState<UpstoxStatusDto | null>(null);
@@ -48,12 +122,14 @@ function UpstoxCard() {
       {error && <ErrorState message={error} />}
       {status && (
         <div style={{ display: 'grid', gap: 10, justifyItems: 'start', fontSize: '0.84rem' }}>
-          {!status.configured && (
+          {status.canSave && <UpstoxKeys key={status.keyHint ?? 'none'} status={status} onSaved={setStatus} onError={setError} />}
+          {!status.canSave && !status.allowed && (
             <div style={{ color: colors.textSecondary }}>
-              Not set up. Add UPSTOX_API_KEY, UPSTOX_API_SECRET, UPSTOX_REDIRECT_URI, UPSTOX_OWNER_EMAIL and MFA_ENCRYPTION_KEY to the server&apos;s .env file, then restart it.
+              {status.configured
+                ? 'Another user has set up Upstox on this server.'
+                : "Upstox cannot be set up here: the server needs MFA_ENCRYPTION_KEY in its .env file, and if it names an UPSTOX_OWNER_EMAIL only that user can."}
             </div>
           )}
-          {status.configured && !status.allowed && <div style={{ color: colors.textSecondary }}>Only the owner named on the server can connect Upstox.</div>}
           {status.configured && status.allowed && (
             <>
               <div style={{ color: status.connected ? colors.bullish : colors.textSecondary }}>
