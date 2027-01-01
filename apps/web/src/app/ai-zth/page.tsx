@@ -70,7 +70,12 @@ function Table({ columns, empty, children }: { columns: Array<[string, boolean?]
 
 const MODES: Array<[IndexDeskSettings['mode'], string]> = [['MANUAL', 'I place each buy'], ['ASK', 'Ask me, then buy'], ['AUTO', 'Buy automatically']];
 const MODE_NOTE = { MANUAL: 'You place each buy yourself', ASK: 'The server asks before it buys', AUTO: 'The server buys confirmed setups' };
-const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices'>, string]> = [
+const MODULES: Array<[string, string]> = [
+  ['SQUEEZE', 'Writer squeeze breakout'],
+  ['TRAP', 'Reversal at the max pain wall'],
+  ['GAMMA', 'Afternoon breakout (higher risk)'],
+];
+const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices' | 'modules'>, string]> = [
   ['amountPerTrade', 'Amount per trade (₹)'],
   ['capitalCap', 'Capital cap (₹, 0 = none)'],
   ['maxTradesPerDay', 'Most trades a day'],
@@ -79,6 +84,8 @@ const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices'>, stri
   ['t1SellPct', 'Sell at T1 (% of lots, 0 = hold)'],
   ['t2SellPct', 'Sell at T2 (% of lots, 0 = hold)'],
   ['lossStop', 'Stop after losing (₹, 0 = never)'],
+  ['capitalFloor', 'Keep this much cash (₹, 0 = none)'],
+  ['expiryDayMaxLots', 'Most lots on expiry day (0 = no cap)'],
 ];
 
 function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy: boolean; onSave: (next: IndexDeskSettings) => void }) {
@@ -111,6 +118,19 @@ function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy:
             </label>
           ))}
         </div>
+        <div style={row}>
+          <span style={muted}>Automatic buying uses</span>
+          {MODULES.map(([key, label]) => (
+            <label key={key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input
+                type="checkbox"
+                checked={draft.modules.includes(key)}
+                onChange={(e) => setDraft({ ...draft, modules: e.target.checked ? [...draft.modules, key] : draft.modules.filter((m) => m !== key) })}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
         <div style={muted}>T1 is a third and T2 two thirds of the way to the target. Only whole lots are sold. After T1 the stop moves to your buy price, after T2 to T1.</div>
         <div><button type="submit" style={button} disabled={busy}>Save settings</button></div>
         <div style={muted}>Automatic and ask-first buying check for setups every 3 minutes, between 09:20 and 14:40 IST, on live NSE prices only. &ldquo;Stop all auto buying&rdquo; on AI Radar stops them too.</div>
@@ -119,7 +139,7 @@ function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy:
   );
 }
 
-function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDeskSettings; busy: boolean; onBuy: (lots: number) => void }) {
+function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDeskSettings; busy: boolean; onBuy: (lots: number, candidate?: NonNullable<Index['candidate']>) => void }) {
   const [lots, setLots] = useState(1);
   const c = index.candidate && withLevels(index.candidate, desk);
   const confirmed = index.status === 'SQUEEZE_CONFIRMED';
@@ -150,6 +170,18 @@ function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDes
             </div>
           </>
         )}
+        {(index.others ?? []).map((other) => {
+          const o = withLevels(other.candidate, desk);
+          return (
+            <div key={other.module} style={{ ...row, justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+              <span>
+                <span style={{ color: 'var(--bullish)' }}>{o.strategy}</span>: {o.strike} {o.optionType} at {money(o.ltp)}
+                <span style={muted}> · stop {money(o.sl)} · target {money(o.t1)}</span>
+              </span>
+              <button type="button" style={button} disabled={busy} onClick={() => onBuy(lots, other.candidate)}>Paper buy {o.strike} {o.optionType}</button>
+            </div>
+          );
+        })}
       </div>
     </Card>
   );
@@ -186,9 +218,9 @@ export default function AiZthPage() {
     return () => clearInterval(timer);
   }, [load]);
 
-  async function buy(index: Index, lots: number) {
-    if (!index.candidate || !book) return;
-    const c = withLevels(index.candidate, book.account.indexDesk);
+  async function buy(index: Index, lots: number, candidate = index.candidate) {
+    if (!candidate || !book) return;
+    const c = withLevels(candidate, book.account.indexDesk);
     setBusy(true);
     setMessage(null);
     try {
@@ -297,7 +329,7 @@ export default function AiZthPage() {
         <>
           {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} desk={book?.account.indexDesk} busy={busy || !book} onBuy={(lots) => void buy(index, lots)} />)}
+            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} desk={book?.account.indexDesk} busy={busy || !book} onBuy={(lots, candidate) => void buy(index, lots, candidate ?? index.candidate)} />)}
           </div>
           <Card title={`Open positions (${open.length})`} subtitle="Stop-loss and target are watched by the server">
             <Table columns={[['Contract', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No position from this desk is open.'}>
@@ -354,6 +386,9 @@ export default function AiZthPage() {
             <li>Scans run between 09:20 and 14:40 IST on NIFTY and BANKNIFTY.</li>
             <li>A call setup needs the index at or above its VWAP with put-call ratio 1.05 or higher.</li>
             <li>A put setup needs the index at or below its VWAP with put-call ratio 0.88 or lower.</li>
+            <li>Reversal at the wall: price 0.5% or more from max pain and 0.3% or more from VWAP on the same side, and the last closed bar turns back.</li>
+            <li>Afternoon breakout: from 12:45, a close outside the previous hour when that hour was no wider than 0.35%.</li>
+            <li>Automatic buying uses only the setups ticked in Settings; the last two are off until you tick them.</li>
             <li>The contract is one strike out of the money on the nearest expiry.</li>
             <li>Stop-loss is {book?.account.indexDesk?.stopPct ?? 35}% below the option price; the target is {book?.account.indexDesk?.targetPct ?? 60}% above it.</li>
             <li>The stop-loss trails: the server can move it up as the price rises.</li>

@@ -602,6 +602,33 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect((await bought()).length).toBe(1);
     expect((await bot.listProposals(userId, account.id)).map((p) => p.symbol)).toEqual([bank]);
     expect((await bot.getAccount(userId, account.id)).indexDesk).toMatchObject({ mode: 'ASK', amountPerTrade: 14000, stopPct: 20 });
+
+    // Another module buys only once switched on, within the expiry-day lot cap and above the cash floor.
+    await orderModel.deleteMany({});
+    await proposals.deleteMany({});
+    const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+    const reversal = { strike: 25250, optionType: 'PE', expiry: niftyExpiry, ltp: 100, lotSize: 65 };
+    indices = [index('NIFTY', 25300, { status: 'SCANNING', others: [{ module: 'TRAP', candidate: reversal }] })];
+    await bot.setIndexDesk(userId, account.id, { mode: 'AUTO' });
+    await bot.sweepIndexDesk(true);
+    expect(await bought()).toEqual([]);
+
+    await bot.setIndexDesk(userId, account.id, { modules: ['TRAP'], capitalFloor: 10_000_000 });
+    await bot.sweepIndexDesk(true);
+    expect(await bought()).toEqual([]);
+
+    await bot.setIndexDesk(userId, account.id, { capitalFloor: 0 });
+    await bot.sweepIndexDesk(true);
+    expect((await bought()).map((b) => b.slice(0, 2))).toEqual([[`NIFTY-${niftyExpiry.replace(/-/g, '')}-25250-PE`, 130]]);
+
+    // On the day a contract expires, no more lots than the cap.
+    await orderModel.deleteMany({});
+    indices = [index('NIFTY', 25300, { status: 'SCANNING', others: [{ module: 'TRAP', candidate: { ...reversal, expiry: today } }] })];
+    await bot.setIndexDesk(userId, account.id, { expiryDayMaxLots: 1 });
+    jest.spyOn(bot as never, 'submitOrder').mockImplementation((async (_: string, request: { quantity: number }) => ({ quantity: request.quantity, requested: request })) as never);
+    const spy = bot.submitOrder as unknown as jest.Mock;
+    await bot.sweepIndexDesk(true);
+    expect(spy.mock.calls[0][1].quantity).toBe(65);
   });
 
   it('books part of an index desk position at T1 and T2, then the rest at the target', async () => {

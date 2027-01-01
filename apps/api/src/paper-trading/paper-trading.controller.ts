@@ -68,6 +68,9 @@ class IndexDeskDto {
   @IsOptional() @IsNumber() @Min(0) @Max(50) t2SellPct?: number;
   @IsOptional() @IsArray() @IsIn(['NIFTY', 'BANKNIFTY'], { each: true }) indices?: string[];
   @IsOptional() @IsNumber() @Min(0) lossStop?: number;
+  @IsOptional() @IsArray() @IsIn(['SQUEEZE', 'TRAP', 'GAMMA'], { each: true }) modules?: string[];
+  @IsOptional() @IsInt() @Min(0) @Max(100) expiryDayMaxLots?: number;
+  @IsOptional() @IsNumber() @Min(0) capitalFloor?: number;
 }
 
 class ComeBackDeskDto {

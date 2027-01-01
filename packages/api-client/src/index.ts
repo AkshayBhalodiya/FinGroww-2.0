@@ -458,6 +458,7 @@ export class AtpApiClient {
         t2: number;
         strategy: string;
       } | null;
+      others: Array<{ module: 'TRAP' | 'GAMMA'; candidate: { strike: number; optionType: OptionType; expiry: string; ltp: number; lotSize: number; sl: number; t1: number; t2: number; strategy: string } }>;
     }>;
     scans: Array<{ symbol: string; status: 'READY' | 'REJECTED'; reason: string; barTime: string }>;
   }>> {

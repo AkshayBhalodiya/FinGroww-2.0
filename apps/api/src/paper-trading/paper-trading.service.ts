@@ -143,6 +143,7 @@ function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
 
 const INDEX_DESK_DEFAULTS: IndexDeskSettings = {
   mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, targetPct: 60, t1SellPct: 0, t2SellPct: 0, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
+  modules: ['SQUEEZE'], expiryDayMaxLots: 0, capitalFloor: 0,
 };
 const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ ...INDEX_DESK_DEFAULTS, ...((account.indexDesk ?? {}) as Partial<IndexDeskSettings>) });
 
@@ -599,9 +600,10 @@ export class PaperTradingService {
     const accountId = account._id.toString();
     const desk = indexDeskOf(account);
     for (const index of indices) {
-      const c = index.candidate;
+      const squeeze = index.status === 'SQUEEZE_CONFIRMED' && desk.modules.includes('SQUEEZE') ? index.candidate : null;
+      const c = squeeze ?? index.others?.find((o) => desk.modules.includes(o.module))?.candidate;
       // A model price is good enough to look at, not to buy on.
-      if (!c || !index.live || index.status !== 'SQUEEZE_CONFIRMED' || !desk.indices.includes(index.underlying)) continue;
+      if (!c || !index.live || !desk.indices.includes(index.underlying)) continue;
 
       const orders = await this.orderModel.find({ accountId: account._id, status: 'FILLED' }).sort({ createdAt: 1 });
       const mine = orders.filter((o) => o.side === SetupDirection.BUY && o.clientOrderId?.startsWith('zth-'));
@@ -617,8 +619,11 @@ export class PaperTradingService {
       const symbol = `${index.underlying}-${c.expiry.replace(/-/g, '')}-${c.strike}-${c.optionType}`;
       const clientOrderId = `zth-auto-${symbol}-${istDateOf(new Date())}`;
       if (orders.some((o) => o.clientOrderId === clientOrderId)) continue;
-      const quantity = Math.floor(desk.amountPerTrade / (c.ltp * c.lotSize)) * c.lotSize;
+      let lots = Math.floor(desk.amountPerTrade / (c.ltp * c.lotSize));
+      if (desk.expiryDayMaxLots > 0 && c.expiry === istDateOf(new Date())) lots = Math.min(lots, desk.expiryDayMaxLots);
+      const quantity = lots * c.lotSize;
       if (quantity < 1) continue;
+      if (desk.capitalFloor > 0 && (await this.getOwnedAccount(userId, accountId)).cashBalance - investedValue(symbol, quantity, c.ltp) < desk.capitalFloor) continue;
       const invested = held.reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice), 0);
       if (desk.capitalCap > 0 && invested + investedValue(symbol, quantity, c.ltp) > desk.capitalCap) continue;
 

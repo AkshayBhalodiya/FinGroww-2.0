@@ -46,6 +46,7 @@ import {
 } from '@atp/types';
 import { evaluateSetup, Lifecycle } from './setup-lifecycle';
 import { evaluateComeBack } from './comeback';
+import { afternoonBreakout, wallReversal } from './zth-modules';
 import { Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import { MessagingService } from '../messaging/messaging.service';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
@@ -1400,6 +1401,8 @@ export class SetupsService implements OnModuleInit {
         t2: number;
         strategy: string;
       } | null;
+      /** Signals from the other setup modules, each with its own contract. */
+      others: Array<{ module: 'TRAP' | 'GAMMA'; candidate: { strike: number; optionType: OptionType; expiry: string; ltp: number; lotSize: number; sl: number; t1: number; t2: number; strategy: string } }>;
     }> = [];
 
     for (const underlying of ['NIFTY', 'BANKNIFTY']) {
@@ -1429,33 +1432,49 @@ export class SetupsService implements OnModuleInit {
       let reason = windowOpen ? 'NO_SQUEEZE_WALL' : 'OUTSIDE_ZTH_HOURS (09:20-14:40 IST)';
       let status = windowOpen ? 'SCANNING' : 'OUTSIDE WINDOW';
 
+      // The contract one strike out of the money on this side, priced from the chain.
+      const contractFor = (optType: OptionType, strategy: string) => {
+        const step = underlying === 'BANKNIFTY' ? 100 : 50;
+        const targetStrike = Math.round(spot / step) * step + (optType === OptionType.CE ? step : -step);
+        const row = [...(chain?.strikes ?? [])].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
+        const leg = optType === OptionType.CE ? row?.ce : row?.pe;
+        if (!chain || !row || !leg || leg.ltp <= 0) return null;
+        return {
+          strike: row.strike,
+          optionType: optType,
+          expiry: chain.expiry,
+          ltp: leg.ltp,
+          lotSize: chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
+          sl: Math.max(0.5, round2(leg.ltp * 0.65)),
+          t1: round2(leg.ltp * 1.6),
+          t2: round2(leg.ltp * 2.4),
+          strategy,
+        };
+      };
+
       if (chain && chain.strikes.length > 0) {
         const bullishSqueeze = (vwap === null || spot >= vwap) && (pcr === null || pcr >= 1.05);
         const bearishSqueeze = (vwap === null || spot <= vwap) && (pcr === null || pcr <= 0.88);
         const optType = bullishSqueeze ? OptionType.CE : bearishSqueeze ? OptionType.PE : pcr !== null && pcr >= 1 ? OptionType.CE : OptionType.PE;
-        const step = underlying === 'BANKNIFTY' ? 100 : 50;
-        const targetStrike = Math.round(spot / step) * step + (optType === OptionType.CE ? step : -step);
-        const row = [...chain.strikes].sort((a, b) => Math.abs(a.strike - targetStrike) - Math.abs(b.strike - targetStrike))[0];
-        const leg = optType === OptionType.CE ? row?.ce : row?.pe;
-        if (row && leg && leg.ltp > 0) {
-          const strategy = bullishSqueeze || bearishSqueeze ? 'Writer Squeeze Breakout' : 'Expiry Wall Trap';
-          candidate = {
-            strike: row.strike,
-            optionType: optType,
-            expiry: chain.expiry,
-            ltp: leg.ltp,
-            lotSize: chain.lotSize ?? (underlying === 'NIFTY' ? 65 : 30),
-            sl: Math.max(0.5, round2(leg.ltp * 0.65)),
-            t1: round2(leg.ltp * 1.6),
-            t2: round2(leg.ltp * 2.4),
-            strategy,
-          };
-          if (windowOpen && (bullishSqueeze || bearishSqueeze)) {
-            status = 'SQUEEZE_CONFIRMED';
-            reason = `${strategy} (${optType} ${row.strike})`;
-          }
+        candidate = contractFor(optType, 'Writer Squeeze Breakout');
+        if (candidate && windowOpen && (bullishSqueeze || bearishSqueeze)) {
+          status = 'SQUEEZE_CONFIRMED';
+          reason = `${candidate.strategy} (${optType} ${candidate.strike})`;
         }
       }
+
+      // These read finished bars only, and only while the bar is recent.
+      const fresh = windowOpen && latest?.time !== undefined && now.getTime() - latest.time.getTime() <= 15 * 60_000;
+      const signals = fresh
+        ? ([
+            ['TRAP', 'Wall reversal', wallReversal(candles, { now, vwap, maxPain })],
+            ['GAMMA', 'Afternoon breakout', afternoonBreakout(candles, now)],
+          ] as const)
+        : [];
+      const others = signals.flatMap(([module, name, side]) => {
+        const found = side ? contractFor(side === 'CE' ? OptionType.CE : OptionType.PE, name) : null;
+        return found ? [{ module, candidate: found }] : [];
+      });
 
       scans.push({
         symbol: underlying,
@@ -1475,6 +1494,7 @@ export class SetupsService implements OnModuleInit {
         reason,
         live: chain?.source === 'NSE_LIVE_OPTION_CHAIN',
         candidate,
+        others,
       });
     }
 

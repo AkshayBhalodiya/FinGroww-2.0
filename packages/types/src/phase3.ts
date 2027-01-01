@@ -210,6 +210,12 @@ export interface IndexDeskSettings {
   indices: string[];
   /** Stops buying once the desk's closed trades have lost this much. */
   lossStop: number;
+  /** Which setup modules may buy: SQUEEZE, TRAP (wall reversal), GAMMA (afternoon breakout). */
+  modules: string[];
+  /** Most lots on a contract that expires today. */
+  expiryDayMaxLots: number;
+  /** No automatic buy may leave the portfolio's cash below this. */
+  capitalFloor: number;
 }
 
 export type PriceWaitMode = 'OFF' | 'RANGE' | 'FIXED';
