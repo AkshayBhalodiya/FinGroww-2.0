@@ -125,7 +125,7 @@ export function HoldingCard({ h, closeDisabled, onClose }: { h: HoldingView; clo
         />
       </div>
 
-      {/^(NIFTY|BANKNIFTY)-/.test(h.symbol) && (
+      {paperSymbolLabel(h.symbol) !== h.symbol && (
         <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--warning)' }}>
           Option and future prices here are calculated, not market prices. Your broker will show a different price, so this profit or loss
           is only an estimate.

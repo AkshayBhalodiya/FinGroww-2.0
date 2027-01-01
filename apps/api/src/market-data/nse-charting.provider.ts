@@ -6,7 +6,7 @@ const COOKIE_TTL_MS = 5 * 60 * 1000;
 /** After a timeout or refusal, leave NSE alone for a while so every quote does not pay the full timeout. */
 const BACKOFF_MS = 5 * 60 * 1000;
 /** The equity endpoint has no quote for these. */
-const INDEX_SYMBOLS = new Set(['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'INDIAVIX']);
+const INDEX_SYMBOLS = new Set(['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY', 'INDIAVIX']);
 
 const NSE_HEADERS: Record<string, string> = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',

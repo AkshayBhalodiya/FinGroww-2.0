@@ -1,18 +1,21 @@
 /**
- * NIFTY / BANKNIFTY option and future contracts for paper trading. Pure rules, no I/O.
+ * Index option and future contracts for paper trading. Pure rules, no I/O.
  *
  * Yahoo has no NSE option or futures prices, so these are MODEL prices: Black-Scholes (options) and cost of
  * carry (futures) from the index spot and India VIX. They are estimates, not traded market prices.
  */
+import { PAPER_INDICES, PaperIndex } from '@atp/types';
 import { getNseMarketSession } from '../market-data/nse-market-hours';
 
-export type Underlying = 'NIFTY' | 'BANKNIFTY';
+export type Underlying = PaperIndex;
 export type OptionKind = 'CE' | 'PE';
 
-/** NSE circular FAOP70616 (lots from late 2025). Weekly expiries exist for NIFTY only; both expire on Tuesday. */
+/** NSE circular FAOP70616 (lots from late 2025). Weekly expiries exist for NIFTY only; all expire on Tuesday. */
 export const INDEX_CONTRACTS: Record<Underlying, { lotSize: number; strikeStep: number; weekly: boolean }> = {
   NIFTY: { lotSize: 65, strikeStep: 50, weekly: true },
   BANKNIFTY: { lotSize: 30, strikeStep: 100, weekly: false },
+  FINNIFTY: { lotSize: 60, strikeStep: 50, weekly: false },
+  MIDCPNIFTY: { lotSize: 120, strikeStep: 25, weekly: false },
 };
 
 const RISK_FREE_RATE = 0.065;
@@ -26,7 +29,7 @@ export type Contract =
   | { kind: 'OPTION'; underlying: Underlying; expiry: string; strike: number; optionType: OptionKind }
   | { kind: 'FUTURE'; underlying: Underlying; expiry: string };
 
-const SYMBOL = /^(NIFTY|BANKNIFTY)-(\d{4})(\d{2})(\d{2})-(?:(\d+)-(CE|PE)|FUT)$/;
+const SYMBOL = new RegExp(`^(${PAPER_INDICES.join('|')})-(\\d{4})(\\d{2})(\\d{2})-(?:(\\d+)-(CE|PE)|FUT)$`);
 
 /** `NIFTY-20270105-24500-CE` or `NIFTY-20270126-FUT`; null for anything else (a stock symbol). */
 export function parseContract(symbol: string): Contract | null {

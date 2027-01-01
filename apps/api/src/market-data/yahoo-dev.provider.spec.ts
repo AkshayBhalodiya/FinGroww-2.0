@@ -41,6 +41,16 @@ describe('YahooDevProvider', () => {
     });
   });
 
+  it.each([
+    ['FINNIFTY', 'NIFTY_FIN_SERVICE.NS'],
+    ['MIDCPNIFTY', 'NIFTY_MID_SELECT.NS'],
+  ])('asks for the index behind %s', async (symbol, yahoo) => {
+    process.env.NODE_ENV = 'development';
+    const fetchMock = mockFetchOk(10, 1798000000);
+    await new YahooDevProvider().getQuote(symbol);
+    expect(String(fetchMock.mock.calls[0][0])).toContain(`/${yahoo}?`);
+  });
+
   it('requests the NSE suffix, URL-encoded', async () => {
     process.env.NODE_ENV = 'development';
     const fetchMock = mockFetchOk(10, 1798000000);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { View } from 'react-native';
 import { io } from 'socket.io-client';
-import { PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem } from '@atp/types';
+import { PAPER_INDICES, PaperIndex, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors, spacing } from '@atp/ui-tokens';
 import { apiBaseUrl, getAccessToken, mobileApiClient, storage } from '../src/lib/secure-api';
@@ -44,7 +44,7 @@ export default function PaperTradingScreen() {
   const [sessionStream, setSessionStream] = useState<string | null>(null);
 
   const [segment, setSegment] = useState<Segment>('STOCK');
-  const [underlying, setUnderlying] = useState<'NIFTY' | 'BANKNIFTY'>('NIFTY');
+  const [underlying, setUnderlying] = useState<PaperIndex>('NIFTY');
   const [contracts, setContracts] = useState<Contracts | null>(null);
   const [expiry, setExpiry] = useState('');
   const [strike, setStrike] = useState('');
@@ -438,11 +438,12 @@ export default function PaperTradingScreen() {
                   />
                   {segment !== 'STOCK' && (
                     <>
-                      <Choices<'NIFTY' | 'BANKNIFTY'>
+                      <Choices<PaperIndex>
+                        scroll
                         label="Index"
                         value={underlying}
                         onChange={setUnderlying}
-                        options={[{ value: 'NIFTY', label: 'NIFTY' }, { value: 'BANKNIFTY', label: 'BANKNIFTY' }]}
+                        options={PAPER_INDICES.map((name) => ({ value: name, label: name }))}
                       />
                       {contracts ? (
                         <Choices

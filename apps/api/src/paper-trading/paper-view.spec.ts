@@ -47,6 +47,8 @@ describe('paper text', () => {
   it('names contracts and exits in plain words', () => {
     expect(paperSymbolLabel('BANKNIFTY-20270125-63200-CE')).toBe('BANKNIFTY 63200 Call · expiry 25 Jan 2027');
     expect(paperSymbolLabel('NIFTY-20270105-FUT')).toBe('NIFTY Future · expiry 5 Jan 2027');
+    expect(paperSymbolLabel('FINNIFTY-20270125-28200-PE')).toBe('FINNIFTY 28200 Put · expiry 25 Jan 2027');
+    expect(paperSymbolLabel('MIDCPNIFTY-20270125-FUT')).toBe('MIDCPNIFTY Future · expiry 25 Jan 2027');
     expect(paperSymbolLabel('RELIANCE')).toBe('RELIANCE');
     expect(paperExitText('AI_STOP_LOSS_HIT')).toBe('Stop loss hit');
     expect(paperExitText(undefined)).toBe('Sold by you');

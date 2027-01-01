@@ -96,7 +96,11 @@ export function pairPaperTrades(orders: PaperOrderDto[]): { holdings: PaperHoldi
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const CONTRACT = /^(NIFTY|BANKNIFTY)-(\d{4})(\d{2})(\d{2})-(?:(\d+)-(CE|PE)|FUT)$/;
+/** Indices whose options and futures can be paper traded. */
+export const PAPER_INDICES = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY'] as const;
+export type PaperIndex = (typeof PAPER_INDICES)[number];
+
+const CONTRACT = new RegExp(`^(${PAPER_INDICES.join('|')})-(\\d{4})(\\d{2})(\\d{2})-(?:(\\d+)-(CE|PE)|FUT)$`);
 
 /** "BANKNIFTY-20270125-63200-CE" reads as "BANKNIFTY 63200 Call · expiry 25 Jan 2027". */
 export function paperSymbolLabel(symbol: string): string {

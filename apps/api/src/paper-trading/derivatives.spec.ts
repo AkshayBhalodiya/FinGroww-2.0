@@ -13,7 +13,7 @@ import {
 const now = new Date('2026-12-28T05:30:00Z');
 
 describe('contract symbols', () => {
-  it.each(['NIFTY-20270105-24500-CE', 'BANKNIFTY-20270126-FUT'])('round-trips %s', (s) => {
+  it.each(['NIFTY-20270105-24500-CE', 'BANKNIFTY-20270126-FUT', 'FINNIFTY-20270125-28200-PE', 'MIDCPNIFTY-20270125-FUT'])('round-trips %s', (s) => {
     expect(contractSymbol(parseContract(s)!)).toBe(s);
   });
   it.each(['RELIANCE', 'BAJAJ-AUTO', 'M&M', 'NIFTY', 'RELIANCE-20270126-FUT'])('treats %s as not a contract', (s) => {
@@ -29,6 +29,9 @@ describe('expiries', () => {
     // 26 Jan 2027 is Republic Day, so January expires on Monday the 25th.
     expect(expiryDates('BANKNIFTY', 'OPTION', now)).toEqual(['2026-12-29', '2027-01-25', '2027-02-23']);
     expect(expiryDates('NIFTY', 'FUTURE', now, 2)).toEqual(['2026-12-29', '2027-01-25']);
+  });
+  it.each(['FINNIFTY', 'MIDCPNIFTY'] as const)('lists only month-end expiries for %s', (underlying) => {
+    expect(expiryDates(underlying, 'OPTION', now)).toEqual(['2026-12-29', '2027-01-25', '2027-02-23']);
   });
   it('is due for exit from 15:15 IST on expiry day', () => {
     const c = parseContract('NIFTY-20261229-24500-CE')!;
@@ -49,6 +52,26 @@ describe('contractProblem', () => {
     ['a far strike', 'NIFTY-20270105-40000-CE', 65, 'too far'],
   ])('refuses %s', (_label, symbol, quantity, message) => {
     expect(problem(symbol, quantity)).toContain(message);
+  });
+});
+
+describe('FINNIFTY and MIDCPNIFTY contracts', () => {
+  const problem = (symbol: string, quantity: number, spot: number) => contractProblem(parseContract(symbol)!, quantity, spot, now);
+
+  it.each([
+    ['FINNIFTY-20270125-28200-CE', 60, 28170],
+    ['MIDCPNIFTY-20270125-14225-CE', 120, 14190],
+  ])('accepts one lot of %s', (symbol, quantity, spot) => {
+    expect(problem(symbol, quantity, spot)).toBeNull();
+  });
+  it.each([
+    ['FINNIFTY-20270125-28200-CE', 65, 28170, 'lots of 60'],
+    ['MIDCPNIFTY-20270125-14225-CE', 60, 14190, 'lots of 120'],
+    ['FINNIFTY-20270125-28225-CE', 60, 28170, 'multiples of 50'],
+    ['MIDCPNIFTY-20270125-14210-CE', 120, 14190, 'multiples of 25'],
+    ['FINNIFTY-20270105-28200-CE', 60, 28170, 'not an upcoming expiry'],
+  ])('refuses %s x %i', (symbol, quantity, spot, message) => {
+    expect(problem(symbol, quantity, spot)).toContain(message);
   });
 });
 

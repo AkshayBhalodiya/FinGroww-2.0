@@ -124,7 +124,7 @@ export class PaperTradingController {
   }
 
   @Get('contracts')
-  @ApiOperation({ summary: 'Expiries, lot size and ATM strike for NIFTY/BANKNIFTY paper contracts' })
+  @ApiOperation({ summary: 'Expiries, lot size and ATM strike for index paper contracts' })
   listContracts(@Query('underlying') underlying = 'NIFTY') {
     return this.paperService.listContracts(underlying);
   }

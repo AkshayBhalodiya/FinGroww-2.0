@@ -59,10 +59,10 @@ describe('NseChartingProvider & CompositeMarketDataProvider', () => {
     expect(fetchMock.mock.calls.length).toBeGreaterThan(calls);
   });
 
-  it('does not ask the equity endpoint for an index', async () => {
+  it.each(['NIFTY', 'FINNIFTY', 'MIDCPNIFTY'])('does not ask the equity endpoint for the index %s', async (symbol) => {
     const fetchMock = jest.fn();
     global.fetch = fetchMock;
-    expect(await new NseChartingProvider().getQuote('NIFTY')).toBeNull();
+    expect(await new NseChartingProvider().getQuote(symbol)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

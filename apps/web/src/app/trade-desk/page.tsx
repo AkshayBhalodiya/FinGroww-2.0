@@ -305,7 +305,7 @@ export default function TradeDeskPage() {
       const optionType = oq?.optionType ?? leg.optionType;
       const expiryIso = oq?.expiry ?? leg.expiry ?? new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
       const expiryCompact = expiryIso.replace(/-/g, '');
-      const indexLots: Record<string, number> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 65, MIDCPNIFTY: 120 };
+      const indexLots: Record<string, number> = { NIFTY: 65, BANKNIFTY: 30, FINNIFTY: 60, MIDCPNIFTY: 120 };
       const lotSize = oq?.lotSize && oq.lotSize > 1 ? oq.lotSize : (indexLots[baseSym] ?? (leg.lotSize > 1 ? leg.lotSize : 1));
       const optPlan = oq && oq.ltp > 0 ? computeOptionTradePlan(s, oq, liveSpot, null) : null;
       const price = oq && oq.ltp > 0 ? oq.ltp : (leg.indicativePremium ?? round2(Math.max(5, liveSpot * 0.015)));

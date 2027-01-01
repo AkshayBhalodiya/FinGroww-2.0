@@ -66,6 +66,24 @@ describe('OptionsService', () => {
     expect(payoff.warnings?.some((w) => w.includes('unlimited'))).toBe(true);
   });
 
+  it('builds a MIDCPNIFTY chain from its own index level, on 25-point strikes', async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockImplementation(async () => ({ ok: true, json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: 14190 } }] } }) }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const chain = await new OptionsService().getLiveOrSimulatedChain('MIDCPNIFTY');
+      expect(fetchMock.mock.calls.map((c) => String(c[0])).join()).toContain('NIFTY_MID_SELECT.NS');
+      expect(chain.strikes.map((r) => r.strike)).toContain(14200);
+      expect(chain.strikes.map((r) => r.strike)).toContain(14225);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it.each([['FINNIFTY', 60], ['MIDCPNIFTY', 120]])('lists %s contracts in lots of %i', (underlying, lot) => {
+    expect(new OptionsService().getContracts(underlying).contracts.every((c) => c.lotSize === lot)).toBe(true);
+  });
+
   it('lists upcoming Thursday expiries and rejects bad input', () => {
     const svc = new OptionsService();
     const res = svc.getContracts('nifty');

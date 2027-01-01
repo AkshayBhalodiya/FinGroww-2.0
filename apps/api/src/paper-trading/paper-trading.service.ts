@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -892,7 +892,7 @@ export class PaperTradingService {
   async listContracts(underlying: string) {
     const name = underlying.toUpperCase().trim() as Underlying;
     const spec = INDEX_CONTRACTS[name];
-    if (!spec) throw new BadRequestException({ code: 'INVALID_UNDERLYING', message: 'Only NIFTY and BANKNIFTY' });
+    if (!spec) throw new BadRequestException({ code: 'INVALID_UNDERLYING', message: `Only ${PAPER_INDICES.join(', ')}` });
     const spot = await this.marketData.getQuote(name);
     if (!spot) throw new ServiceUnavailableException({ code: 'STALE_FEED', message: 'Index level unavailable' });
     const now = new Date();

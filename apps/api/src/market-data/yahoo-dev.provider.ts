@@ -34,6 +34,8 @@ export class YahooDevProvider implements MarketDataProvider {
     const clean = symbol.toUpperCase().trim();
     if (clean === 'NIFTY') return '^NSEI';
     if (clean === 'BANKNIFTY') return '^NSEBANK';
+    if (clean === 'FINNIFTY') return 'NIFTY_FIN_SERVICE.NS';
+    if (clean === 'MIDCPNIFTY') return 'NIFTY_MID_SELECT.NS';
     if (clean === 'SENSEX') return '^BSESN';
     if (clean === 'INDIAVIX') return '^INDIAVIX';
     return `${clean}.NS`;

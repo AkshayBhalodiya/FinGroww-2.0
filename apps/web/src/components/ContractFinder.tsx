@@ -3,13 +3,12 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LineChart } from 'lucide-react';
-import { SetupDirection } from '@atp/types';
+import { PAPER_INDICES, PaperIndex, SetupDirection } from '@atp/types';
 import { Card, ErrorState, LoadingState } from './ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../lib/api';
 import { ContractPrice, ContractRow, ContractSet, ContractType, chainPrices, contractRows } from '../lib/contracts';
 import { tradingAccount } from '../lib/trading-account';
 
-const UNDERLYINGS = ['NIFTY', 'BANKNIFTY'] as const;
 const TYPES: Array<[ContractType, string]> = [['ALL', 'Everything'], ['FUT', 'Futures'], ['CE', 'Calls'], ['PE', 'Puts']];
 
 const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -21,7 +20,7 @@ const chip = (on: boolean) => ({ height: 32, padding: '0 12px', borderRadius: 8,
 
 /** Index futures and options that the paper engine can trade, with a ticket in whole lots. */
 export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
-  const [underlying, setUnderlying] = useState<(typeof UNDERLYINGS)[number]>('NIFTY');
+  const [underlying, setUnderlying] = useState<PaperIndex>('NIFTY');
   const [set, setSet] = useState<ContractSet | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expiry, setExpiry] = useState('');
@@ -115,7 +114,7 @@ export function ContractFinder({ product }: { product: 'NRML' | 'MIS' }) {
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        {UNDERLYINGS.map((u) => (
+        {PAPER_INDICES.map((u) => (
           <button key={u} type="button" onClick={() => setUnderlying(u)} style={chip(underlying === u)}>{u}</button>
         ))}
         <select aria-label="Option expiry" value={expiry} onChange={(e) => { setExpiry(e.target.value); setPicked(null); }} style={{ ...field, width: 150 }}>

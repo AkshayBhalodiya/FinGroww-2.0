@@ -267,6 +267,7 @@ export class OptionsService {
       underlying === 'NIFTY' ? '^NSEI' :
       underlying === 'BANKNIFTY' ? '^NSEBANK' :
       underlying === 'FINNIFTY' ? 'NIFTY_FIN_SERVICE.NS' :
+      underlying === 'MIDCPNIFTY' ? 'NIFTY_MID_SELECT.NS' :
       `${underlying}.NS`;
 
     const fetchPrice = async (sym: string): Promise<number | null> => {
@@ -305,7 +306,7 @@ export class OptionsService {
     baseIv: number,
     source: string,
   ): OptionChainSnapshotDto {
-    const step = underlying === 'BANKNIFTY' ? 100 : 50;
+    const step = underlying === 'BANKNIFTY' ? 100 : underlying === 'MIDCPNIFTY' ? 25 : 50;
     const atm = Math.round(spot / step) * step;
     const now = new Date().toISOString();
 
@@ -413,7 +414,8 @@ export class OptionsService {
   private static readonly LOT_SIZES: Record<string, number> = {
     NIFTY: 75,
     BANKNIFTY: 30,
-    FINNIFTY: 65,
+    FINNIFTY: 60,
+    MIDCPNIFTY: 120,
   };
 
   static nextExpiry(): string {

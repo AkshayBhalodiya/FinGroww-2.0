@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { OptionType, SetupDirection } from '@atp/types';
+import { PAPER_INDICES, OptionType, SetupDirection } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { WaitingOrders } from '../../components/WaitingOrders';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
@@ -226,8 +226,8 @@ export default function TipsPage() {
 
   const found = lookup && !('problem' in lookup) ? lookup : null;
   const buying = tip?.side !== 'SELL';
-  // A resting order exists for shares and NIFTY / BANKNIFTY options, and cannot express "buy once it rises to X".
-  const limitAllowed = Boolean(tip && found && buying && !tip.trigger && tip.entry !== undefined && tip.entry < found.price && (!tip.strike || /^(NIFTY|BANKNIFTY)$/.test(tip.symbol)));
+  // A resting order exists for shares and index options, and cannot express "buy once it rises to X".
+  const limitAllowed = Boolean(tip && found && buying && !tip.trigger && tip.entry !== undefined && tip.entry < found.price && (!tip.strike || (PAPER_INDICES as readonly string[]).includes(tip.symbol)));
   const useLimit = limitAllowed && atTipPrice;
   const price = found ? (useLimit ? tip!.entry! : found.price) : 0;
   const noStop = buying && settings.requireStop && !(Number(stop) > 0);
@@ -399,7 +399,7 @@ export default function TipsPage() {
               <label style={{ display: 'grid', gap: 4 }}>
                 <span>Sell part at earlier targets (%)</span>
                 <input placeholder="e.g. 50 or 50, 25" value={settings.book} onChange={(e) => saveSettings({ book: e.target.value.replace(/[^0-9, ]/g, '') })} style={field} />
-                <span style={muted}>Shares and NIFTY / BANKNIFTY options, on market buys. Empty sells nothing early.</span>
+                <span style={muted}>Shares and index options, on market buys. Empty sells nothing early.</span>
               </label>
               <details>
                 <summary style={{ cursor: 'pointer' }}>Risk limits</summary>

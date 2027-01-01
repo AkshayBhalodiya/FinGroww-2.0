@@ -71,7 +71,8 @@ export class InstrumentsService implements OnModuleInit {
       { exchange: 'NSE', symbol: 'BANKNIFTY', name: 'Nifty Bank Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 30, tickSize: 0.05 },
       { exchange: 'BSE', symbol: 'SENSEX', name: 'BSE Sensex Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 20, tickSize: 0.05 },
       { exchange: 'NSE', symbol: 'INDIAVIX', name: 'India VIX Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 1, tickSize: 0.01 },
-      { exchange: 'NSE', symbol: 'FINNIFTY', name: 'Nifty Financial Services Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 65, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'FINNIFTY', name: 'Nifty Financial Services Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 60, tickSize: 0.05 },
+      { exchange: 'NSE', symbol: 'MIDCPNIFTY', name: 'Nifty Midcap Select Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 120, tickSize: 0.05 },
       { exchange: 'NSE', symbol: 'MIDCP50', name: 'Nifty Midcap 50 Index', segment: 'INDICES', instrumentType: InstrumentType.INDEX, lotSize: 50, tickSize: 0.05 },
       ...FNO_UNIVERSE.map(({ symbol, name }) => ({
         exchange: 'NSE',

@@ -10,7 +10,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AutoTradeResult, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem, pairPaperTrades, paperDay, paperSymbolLabel, istDayOf } from '@atp/types';
+import { PAPER_INDICES, AutoTradeResult, PaperAccountDto, PaperInstrument, PaperOrderDto, PaperPositionDto, SetupDirection, SetupItem, pairPaperTrades, paperDay, paperSymbolLabel, istDayOf } from '@atp/types';
 import { createClientOrderId } from '@atp/api-client';
 import { colors } from '@atp/ui-tokens';
 import { Card, EmptyState, ErrorState, LoadingState } from '../../components/ui/Primitives';
@@ -954,8 +954,11 @@ export default function PaperTradingPage() {
                 {segment !== 'STOCK' && (
                   <>
                     <select aria-label="Index" value={underlying} onChange={(e) => setUnderlying(e.target.value)} style={fieldStyle}>
-                      <option value="NIFTY">NIFTY</option>
-                      <option value="BANKNIFTY">BANKNIFTY</option>
+                      {PAPER_INDICES.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
                     </select>
                     <select aria-label="Expiry" value={expiry} onChange={(e) => setExpiry(e.target.value)} style={fieldStyle}>
                       {((segment === 'OPTION' ? contracts?.optionExpiries : contracts?.futureExpiries) ?? []).map((d) => (

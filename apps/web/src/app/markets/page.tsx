@@ -83,7 +83,7 @@ export default function MarketsPage() {
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 4 }}>Home &rsaquo; Markets</div>
           <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 500 }}>Markets</h1>
           <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-            NSE shares and NIFTY / BANKNIFTY contracts for paper trading
+            NSE shares and index contracts for paper trading
           </div>
         </div>
         <span
