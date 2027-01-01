@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Layers, ShieldCheck, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
-import { PAPER_INDICES, CandleInterval, InstrumentItem, InstrumentType, MarketCandleDto, SetupItem, chartReadings } from '@atp/types';
+import { PAPER_INDICES, CandleInterval, InstrumentItem, InstrumentType, MarketCandleDto, SetupItem, chartReadings, tradePlan } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 import { Card } from '../../../components/ui/Primitives';
 import { CandlestickChart, ChartSetupOverlay, ChartStyle } from '../../../components/ui/CandlestickChart';
@@ -89,10 +89,15 @@ export default function SymbolChartPage() {
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<InstrumentItem[]>([]);
   const [tick, setTick] = useState(0);
+  const [copied, setCopied] = useState<{ symbol: string; stop: number; target: number } | null>(null);
 
   const displayCandles = useMemo(() => (mode === 'HEIKIN_ASHI' ? toHeikinAshi(candles) : candles), [candles, mode]);
   // Readings wait for a bar to close, so they do not flip while it is still moving.
   const readings = useMemo(() => chartReadings(candles.filter((c) => c.isClosed)), [candles]);
+
+  // Entry is the last closed bar's close; the stop is the one the readings suggest.
+  const lastClose = candles.filter((c) => c.isClosed).at(-1)?.close;
+  const plan = readings?.stop != null && lastClose !== undefined ? tradePlan(lastClose, readings.stop) : null;
 
   useEffect(() => {
     if (query.trim().length < 2) {
@@ -411,7 +416,7 @@ export default function SymbolChartPage() {
             />
           </div>
 
-          <PaperTicket symbol={rawSymbol} isIndex={instrument?.instrumentType === InstrumentType.INDEX} livePrice={livePrice} />
+          <PaperTicket symbol={rawSymbol} isIndex={instrument?.instrumentType === InstrumentType.INDEX} livePrice={livePrice} plan={copied?.symbol === rawSymbol ? copied : null} />
 
           <div style={{ padding: 16, borderRadius: 12, border: '1px solid var(--border-subtle)', display: 'grid', gap: 10, fontSize: '0.8125rem' }} className="tabular-nums">
             <div style={{ fontWeight: 500, fontSize: '0.9375rem' }}>Chart readings</div>
@@ -428,8 +433,21 @@ export default function SymbolChartPage() {
                     <span style={{ color: r.score > 0 ? 'var(--bullish)' : r.score < 0 ? 'var(--bearish)' : 'var(--text-secondary)' }}>{r.score > 0 ? '+' : ''}{r.score}</span>
                   </div>
                 ))}
-                {readings.stop !== null && readings.target !== null && (
-                  <div>Stop 1.5 ATR away ₹{readings.stop.toLocaleString('en-IN')} · target 3 ATR ₹{readings.target.toLocaleString('en-IN')}</div>
+                {plan && (
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    <div style={{ fontWeight: 500 }}>{plan.side === 'BUY' ? 'Buy' : 'Sell'} plan from these bars</div>
+                    <div>
+                      Entry ₹{plan.entry.toLocaleString('en-IN')} · <span style={{ color: 'var(--bearish)' }}>stop ₹{plan.stop.toLocaleString('en-IN')}</span> (1.5 ATR)
+                    </div>
+                    <div style={{ color: 'var(--bullish)' }}>
+                      {plan.targets.map((t, i) => `T${i + 1} ₹${t.toLocaleString('en-IN')}`).join(' · ')} <span style={{ color: 'var(--text-muted)' }}>(1.5R, 2.5R, 3.5R)</span>
+                    </div>
+                    {plan.side === 'BUY' && instrument?.instrumentType !== InstrumentType.INDEX && (
+                      <button type="button" style={{ ...chip(false), justifySelf: 'start' }} onClick={() => setCopied({ symbol: rawSymbol, stop: plan.stop, target: plan.targets[0] })}>
+                        Use stop and T1 in the order
+                      </button>
+                    )}
+                  </div>
                 )}
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Describes the bars on screen. It is not advice or a forecast.</div>
               </>

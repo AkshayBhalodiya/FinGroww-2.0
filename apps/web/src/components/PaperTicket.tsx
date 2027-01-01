@@ -11,7 +11,13 @@ const label = { display: 'grid', gap: 4, color: 'var(--text-secondary)' } as con
 const toggle = (on: boolean) => ({ ...field, fontWeight: 500, backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', borderColor: on ? 'var(--border-strong)' : 'var(--border-subtle)' }) as const;
 
 /** A paper order ticket for one share, in the portfolio chosen at the top of the app. */
-export function PaperTicket({ symbol, isIndex, livePrice }: { symbol: string; isIndex: boolean; livePrice?: number }) {
+export function PaperTicket({ symbol, isIndex, livePrice, plan }: {
+  symbol: string;
+  isIndex: boolean;
+  livePrice?: number;
+  /** A buy plan to copy into the ticket; a new object copies again. */
+  plan?: { stop: number; target: number } | null;
+}) {
   const [account, setAccount] = useState<PaperAccountDto | null>(null);
   const [position, setPosition] = useState<PaperPositionDto | null>(null);
   const [quote, setQuote] = useState<number | null>(null);
@@ -43,6 +49,13 @@ export function PaperTicket({ symbol, isIndex, livePrice }: { symbol: string; is
     load().catch((err) => setMessage((err as Error).message));
     apiClient.getPaperQuote(symbol).then((r) => setQuote(r.data.price)).catch(() => {});
   }, [symbol, isIndex, load]);
+
+  useEffect(() => {
+    if (!plan) return;
+    setSide(SetupDirection.BUY);
+    setStop(String(plan.stop));
+    setTarget(String(plan.target));
+  }, [plan]);
 
   const market = livePrice ?? quote;
   const price = type === 'LIMIT' ? Number(limit) || null : market;

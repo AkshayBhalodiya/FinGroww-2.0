@@ -179,3 +179,42 @@ export function chartReadings(bars: IndicatorBar[]): ChartReadings | null {
     target: side === 0 ? null : cents(last + side * 3 * range),
   };
 }
+
+export interface SessionLevels {
+  prevDayHigh: number | null;
+  prevDayLow: number | null;
+  /** The first 15 minutes (09:15 to 09:30 IST) of the latest day in the bars. */
+  openingHigh: number | null;
+  openingLow: number | null;
+}
+
+/** Levels read from intraday bars, oldest first. A level the bars cannot tell is null. */
+export function sessionLevels(bars: Array<{ openTime: string; high: number; low: number }>): SessionLevels {
+  const ist = bars.map((b) => {
+    const clock = new Date(Date.parse(b.openTime) + 5.5 * 3_600_000).toISOString();
+    return { day: clock.slice(0, 10), time: clock.slice(11, 16), high: b.high, low: b.low };
+  });
+  const days = [...new Set(ist.map((b) => b.day))];
+  const today = days[days.length - 1];
+  const before = ist.filter((b) => b.day === days[days.length - 2]);
+  const opening = ist.filter((b) => b.day === today && b.time >= '09:15' && b.time < '09:30');
+  const high = (list: typeof ist) => (list.length ? Math.max(...list.map((b) => b.high)) : null);
+  const low = (list: typeof ist) => (list.length ? Math.min(...list.map((b) => b.low)) : null);
+  return { prevDayHigh: high(before), prevDayLow: low(before), openingHigh: high(opening), openingLow: low(opening) };
+}
+
+export interface TradePlan {
+  side: 'BUY' | 'SELL';
+  entry: number;
+  stop: number;
+  /** 1.5, 2.5 and 3.5 times the risk. */
+  targets: number[];
+}
+
+/** A stop below the entry is a buy plan and one above it a sell plan. */
+export function tradePlan(entry: number, stop: number): TradePlan | null {
+  const risk = entry - stop;
+  const targets = [1.5, 2.5, 3.5].map((times) => Math.round((entry + times * risk) * 100) / 100);
+  if (!risk || targets.some((t) => t <= 0)) return null;
+  return { side: risk > 0 ? 'BUY' : 'SELL', entry, stop, targets };
+}

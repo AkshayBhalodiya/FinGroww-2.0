@@ -5,7 +5,7 @@ import {
   AreaSeries, CandlestickSeries, ColorType, HistogramSeries, IChartApi, ISeriesApi, LineSeries, LineStyle,
   LogicalRange, SeriesType, UTCTimestamp, createChart,
 } from 'lightweight-charts';
-import { ChartAnchor, MarketCandleDto, ema, fibRetracements, macd, rsi, supertrend, trendPoints, vwap } from '@atp/types';
+import { ChartAnchor, MarketCandleDto, ema, fibRetracements, macd, rsi, sessionLevels, supertrend, trendPoints, vwap } from '@atp/types';
 import { colors } from '@atp/ui-tokens';
 
 export interface ChartSetupOverlay {
@@ -18,7 +18,7 @@ export interface ChartSetupOverlay {
 
 export type ChartStyle = 'CANDLES' | 'LINE' | 'AREA';
 
-const INDICATORS = ['EMA 9/21', 'EMA 50', 'VWAP', 'Supertrend', '20-bar high/low', 'RSI', 'MACD'] as const;
+const INDICATORS = ['EMA 9/21', 'EMA 50', 'VWAP', 'Supertrend', '20-bar high/low', 'Day levels', 'RSI', 'MACD'] as const;
 type Indicator = (typeof INDICATORS)[number];
 
 const IST_SECONDS = 5.5 * 3_600;
@@ -182,6 +182,16 @@ export function CandlestickChart({
       const recent = bars.slice(-20);
       level(Math.max(...recent.map((c) => c.high)), '#94a3b8', '20-bar high', LineStyle.Dotted);
       level(Math.min(...recent.map((c) => c.low)), '#94a3b8', '20-bar low', LineStyle.Dotted);
+    }
+    if (active.includes('Day levels') && intraday) {
+      const day = sessionLevels(candles);
+      const marks: Array<[number | null, string, string]> = [
+        [day.prevDayHigh, '#fb923c', 'PDH'],
+        [day.prevDayLow, '#fb923c', 'PDL'],
+        [day.openingHigh, '#94a3b8', 'ORH'],
+        [day.openingLow, '#94a3b8', 'ORL'],
+      ];
+      for (const [value, color, title] of marks) if (value !== null) level(value, color, title);
     }
     let pane = 1;
     if (active.includes('RSI')) {
@@ -370,7 +380,7 @@ export function CandlestickChart({
   return (
     <div ref={wrapperRef} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, backgroundColor: 'var(--bg-surface)' }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Chart indicators">
-        {INDICATORS.filter((name) => name !== 'VWAP' || intraday).map((name) => {
+        {INDICATORS.filter((name) => (name !== 'VWAP' && name !== 'Day levels') || intraday).map((name) => {
           const on = active.includes(name);
           return (
             <button key={name} type="button" aria-pressed={on} onClick={() => setActive((all) => (on ? all.filter((x) => x !== name) : [...all, name]))} style={pill(on)}>
