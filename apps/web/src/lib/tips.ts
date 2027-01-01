@@ -73,6 +73,65 @@ export interface TipActivity {
 
 const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
+interface ScoreBook {
+  orders: Array<{ symbol: string; side: string; quantity: number; status: string; source?: string; createdAt: string; filledAt?: string }>;
+  trades: Array<{ symbol: string; strategy: string; openedAt: string; netPnl: number; invested: number }>;
+  positions: Array<{ symbol: string; quantity: number; averagePrice: number; last: number }>;
+}
+
+/** The order that opened each position still held, found by replaying the fills. */
+function openedBy(orders: ScoreBook['orders']): Map<string, { openedAt: number; source?: string }> {
+  const held = new Map<string, { quantity: number; openedAt: number; source?: string }>();
+  const at = (o: ScoreBook['orders'][number]) => Date.parse(o.filledAt ?? o.createdAt);
+  for (const o of orders.filter((o) => o.status === 'FILLED' || o.status === 'PARTIALLY_FILLED').sort((a, b) => at(a) - at(b))) {
+    const position = held.get(o.symbol);
+    if (o.side === 'BUY') {
+      if (position) position.quantity += o.quantity;
+      else held.set(o.symbol, { quantity: o.quantity, openedAt: at(o), source: o.source });
+    } else if (position && (position.quantity -= o.quantity) <= 0) held.delete(o.symbol);
+  }
+  return held;
+}
+
+/**
+ * How trades opened from a tip did. A trade is one position from its first buy until it is all sold:
+ * part sales count towards it, and it is judged only once closed.
+ */
+export function tipScore(books: ScoreBook[]) {
+  let realised = 0;
+  let unrealised = 0;
+  let open = 0;
+  const closed: Array<{ net: number; invested: number }> = [];
+  for (const book of books) {
+    const opened = openedBy(book.orders);
+    for (const p of book.positions) {
+      if (p.quantity <= 0 || opened.get(p.symbol)?.source !== 'Pasted tip') continue;
+      open++;
+      unrealised += (p.last - p.averagePrice) * p.quantity;
+    }
+    const trades = new Map<string, { net: number; invested: number }>();
+    for (const t of book.trades) {
+      if (t.strategy !== 'Pasted tip') continue;
+      realised += t.netPnl;
+      if (opened.get(t.symbol)?.openedAt === Date.parse(t.openedAt)) continue;
+      const key = `${t.symbol}|${t.openedAt}`;
+      const trade = trades.get(key) ?? { net: 0, invested: 0 };
+      trades.set(key, { net: trade.net + t.netPnl, invested: trade.invested + t.invested });
+    }
+    closed.push(...trades.values());
+  }
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    closed: closed.length,
+    wins: closed.filter((t) => t.net > 0).length,
+    open,
+    realised: round2(realised),
+    unrealised: round2(unrealised),
+    /** Mean of each closed trade's net result over the money it tied up, in percent. */
+    avgReturn: closed.length ? round2((closed.reduce((total, t) => total + (t.invested > 0 ? t.net / t.invested : 0), 0) / closed.length) * 100) : null,
+  };
+}
+
 /** Why the limits stop this buy, or null when they allow it. */
 export function riskBlock(limits: TipLimits, tip: ParsedTip, symbol: string, price: number, activity: TipActivity): string | null {
   const off = tip.entry ? ((price - tip.entry) / tip.entry) * 100 : 0;

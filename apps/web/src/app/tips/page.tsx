@@ -3,10 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { OptionType, SetupDirection } from '@atp/types';
-import type { PaperClosedTradeDto } from '@atp/types';
 import { Card } from '../../components/ui/Primitives';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
-import { ParsedTip, TipActivity, TipLimits, bookAtOf, parseTip, riskBlock, sizeTip } from '../../lib/tips';
+import { ParsedTip, TipActivity, TipLimits, bookAtOf, parseTip, riskBlock, sizeTip, tipScore } from '../../lib/tips';
 import { tradingAccount } from '../../lib/trading-account';
 
 interface InboxItem {
@@ -129,7 +128,8 @@ export default function TipsPage() {
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
-  const [results, setResults] = useState<PaperClosedTradeDto[]>([]);
+  const [results, setResults] = useState<Array<Parameters<typeof tipScore>[0][number] & { accountId: string }>>([]);
+  const [allPortfolios, setAllPortfolios] = useState(true);
   const [screenshot, setScreenshot] = useState<string | null>(null);
 
   const tip = useMemo(() => parseTip(text), [text]);
@@ -137,8 +137,12 @@ export default function TipsPage() {
 
   async function loadResults() {
     const accounts = (await apiClient.listPaperAccounts()).data;
-    const reports = await Promise.all(accounts.map((a) => apiClient.getPaperPerformance(a.id)));
-    setResults(reports.flatMap((r) => r.data.trades).filter((t) => t.strategy === 'Pasted tip'));
+    setResults(await Promise.all(accounts.map(async (a) => {
+      const [report, orders, positions] = await Promise.all([apiClient.getPaperPerformance(a.id), apiClient.listPaperOrders(a.id), apiClient.listPaperPositions(a.id)]);
+      const fromTips = new Set(orders.data.filter((o) => o.source === 'Pasted tip').map((o) => o.symbol));
+      const priced = await Promise.all(positions.data.filter((p) => p.quantity > 0 && fromTips.has(p.symbol)).map(async (p) => ({ ...p, last: p.lastPrice ?? (await apiClient.getPaperQuote(p.symbol)).data.price })));
+      return { accountId: a.id, orders: orders.data, trades: report.data.trades, positions: priced };
+    })));
   }
 
   useEffect(() => {
@@ -271,8 +275,10 @@ export default function TipsPage() {
     }
   }
 
-  const net = results.reduce((total, t) => total + t.netPnl, 0);
-  const wins = results.filter((t) => t.netPnl > 0).length;
+  const score = tipScore(results.filter((r) => allPortfolios || r.accountId === book?.id));
+  const total = score.realised + score.unrealised;
+  const signed = (n: number) => `${n < 0 ? '-' : n > 0 ? '+' : ''}₹${fmt2(Math.abs(n))}`;
+  const tone = (n: number) => ({ color: n < 0 ? 'var(--bearish)' : n > 0 ? 'var(--bullish)' : 'var(--text-primary)' });
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -408,14 +414,21 @@ export default function TipsPage() {
               </details>
             </div>
           </Card>
-          <Card title="How your tips did" subtitle="Closed trades opened from a pasted tip, all portfolios">
+          <Card title="How your tips did" subtitle="Trades opened from a pasted tip, from first buy until all sold">
             <div style={{ fontSize: '0.8125rem', display: 'grid', gap: 6 }} className="tabular-nums">
-              {results.length === 0 ? (
-                <div style={muted}>No tip trade has been closed yet.</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {([[true, 'All portfolios'], [false, book?.name ?? 'This portfolio']] as Array<[boolean, string]>).map(([all, label]) => (
+                  <button key={String(all)} type="button" aria-pressed={allPortfolios === all} onClick={() => setAllPortfolios(all)} style={{ ...button, borderColor: allPortfolios === all ? 'var(--text-primary)' : 'var(--border-subtle)' }}>{label}</button>
+                ))}
+              </div>
+              {score.closed + score.open === 0 && score.realised === 0 ? (
+                <div style={muted}>No tip has been traded yet.</div>
               ) : (
                 <>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 500, color: net >= 0 ? 'var(--bullish)' : 'var(--bearish)' }}>{net >= 0 ? '+' : '-'}₹{fmt2(Math.abs(net))}</div>
-                  <div>{results.length} closed · {wins} won · {results.length - wins} lost</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 500, ...tone(total) }}>{signed(total)}</div>
+                  <div>Realised <span style={tone(score.realised)}>{signed(score.realised)}</span> · open <span style={tone(score.unrealised)}>{signed(score.unrealised)}</span></div>
+                  <div>{score.closed} closed · {score.wins} won · {score.closed - score.wins} lost{score.closed ? ` · win rate ${Math.round((score.wins / score.closed) * 100)}%` : ''}</div>
+                  <div>{score.open} open{score.avgReturn === null ? '' : ` · average return ${score.avgReturn > 0 ? '+' : ''}${score.avgReturn}% a closed trade`}</div>
                 </>
               )}
               <Link href="/holdings" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Open and waiting trades</Link>
