@@ -71,6 +71,7 @@ export function WaitingOrders({ accountId, refresh, onChange }: { accountId: str
           <div key={o.id} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border-subtle)', display: 'grid', gap: 8 }}>
             <div>
               <strong style={{ fontWeight: 500 }}>{o.symbol}</strong> · {o.quantity} at ₹{fmt2(o.requestedPrice)}
+              {o.triggerPrice ? <span style={muted}> · {o.orderType === 'LIMIT' ? `stop-limit, trigger ₹${fmt2(o.triggerPrice)}` : 'stop order'}</span> : null}
               {o.source ? <span style={muted}> · {o.source}</span> : null}
             </div>
             <div style={muted}>
@@ -81,7 +82,7 @@ export function WaitingOrders({ accountId, refresh, onChange }: { accountId: str
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
                 {FIELDS.map(([name, label]) => (
                   <label key={name} style={{ display: 'grid', gap: 4 }}>
-                    <span>{label}</span>
+                    <span>{name === 'requestedPrice' && o.triggerPrice ? (o.orderType === 'LIMIT' ? 'Limit price' : 'Trigger price') : label}</span>
                     <input type="number" min={0} value={draft[name]} onChange={(e) => setDraft({ ...draft, [name]: e.target.value })} style={field} />
                   </label>
                 ))}

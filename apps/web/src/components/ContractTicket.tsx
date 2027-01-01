@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { SetupDirection } from '@atp/types';
 import { Card } from './ui/Primitives';
+import { marketOrder, orderPrices, OrderTypeFields } from './OrderType';
 import { apiClient, submitOrderWithConfirm } from '../lib/api';
 import { ContractRow } from '../lib/contracts';
 import { tradingAccount } from '../lib/trading-account';
@@ -14,10 +15,11 @@ export const contractName = (r: ContractRow) => `${r.underlying} ${r.strike ? `$
 export const field = { height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)', width: '100%', minWidth: 0 } as const;
 export const chip = (on: boolean) => ({ height: 32, padding: '0 12px', borderRadius: 8, border: `1px solid ${on ? 'var(--border-strong)' : 'var(--border-subtle)'}`, backgroundColor: on ? 'var(--bg-elevated)' : 'transparent', color: on ? 'var(--text-primary)' : 'var(--text-secondary)', fontSize: '0.8125rem' });
 
-/** Market order ticket for one contract, in whole lots. Give it a `key` per contract so its fields start empty. */
+/** Order ticket for one contract, in whole lots. Give it a `key` per contract so its fields start empty. */
 export function ContractTicket({ contract, product }: { contract: ContractRow | null; product: 'NRML' | 'MIS' }) {
   const [price, setPrice] = useState<number | null>(null);
   const [lots, setLots] = useState(1);
+  const [terms, setTerms] = useState(marketOrder);
   const [stop, setStop] = useState('');
   const [target, setTarget] = useState('');
   const [message, setMessage] = useState<string | null>(null);
@@ -34,8 +36,10 @@ export function ContractTicket({ contract, product }: { contract: ContractRow | 
     return () => { alive = false; clearInterval(timer); };
   }, [symbol]);
 
+  const prices = price === null ? null : orderPrices(terms, price);
+
   async function place(side: SetupDirection) {
-    if (!contract || price === null) return;
+    if (!contract || !prices) return;
     setPlacing(true);
     setMessage(null);
     try {
@@ -45,16 +49,15 @@ export function ContractTicket({ contract, product }: { contract: ContractRow | 
         accountId: account.id,
         symbol: contract.symbol,
         side,
-        orderType: 'MARKET',
+        ...prices,
         quantity: lots * contract.lotSize,
-        requestedPrice: price,
         stopLoss: buying && Number(stop) > 0 ? Number(stop) : undefined,
         targetPrice: buying && Number(target) > 0 ? Number(target) : undefined,
         trailingSl: buying && Number(stop) > 0,
         product,
         clientOrderId: `fno-${contract.symbol}-${Date.now()}`,
       });
-      setMessage(`${side} ${contractName(contract)} x${res.data.quantity} ${res.data.status} at ₹${fmt2(res.data.fillPrice ?? price)} in ${account.name}.`);
+      setMessage(`${side} ${contractName(contract)} x${res.data.quantity} ${res.data.status} at ₹${fmt2(res.data.fillPrice ?? prices.requestedPrice)} in ${account.name}.`);
     } catch (err) {
       setMessage(`Error: ${(err as Error).message}`);
     } finally {
@@ -72,13 +75,14 @@ export function ContractTicket({ contract, product }: { contract: ContractRow | 
             <span style={{ color: 'var(--text-secondary)' }}>Estimated price</span>
             <span style={{ fontWeight: 500 }}>{price === null ? '—' : `₹${fmt2(price)}`}</span>
           </div>
+          <OrderTypeFields value={terms} onChange={setTerms} />
           <label style={{ display: 'grid', gap: 4 }}>
             <span>Lots ({lots * contract.lotSize} units)</span>
             <input type="number" min={1} value={lots} onChange={(e) => setLots(Math.max(1, Math.floor(Number(e.target.value)) || 1))} style={field} />
           </label>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span style={{ color: 'var(--text-secondary)' }}>Estimated value</span>
-            <span>{price === null ? '—' : `₹${fmt2(price * lots * contract.lotSize)}`}</span>
+            <span>{!prices ? '—' : `₹${fmt2(prices.requestedPrice * lots * contract.lotSize)}`}</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
             <label style={{ display: 'grid', gap: 4 }}>
@@ -91,8 +95,8 @@ export function ContractTicket({ contract, product }: { contract: ContractRow | 
             </label>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-            <button type="button" disabled={placing || price === null} onClick={() => void place(SetupDirection.BUY)} style={{ ...chip(true), height: 36, color: 'var(--bullish)' }}>Buy</button>
-            <button type="button" disabled={placing || price === null} onClick={() => void place(SetupDirection.SELL)} style={{ ...chip(true), height: 36, color: 'var(--bearish)' }}>Sell held</button>
+            <button type="button" disabled={placing || !prices} onClick={() => void place(SetupDirection.BUY)} style={{ ...chip(true), height: 36, color: 'var(--bullish)' }}>Buy</button>
+            <button type="button" disabled={placing || !prices} onClick={() => void place(SetupDirection.SELL)} style={{ ...chip(true), height: 36, color: 'var(--bearish)' }}>Sell held</button>
           </div>
           {message && <div style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border-strong)' }}>{message}</div>}
         </div>

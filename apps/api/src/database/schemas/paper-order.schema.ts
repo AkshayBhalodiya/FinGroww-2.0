@@ -40,6 +40,13 @@ export class PaperOrder {
   @Prop()
   marginRate?: number;
 
+  /** Set on stop orders. With orderType LIMIT it is a stop-limit: a limit order once this price is reached. */
+  @Prop()
+  triggerPrice?: number;
+
+  @Prop()
+  triggeredAt?: Date;
+
   @Prop({ default: 0 })
   charges!: number;
 

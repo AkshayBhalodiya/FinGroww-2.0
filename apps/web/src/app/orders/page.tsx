@@ -214,14 +214,17 @@ export default function OrdersPage() {
       <Choices options={sources.map((name) => [name, name] as [string, string])} value={source} onPick={setSource} />
 
       {tab === 'WAITING' && (
-        <Card title="Waiting orders" subtitle="Limit orders that have not traded yet">
-          <Table columns={[['Symbol', true], ['Side', true], ['Qty'], ['Limit price'], ['Stop-loss'], ['Target'], ['Placed', true], ['']]} empty={waiting.length ? null : 'Nothing is waiting.'}>
+        <Card title="Waiting orders" subtitle="Limit and stop orders that have not traded yet">
+          <Table columns={[['Symbol', true], ['Side', true], ['Qty'], ['Price'], ['Stop-loss'], ['Target'], ['Placed', true], ['']]} empty={waiting.length ? null : 'Nothing is waiting.'}>
             {waiting.map(({ item: o, portfolio }) => (
               <tr key={o.id} style={line}>
                 <Name symbol={o.symbol} source={o.source} portfolio={portfolio} />
                 <td style={{ ...cell(false), color: o.side === 'BUY' ? 'var(--bullish)' : 'var(--bearish)' }}>{o.side}</td>
                 <td style={cell()}>{o.quantity}</td>
-                <td style={cell()}>{money(o.requestedPrice)}</td>
+                <td style={cell()}>
+                  {money(o.requestedPrice)}
+                  {o.triggerPrice ? <div style={muted}>{o.orderType === 'LIMIT' ? `Trigger ${money(o.triggerPrice)}` : 'Stop'}</div> : null}
+                </td>
                 <td style={cell()}>{price(o.stopLoss)}</td>
                 <td style={cell()}>{price(o.targetPrice)}</td>
                 <td style={cell(false)}>{when(o.createdAt)}{istDay(o.createdAt) < istDay(new Date()) && <span style={muted}> · past its day, will not fill</span>}</td>

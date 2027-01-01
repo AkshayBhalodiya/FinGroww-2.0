@@ -38,6 +38,8 @@ export interface PaperEntryReason {
 }
 
 export interface PaperOrderDto {
+  /** A stop order waits until the price reaches this: a buy from below, a sell from above. */
+  triggerPrice?: number;
   id: string;
   accountId: string;
   symbol: string;

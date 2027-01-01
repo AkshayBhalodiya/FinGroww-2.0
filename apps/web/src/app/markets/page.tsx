@@ -8,6 +8,7 @@ import { Card } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { ContractFinder } from '../../components/ContractFinder';
 import { apiClient, submitOrderWithConfirm } from '../../lib/api';
+import { marketOrder, orderPrices, OrderTypeFields } from '../../components/OrderType';
 import { tradingAccount } from '../../lib/trading-account';
 
 function fmt2(n: number): string {
@@ -27,6 +28,7 @@ export default function MarketsPage() {
     apiClient.getPreferences().then((r) => setProduct(r.data.defaultProduct)).catch(() => {});
   }, []);
   const [qty, setQty] = useState(1);
+  const [terms, setTerms] = useState(marketOrder);
   const [sl, setSl] = useState('');
   const [target, setTarget] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -53,8 +55,12 @@ export default function MarketsPage() {
     [overview, selectedSym],
   );
 
+  // Prices typed for one share mean nothing for the next.
+  useEffect(() => setTerms(marketOrder), [selectedSym]);
+  const prices = activeRow ? orderPrices(terms, activeRow.lastPrice) : null;
+
   async function onPlaceOrder() {
-    if (!activeRow) return;
+    if (!activeRow || !prices) return;
     setPlacing(true);
     setStatusMsg(null);
     try {
@@ -63,16 +69,15 @@ export default function MarketsPage() {
         accountId: acc.id,
         symbol: activeRow.symbol,
         side,
-        orderType: 'MARKET',
+        ...prices,
         quantity: qty,
-        requestedPrice: activeRow.lastPrice,
         stopLoss: Number(sl) > 0 ? Number(sl) : undefined,
         targetPrice: Number(target) > 0 ? Number(target) : undefined,
         trailingSl: Number(sl) > 0,
         product,
         clientOrderId: `mkt-${activeRow.symbol}-${Date.now()}`,
       });
-      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${res.data.quantity} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? activeRow.lastPrice)} in ${acc.name}.`);
+      setStatusMsg(`${product} ${side} ${activeRow.symbol} x${res.data.quantity} ${res.data.status} @ ₹${fmt2(res.data.fillPrice ?? prices.requestedPrice)} in ${acc.name}.`);
     } catch (err) {
       setStatusMsg(`Error: ${(err as Error).message}`);
     } finally {
@@ -317,6 +322,7 @@ export default function MarketsPage() {
                   </button>
                 ))}
               </div>
+              <OrderTypeFields value={terms} onChange={setTerms} />
               <label style={{ display: 'grid', gap: 4, color: 'var(--text-secondary)' }}>
                 <span>Qty</span>
                 <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value)))} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
@@ -333,11 +339,11 @@ export default function MarketsPage() {
               </div>
               <div style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
                 <span>Est. value</span>
-                <span>₹{fmt2(activeRow.lastPrice * qty)}</span>
+                <span>{prices ? `₹${fmt2(prices.requestedPrice * qty)}` : '—'}</span>
               </div>
               <button
                 type="button"
-                disabled={placing}
+                disabled={placing || !prices}
                 onClick={() => void onPlaceOrder()}
                 style={{ height: 36, borderRadius: 8, border: 'none', backgroundColor: '#ededed', color: '#141415', fontWeight: 500 }}
               >

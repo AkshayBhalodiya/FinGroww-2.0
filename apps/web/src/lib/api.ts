@@ -53,7 +53,11 @@ export async function submitOrderWithConfirm(payload: Parameters<AtpApiClient['s
     .catch(() => true);
   if (confirm) {
     const price = payload.requestedPrice.toLocaleString('en-IN');
-    const ok = window.confirm(`Place paper order?\n${payload.side} ${payload.quantity} x ${payload.symbol} at about ₹${price}`);
+    const limit = payload.orderType === 'LIMIT' ? `at ₹${price} or better` : null;
+    const terms = payload.triggerPrice
+      ? `${limit ?? 'at market'} once the price reaches ₹${payload.triggerPrice.toLocaleString('en-IN')}`
+      : (limit ?? `at about ₹${price}`);
+    const ok = window.confirm(`Place paper order?\n${payload.side} ${payload.quantity} x ${payload.symbol} ${terms}`);
     if (!ok) throw new Error('Order cancelled. Nothing was placed.');
   }
   return apiClient.submitPaperOrder(payload);

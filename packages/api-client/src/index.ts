@@ -669,6 +669,7 @@ export class AtpApiClient {
     orderType: 'MARKET' | 'LIMIT';
     quantity: number;
     requestedPrice: number;
+    triggerPrice?: number;
     clientOrderId: string;
     stopLoss?: number;
     targetPrice?: number;

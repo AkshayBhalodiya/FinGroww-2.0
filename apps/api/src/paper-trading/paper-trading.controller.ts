@@ -37,6 +37,7 @@ class SubmitPaperOrderDto {
   @IsInt() @Min(1) quantity!: number;
   @IsNumber() @Min(0.05) requestedPrice!: number;
   @IsString() @MinLength(6) clientOrderId!: string;
+  @IsOptional() @IsNumber() @Min(0.05) triggerPrice?: number;
   @IsOptional() @IsNumber() @Min(0.05) stopLoss?: number;
   @IsOptional() @IsNumber() @Min(0.05) targetPrice?: number;
   @IsOptional() @IsBoolean() trailingSl?: boolean;

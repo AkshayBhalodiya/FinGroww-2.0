@@ -362,6 +362,7 @@ export class PaperTradingService {
       symbol: doc.symbol,
       side: doc.side,
       orderType: doc.orderType,
+      triggerPrice: doc.triggerPrice,
       quantity: doc.quantity,
       requestedPrice: doc.requestedPrice,
       fillPrice: doc.fillPrice,
@@ -406,6 +407,7 @@ export class PaperTradingService {
       orderType: 'MARKET' | 'LIMIT';
       quantity: number;
       requestedPrice: number;
+      triggerPrice?: number;
     },
   ): PaperOrderDto {
     const matches =
@@ -414,7 +416,9 @@ export class PaperTradingService {
       existing.side === payload.side &&
       existing.orderType === payload.orderType &&
       (existing.requestedQuantity ?? existing.quantity) === payload.quantity &&
-      existing.requestedPrice === payload.requestedPrice;
+      existing.triggerPrice === payload.triggerPrice &&
+      // A stop order's own price is its trigger, whatever price the caller saw.
+      (Boolean(payload.triggerPrice && payload.orderType === 'MARKET') || existing.requestedPrice === payload.requestedPrice);
     if (!matches) {
       throw new ConflictException({
         code: 'PAPER_ORDER_IDEMPOTENCY_CONFLICT',
@@ -943,9 +947,9 @@ export class PaperTradingService {
   private async fillableQuantity(
     userId: string,
     symbol: string,
-    order: { orderType: 'MARKET' | 'LIMIT'; quantity: number; exitReason?: string },
+    order: { orderType: 'MARKET' | 'LIMIT'; quantity: number; exitReason?: string; triggerPrice?: number },
   ): Promise<number> {
-    if (order.orderType !== 'MARKET' || order.exitReason || parseContract(symbol) || /-(CE|PE)$/.test(symbol)) return order.quantity;
+    if (order.orderType !== 'MARKET' || order.triggerPrice || order.exitReason || parseContract(symbol) || /-(CE|PE)$/.test(symbol)) return order.quantity;
     const share = (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.volumeSharePct;
     if (!share) return order.quantity;
     const now = new Date();
@@ -1038,6 +1042,8 @@ export class PaperTradingService {
       quantity: number;
       requestedPrice: number;
       clientOrderId: string;
+      /** Makes this a stop order: it waits for this price before it trades or becomes a limit order. */
+      triggerPrice?: number;
       feedFreshness?: DataFreshness;
       stopLoss?: number;
       targetPrice?: number;
@@ -1058,11 +1064,13 @@ export class PaperTradingService {
     /** `manual` marks an order the user placed from the app, as opposed to one a rule or bot placed. */
     { manual = false }: { manual?: boolean } = {},
   ): Promise<PaperOrderDto> {
-    const afterHours = await this.allowedAfterHours(userId, manual && payload.orderType === 'MARKET');
+    // A stop order's price is its trigger until it trades.
+    if (payload.triggerPrice && payload.orderType === 'MARKET') payload = { ...payload, requestedPrice: payload.triggerPrice };
+    const afterHours = await this.allowedAfterHours(userId, manual && payload.orderType === 'MARKET' && !payload.triggerPrice);
     if (!afterHours) this.assertMarketOpen();
     // The client's feedFreshness is ignored (D4); only the server's quote check counts.
     let executionRefPrice = payload.requestedPrice;
-    if (payload.orderType === 'MARKET') {
+    if (payload.orderType === 'MARKET' && !payload.triggerPrice) {
       const liveQuote = await this.assertFreshQuote(payload.symbol, afterHours);
       // Always execute MARKET orders at the live server price (keep requestedPrice in unit test mocks where source==='TEST')
       if (liveQuote.source !== 'TEST' && liveQuote.price > 0) {
@@ -1089,6 +1097,7 @@ export class PaperTradingService {
 
     const normalizedSymbol = payload.symbol.toUpperCase().trim();
     await this.assertContractAllowed(normalizedSymbol, payload);
+    if (payload.triggerPrice) await this.assertTrigger(normalizedSymbol, payload.side, payload.orderType, payload.triggerPrice, payload.requestedPrice);
     // Only the filled part is traded; the rest of the request is dropped.
     const quantity = await this.fillableQuantity(userId, normalizedSymbol, payload);
     const requestedQuantity = quantity < payload.quantity ? payload.quantity : undefined;
@@ -1157,7 +1166,20 @@ export class PaperTradingService {
     }
   }
 
-  /** Index options, futures, and stock options: MARKET only, and a BUY must be in whole lots. */
+  /** A trigger already passed would trade at once, which is not what a stop order is for. */
+  private async assertTrigger(symbol: string, side: SetupDirection, orderType: 'MARKET' | 'LIMIT', trigger: number, limit: number): Promise<void> {
+    const { price } = await this.assertFreshQuote(symbol);
+    const buying = side === SetupDirection.BUY;
+    let problem: string | null = null;
+    if (buying ? trigger <= price : trigger >= price) {
+      problem = `A ${buying ? 'buy' : 'sell'} trigger must be ${buying ? 'above' : 'below'} the current price of ₹${round2(price)}`;
+    } else if (orderType === 'LIMIT' && (buying ? limit < trigger : limit > trigger)) {
+      problem = `A ${buying ? 'buy' : 'sell'} stop-limit needs a limit price at or ${buying ? 'above' : 'below'} its trigger`;
+    }
+    if (problem) throw new BadRequestException({ code: 'INVALID_TRIGGER', message: problem });
+  }
+
+  /** Index options, futures, and stock options: a BUY must be in whole lots. */
   private async assertContractAllowed(
     symbol: string,
     payload: { side: SetupDirection; orderType: 'MARKET' | 'LIMIT'; quantity: number },
@@ -1166,8 +1188,7 @@ export class PaperTradingService {
     const contract = parseContract(clean);
     if (contract) {
       let problem: string | null = null;
-      if (payload.orderType !== 'MARKET') problem = 'Options and futures support MARKET orders only';
-      else if (payload.side === SetupDirection.BUY) {
+      if (payload.side === SetupDirection.BUY) {
         const spot = await this.marketData.getQuote(contract.underlying);
         problem = spot ? contractProblem(contract, payload.quantity, spot.price, new Date()) : 'Index level unavailable';
       }
@@ -1177,9 +1198,6 @@ export class PaperTradingService {
 
     const stockOpt = /^([A-Z0-9&-]+)-(\d{4})(\d{2})(\d{2})-(\d+(?:\.\d+)?)-(CE|PE)$/.exec(clean);
     if (stockOpt) {
-      if (payload.orderType !== 'MARKET') {
-        throw new BadRequestException({ code: 'INVALID_CONTRACT', message: 'Options support MARKET orders only' });
-      }
       if (payload.side === SetupDirection.BUY && this.nseOptionChain) {
         const lotSize = await this.nseOptionChain.getLotSize(stockOpt[1]).catch(() => 1);
         if (lotSize > 1 && payload.quantity % lotSize !== 0) {
@@ -1204,7 +1222,7 @@ export class PaperTradingService {
     normalizedSymbol: string,
     fill: { fillPrice: number; slippage: number; charges: number; cashDelta: number },
   ): Promise<PaperOrderDto> {
-    const isMarket = payload.orderType === 'MARKET';
+    const isMarket = payload.orderType === 'MARKET' && !payload.triggerPrice;
     const reservedCash = !isMarket && payload.side === SetupDirection.BUY ? Math.abs(fill.cashDelta) : 0;
     const reservedUnits = !isMarket && payload.side === SetupDirection.SELL ? payload.quantity : 0;
     const session = await this.accountModel.db.startSession();
@@ -1256,6 +1274,7 @@ export class PaperTradingService {
               symbol: normalizedSymbol,
               side: payload.side,
               orderType: payload.orderType,
+              triggerPrice: payload.triggerPrice,
               quantity: payload.quantity,
               requestedPrice: payload.requestedPrice,
               clientOrderId: payload.clientOrderId,
@@ -1366,7 +1385,7 @@ export class PaperTradingService {
   }
 
   /**
-   * Fills waiting LIMIT orders whose price has been reached. A limit order is good for the IST day it was
+   * Fills waiting LIMIT and stop orders whose price has been reached. Each is good for the IST day it was
    * placed; an older one is cancelled, which releases the money it held back.
    */
   async fillPendingLimitOrders(): Promise<void> {
@@ -1377,12 +1396,28 @@ export class PaperTradingService {
       return;
     }
     const waiting = await this.orderModel
-      .find({ status: 'PENDING', orderType: 'LIMIT', createdAt: { $gte: istDayStart(new Date()) } })
+      .find({ status: 'PENDING', createdAt: { $gte: istDayStart(new Date()) } })
       .sort({ createdAt: 1 });
     for (const order of waiting) {
       try {
+        const contract = parseContract(order.symbol);
+        if (order.side === SetupDirection.BUY && contract && dueForExpiryExit(contract, new Date())) {
+          await this.cancelPendingOrder(order._id, 'The contract expired');
+          continue;
+        }
         const { price } = await this.assertFreshQuote(order.symbol);
-        const reached = order.side === SetupDirection.BUY ? price <= order.requestedPrice : price >= order.requestedPrice;
+        const buying = order.side === SetupDirection.BUY;
+        if (order.triggerPrice && !order.triggeredAt) {
+          if (buying ? price < order.triggerPrice : price > order.triggerPrice) continue;
+          // A stop order trades at the market; a stop-limit starts waiting for its limit.
+          if (order.orderType === 'MARKET') {
+            await this.fillLimitOrder(order, round2(price), true);
+            continue;
+          }
+          order.triggeredAt = new Date();
+          await this.orderModel.updateOne({ _id: order._id }, { $set: { triggeredAt: order.triggeredAt } });
+        }
+        const reached = buying ? price <= order.requestedPrice : price >= order.requestedPrice;
         if (reached) await this.fillLimitOrder(order, round2(price));
       } catch (err) {
         this.logger.warn(`limit order ${order._id.toString()} not filled: ${(err as Error).message}`);
@@ -1391,7 +1426,7 @@ export class PaperTradingService {
   }
 
   private async expireLimitOrders(): Promise<void> {
-    const old = await this.orderModel.find({ status: 'PENDING', orderType: 'LIMIT', createdAt: { $lt: istDayStart(new Date()) } });
+    const old = await this.orderModel.find({ status: 'PENDING', createdAt: { $lt: istDayStart(new Date()) } });
     for (const order of old) {
       try {
         const cancelled = await this.cancelPendingOrder(order._id, 'Not filled on its day');
@@ -1407,6 +1442,8 @@ export class PaperTradingService {
     const userId = order.userId.toString();
     // A limit order never pays slippage: it trades at the market price, which is at or better than the limit.
     const costs = { ...(await this.userCosts(userId, order.product)), ...(atMarket ? {} : { slippagePct: 0, optionSlippagePct: 0 }) };
+    // A future keeps the margin rate it was ordered with.
+    if (order.marginRate !== undefined) costs.marginRate = order.marginRate;
     const fill = this.computeOrderFill(order.side, price, order.quantity, order.symbol, costs);
     const session = await this.accountModel.db.startSession();
     let filled: PaperOrderDocument | null = null;
@@ -1483,7 +1520,7 @@ export class PaperTradingService {
     if (!done) return;
     const dto = this.toOrderDto(done);
     this.realtime?.emitToUser(userId, 'paper.order.updated', dto);
-    this.alert(userId, atMarket ? 'Waiting order bought' : 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'FILLS');
+    this.alert(userId, order.triggerPrice ? 'Stop order filled' : atMarket ? 'Waiting order bought' : 'Limit order filled', `${order.side} ${order.quantity} ${order.symbol} at ₹${fill.fillPrice}`, 'FILLS');
     if (entryPrice !== undefined) await this.journalSale(userId, dto, entryPrice);
     return dto;
   }
@@ -1525,6 +1562,11 @@ export class PaperTradingService {
     if (targetPrice !== undefined && targetPrice <= requestedPrice) {
       throw new BadRequestException({ code: 'INVALID_LEVELS', message: 'The target must be above the order price' });
     }
+    // A stop order is re-priced by its trigger; a stop-limit keeps its trigger and moves only the limit.
+    const trigger = order.triggerPrice && order.orderType === 'MARKET' ? { triggerPrice: requestedPrice } : {};
+    if (order.triggerPrice && !order.triggeredAt) {
+      await this.assertTrigger(order.symbol, order.side, order.orderType, trigger.triggerPrice ?? order.triggerPrice, requestedPrice);
+    }
     await this.assertWithinOrderLimit(userId, requestedPrice * quantity);
     const costs = await this.userCosts(userId, order.product);
     const reserve = Math.abs(this.computeOrderFill(order.side, requestedPrice, quantity, order.symbol, costs).cashDelta);
@@ -1545,7 +1587,7 @@ export class PaperTradingService {
         amended = (await this.orderModel.findOneAndUpdate(
           { _id: order._id, status: 'PENDING' },
           {
-            $set: { quantity, requestedPrice, reservedAmount: reserve, ...Object.fromEntries(Object.entries(levels).filter(([, v]) => v !== undefined)) },
+            $set: { ...trigger, quantity, requestedPrice, reservedAmount: reserve, ...Object.fromEntries(Object.entries(levels).filter(([, v]) => v !== undefined)) },
             $unset: Object.fromEntries(Object.entries(levels).filter(([, v]) => v === undefined).map(([k]) => [k, 1])),
           },
           { new: true, session },
@@ -1760,6 +1802,11 @@ export class PaperTradingService {
     const normalizedSymbol = symbol.toUpperCase().trim();
     const positions = await this.listPositions(userId, accountId);
     const held = positions.find((p) => p.symbol === normalizedSymbol)?.quantity ?? 0;
+    // A stop, target, square-off or expiry exit must not be held up by the user's own waiting sell.
+    if (held > 0 && exitReason !== 'MANUAL_CLOSE') {
+      const waiting = await this.orderModel.find({ accountId: new Types.ObjectId(accountId), symbol: normalizedSymbol, side: SetupDirection.SELL, status: 'PENDING' }).sort({ createdAt: 1 });
+      for (const order of waiting) await this.cancelPendingOrder(order._id, 'Sold by an automatic exit');
+    }
     if (held <= 0) {
       throw new NotFoundException({ code: 'POSITION_NOT_FOUND', message: 'No open position for this symbol' });
     }
