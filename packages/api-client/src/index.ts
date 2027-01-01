@@ -6,6 +6,7 @@ import type { ReportCardRow,
   PaperProposalDto,
   PaperWaitingDto,
   IndexDeskSettings,
+  ZthScanRowDto,
   ComeBackDeskSettings,
   PriceWaitMode,
   OptionMoversDto,
@@ -463,6 +464,9 @@ export class AtpApiClient {
     scans: Array<{ symbol: string; status: 'READY' | 'REJECTED'; reason: string; barTime: string }>;
   }>> {
     return this.request('/api/v1/setups/zth/scan');
+  }
+  getZthHistory(): Promise<ApiSuccessResponse<ZthScanRowDto[]>> {
+    return this.request('/api/v1/setups/zth/history');
   }
   scanComeBack(): Promise<ApiSuccessResponse<ComeBackScanDto>> {
     return this.request('/api/v1/setups/comeback/scan');

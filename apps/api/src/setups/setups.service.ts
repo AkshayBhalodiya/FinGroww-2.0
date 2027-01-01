@@ -1,4 +1,4 @@
-import { ComeBackScanDto, reportCard, ReportCardRow } from '@atp/types';
+import { ComeBackScanDto, reportCard, ReportCardRow, ZthScanRowDto } from '@atp/types';
 import {
   BadRequestException,
   ConflictException,
@@ -47,6 +47,7 @@ import {
 import { evaluateSetup, Lifecycle } from './setup-lifecycle';
 import { evaluateComeBack } from './comeback';
 import { afternoonBreakout, wallReversal } from './zth-modules';
+import { ZthScan, ZthScanDocument } from '../database/schemas/zth-scan.schema';
 import { Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import { MessagingService } from '../messaging/messaging.service';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
@@ -88,6 +89,7 @@ export class SetupsService implements OnModuleInit {
     @Optional() @InjectModel(Notification.name) private readonly notifications?: Model<NotificationDocument>,
     @Optional() private readonly messaging?: MessagingService,
     @Optional() @InjectModel(RadarRejection.name) private readonly rejectionModel?: Model<RadarRejectionDocument>,
+    @Optional() @InjectModel(ZthScan.name) private readonly zthScanModel?: Model<ZthScanDocument>,
   ) {}
 
   private readonly logger = new Logger(SetupsService.name);
@@ -1498,6 +1500,8 @@ export class SetupsService implements OnModuleInit {
       });
     }
 
+    if (windowOpen) await this.keepZthScans(indices).catch((err: Error) => this.logger.warn(`scan history not saved: ${err.message}`));
+
     return {
       evaluatedAt: now.toISOString(),
       windowOpen,
@@ -1505,6 +1509,31 @@ export class SetupsService implements OnModuleInit {
       indices,
       scans,
     };
+  }
+
+  /** One row a bar and index. A signal seen on a bar stays, whatever later checks of the same bar find. */
+  private async keepZthScans(indices: Array<{ underlying: string; barTime: string; status: string; reason: string; spot: number; pcr: number | null; others: Array<{ candidate: { strategy: string; optionType: string; strike: number } }> }>): Promise<void> {
+    if (!this.zthScanModel) return;
+    for (const index of indices) {
+      if (index.spot <= 0) continue;
+      const found = [
+        ...(index.status === 'SQUEEZE_CONFIRMED' ? [index.reason] : []),
+        ...index.others.map(({ candidate }) => `${candidate.strategy} (${candidate.optionType} ${candidate.strike})`),
+      ];
+      const signal = found.length > 0;
+      const row = { signal, reason: signal ? found.join(', ') : index.reason, spot: index.spot, pcr: index.pcr };
+      await this.zthScanModel.updateOne(
+        { underlying: index.underlying, barTime: new Date(index.barTime) },
+        signal ? { $set: row } : { $setOnInsert: row },
+        { upsert: true },
+      );
+    }
+  }
+
+  /** Newest first; about three sessions of both indices. */
+  async zthHistory(): Promise<ZthScanRowDto[]> {
+    const rows = (await this.zthScanModel?.find().sort({ barTime: -1, underlying: 1 }).limit(400)) ?? [];
+    return rows.map((r) => ({ underlying: r.underlying, barTime: r.barTime.toISOString(), signal: r.signal, reason: r.reason, spot: r.spot, pcr: r.pcr ?? null }));
   }
 
   /** NIFTY and BANKNIFTY option buys: opening-range breakout and range-move signals from closed 5-minute bars. */

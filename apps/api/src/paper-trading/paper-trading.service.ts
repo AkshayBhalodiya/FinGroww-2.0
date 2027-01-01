@@ -587,9 +587,9 @@ export class PaperTradingService {
   /** Buys, or asks about, the index desk's confirmed setups for the portfolios that switched it on. */
   async sweepIndexDesk(open = getNseMarketSession().open): Promise<void> {
     if (!open || !this.setupsService) return;
-    const accounts = (await this.accountModel.find({ deletedAt: null })).filter((a) => indexDeskOf(a).mode !== 'MANUAL');
-    if (accounts.length === 0) return;
+    // Scanned even with nobody buying automatically, so that the day's history is complete.
     const { indices } = await this.setupsService.scanZth();
+    const accounts = (await this.accountModel.find({ deletedAt: null })).filter((a) => indexDeskOf(a).mode !== 'MANUAL');
     for (const account of accounts) {
       await this.enterIndexDesk(account, indices).catch((err: Error) => this.logger.warn(`index desk failed for account ${account._id}: ${err.message}`));
     }

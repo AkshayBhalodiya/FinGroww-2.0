@@ -77,6 +77,13 @@ export class SetupsController {
     return this.setupsService.scanZth();
   }
 
+  @Get('setups/zth/history')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: 'What the index desk saw bar by bar, newest first' })
+  zthHistory() {
+    return this.setupsService.zthHistory();
+  }
+
   @Get('setups/comeback/scan')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Run ComeBack 5D High/Low + 15m ORB + Efficiency telemetry scan' })

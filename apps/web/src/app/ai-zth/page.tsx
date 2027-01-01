@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { IndexDeskSettings, SetupDirection } from '@atp/types';
+import { IndexDeskSettings, SetupDirection, ZthScanRowDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { Approvals } from '../../components/Approvals';
 import { useLiveMarket } from '../../components/AppShell';
@@ -191,6 +191,7 @@ export default function AiZthPage() {
   const { overview } = useLiveMarket();
   const [tab, setTab] = useState<Tab>('DESK');
   const [scan, setScan] = useState<Scan | null>(null);
+  const [history, setHistory] = useState<ZthScanRowDto[]>([]);
   const [book, setBook] = useState<Book | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -217,6 +218,14 @@ export default function AiZthPage() {
     const timer = setInterval(() => void load(), 10_000);
     return () => clearInterval(timer);
   }, [load]);
+
+  useEffect(() => {
+    if (tab !== 'SCANS') return;
+    const read = () => void apiClient.getZthHistory().then((res) => setHistory(res.data)).catch(() => {});
+    read();
+    const timer = setInterval(read, 30_000);
+    return () => clearInterval(timer);
+  }, [tab]);
 
   async function buy(index: Index, lots: number, candidate = index.candidate) {
     if (!candidate || !book) return;
@@ -352,6 +361,7 @@ export default function AiZthPage() {
       )}
 
       {tab === 'SCANS' && (
+        <>
         <Card title="Latest scan" subtitle={scan ? `Checked ${when(scan.evaluatedAt)}` : undefined}>
           <Table columns={[['Index', true], ['Result', true], ['Why', true], ['Last bar', true]]} empty={scan?.scans.length ? null : 'No scan result yet.'}>
             {(scan?.scans ?? []).map((s) => (
@@ -364,6 +374,23 @@ export default function AiZthPage() {
             ))}
           </Table>
         </Card>
+        <Card title={`Scan history (${history.filter((h) => h.signal).length} with a signal)`} subtitle="One row a 5-minute bar, kept for 30 days. Recorded while the server is running.">
+          <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+            <Table columns={[['Bar', true], ['Index', true], ['Result', true], ['Why', true], ['Spot'], ['PCR']]} empty={history.length ? null : 'Nothing recorded yet. Rows appear during the 09:20–14:40 IST window.'}>
+              {history.map((h) => (
+                <tr key={`${h.underlying}-${h.barTime}`} style={line}>
+                  <td style={cell(false)}>{when(h.barTime)}</td>
+                  <td style={{ ...cell(false), fontWeight: 500 }}>{h.underlying}</td>
+                  <td style={{ ...cell(false), color: h.signal ? 'var(--bullish)' : 'var(--text-secondary)' }}>{h.signal ? 'Signal' : 'No setup'}</td>
+                  <td style={cell(false)}>{h.signal ? h.reason : words(h.reason)}</td>
+                  <td style={cell()}>{money(h.spot)}</td>
+                  <td style={cell()}>{h.pcr ?? '—'}</td>
+                </tr>
+              ))}
+            </Table>
+          </div>
+        </Card>
+        </>
       )}
 
       {tab === 'HISTORY' && <Card title={`Closed trades (${closed.length})`} subtitle={`${signed(all.netPnl)} after ${money(all.charges)} charges`}>{trades(closed, 'No closed trades from this desk yet.')}</Card>}

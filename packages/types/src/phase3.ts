@@ -195,6 +195,16 @@ export interface ComeBackDeskSettings {
   indices: string[];
 }
 
+/** One 5-minute bar of one index as the index option desk saw it. */
+export interface ZthScanRowDto {
+  underlying: string;
+  barTime: string;
+  signal: boolean;
+  reason: string;
+  spot: number;
+  pcr: number | null;
+}
+
 /** The index option desk's own switches. Zero means no limit for capitalCap and lossStop. */
 export interface IndexDeskSettings {
   /** MANUAL: the owner places each buy. ASK: each one waits for approval. AUTO: bought at once. */
