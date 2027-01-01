@@ -14,6 +14,7 @@ export default function SettingsPage() {
   const [confirmBeforePlace, setConfirmBeforePlace] = useState(true);
   const [soundChime, setSoundChime] = useState(true);
   const [afterHours, setAfterHours] = useState(false);
+  const [maxOrder, setMaxOrder] = useState('');
   // Empty string means "use the built-in rate".
   const [brokerage, setBrokerage] = useState('');
   const [slippage, setSlippage] = useState('');
@@ -37,6 +38,7 @@ export default function SettingsPage() {
         setConfirmBeforePlace(data.confirmBeforeOrder);
         setSoundChime(data.soundEnabled);
         setAfterHours(data.afterHoursOrders);
+        setMaxOrder(data.maxOrderValue?.toString() ?? '');
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
         setDpCharge(data.dpCharge?.toString() ?? '');
@@ -57,6 +59,7 @@ export default function SettingsPage() {
         confirmBeforeOrder: confirmBeforePlace,
         soundEnabled: soundChime,
         afterHoursOrders: afterHours,
+        maxOrderValue: maxOrder.trim() === '' ? null : Number(maxOrder),
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
         dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
@@ -151,6 +154,7 @@ export default function SettingsPage() {
               ['Slippage (% of price)', slippage, setSlippage, 'by instrument', 5, 0.01],
               ["Max share of today's volume per order (%)", volumeShare, setVolumeShare, 'no limit', 100, 0.01],
               ['Depository charge per share sale (₹)', dpCharge, setDpCharge, '0', 100, 0.01],
+              ['Largest paper buy order (₹, at least 1,000)', maxOrder, setMaxOrder, 'no limit', 1000000000, 1],
               ['Cash for a new paper portfolio (₹)', startingCash, setStartingCash, '100000', 1000000000, 1000],
             ] as const).map(([label, value, set, placeholder, max, step]) => (
               <label key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>

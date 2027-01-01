@@ -99,6 +99,8 @@ export interface UserPreferencesDto {
   soundEnabled: boolean;
   /** Your own market orders fill at the last price while NSE is closed. */
   afterHoursOrders: boolean;
+  /** Largest value of one paper buy; unset has no limit. */
+  maxOrderValue?: number | null;
   mutedAlerts: string[];
   /** null or absent: the built-in rate applies. */
   brokeragePerOrder?: number | null;

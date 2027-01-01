@@ -55,6 +55,10 @@ export class UserPreference {
   @Prop({ min: 0, max: 100 })
   dpCharge?: number;
 
+  /** Largest value of one paper buy; unset has no limit. */
+  @Prop({ min: 1000, max: 1000000000 })
+  maxOrderValue?: number;
+
   /** Cash for a new paper account when the caller names no amount. */
   @Prop({ min: 1000, max: 1000000000 })
   startingCash?: number;

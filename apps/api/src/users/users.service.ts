@@ -88,6 +88,7 @@ export class UsersService {
       volumeSharePct: pref.volumeSharePct,
       intradayBrokerage: pref.intradayBrokerage,
       startingCash: pref.startingCash,
+      maxOrderValue: pref.maxOrderValue,
       quietHoursStart: pref.quietHoursStart,
       quietHoursEnd: pref.quietHoursEnd,
     };
@@ -117,6 +118,7 @@ export class UsersService {
       volumeSharePct: pref.volumeSharePct,
       intradayBrokerage: pref.intradayBrokerage,
       startingCash: pref.startingCash,
+      maxOrderValue: pref.maxOrderValue,
       quietHoursStart: pref.quietHoursStart,
       quietHoursEnd: pref.quietHoursEnd,
     };

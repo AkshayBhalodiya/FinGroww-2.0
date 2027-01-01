@@ -955,6 +955,15 @@ export class PaperTradingService {
     return (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.afterHoursOrders ?? false;
   }
 
+  /** The user's own ceiling on what one paper buy may be worth. Sales are never held back. */
+  private async assertWithinOrderLimit(userId: string, value: number): Promise<void> {
+    const limit = (await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) }))?.maxOrderValue;
+    if (limit && value > limit) {
+      const rupees = (n: number) => `₹${round2(n).toLocaleString('en-IN')}`;
+      throw new BadRequestException({ code: 'ORDER_VALUE_TOO_HIGH', message: `Order value ${rupees(value)} is above your largest order of ${rupees(limit)}` });
+    }
+  }
+
   private async userCosts(userId: string, product?: 'NRML' | 'MIS'): Promise<OrderCosts> {
     const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
     return {
@@ -1066,6 +1075,8 @@ export class PaperTradingService {
         });
       }
     }
+
+    if (payload.side === SetupDirection.BUY) await this.assertWithinOrderLimit(userId, executionRefPrice * quantity);
 
     const { slippage, fillPrice, charges, cashDelta } = this.computeOrderFill(
       payload.side,
@@ -1474,6 +1485,7 @@ export class PaperTradingService {
     if (targetPrice !== undefined && targetPrice <= requestedPrice) {
       throw new BadRequestException({ code: 'INVALID_LEVELS', message: 'The target must be above the order price' });
     }
+    await this.assertWithinOrderLimit(userId, requestedPrice * quantity);
     const costs = await this.userCosts(userId, order.product);
     const reserve = Math.abs(this.computeOrderFill(order.side, requestedPrice, quantity, order.symbol, costs).cashDelta);
     const session = await this.accountModel.db.startSession();

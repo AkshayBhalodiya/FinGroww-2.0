@@ -633,6 +633,41 @@ describe('PaperTradingService', () => {
     });
   });
 
+  describe('largest order value', () => {
+    const userId = new Types.ObjectId();
+    const accountId = new Types.ObjectId();
+    const buy = (quantity: number, side = SetupDirection.BUY) =>
+      service.submitOrder(userId.toString(), { accountId: accountId.toString(), symbol: 'RELIANCE', side, orderType: 'MARKET', quantity, requestedPrice: 1000, clientOrderId: `max-${side}-${quantity}` });
+
+    beforeEach(() => {
+      (service as unknown as { prefModel: unknown }).prefModel = { findOne: jest.fn().mockResolvedValue({ maxOrderValue: 5000 }) };
+      mockAccountModel.findById.mockResolvedValue({ _id: accountId, userId, cashBalance: 100000, reservedCash: 0, totalChargesPaid: 0, version: 1 });
+      mockOrderModel.findOne.mockResolvedValue(null);
+      mockOrderModel.create.mockResolvedValue([{ _id: new Types.ObjectId(), accountId, userId, symbol: 'RELIANCE', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 5, requestedPrice: 1000, status: 'FILLED', createdAt: new Date() }]);
+      mockLedgerModel.create.mockResolvedValue([{}]);
+    });
+
+    it('refuses a buy worth more than the limit', async () => {
+      await expect(buy(6)).rejects.toMatchObject({ response: { code: 'ORDER_VALUE_TOO_HIGH' } });
+      expect(mockOrderModel.create).not.toHaveBeenCalled();
+    });
+
+    it('allows a buy up to the limit', async () => {
+      await expect(buy(5)).resolves.toBeDefined();
+    });
+
+    it('never holds back a sale, so a large position can still be closed', async () => {
+      jest.spyOn(service, 'listPositions').mockResolvedValue([{ symbol: 'RELIANCE', quantity: 50, averagePrice: 1000 }] as never);
+
+      // The ledger write re-reads the position itself; only the checks before it matter here.
+      const place = jest.spyOn(service as unknown as { placeOrder: () => Promise<unknown> }, 'placeOrder').mockResolvedValue({ status: 'PENDING' });
+
+      await buy(50, SetupDirection.SELL);
+
+      expect(place).toHaveBeenCalled();
+    });
+  });
+
   it('rejects cancelling a FILLED order', async () => {
     const userId = new Types.ObjectId();
     const orderId = new Types.ObjectId();
