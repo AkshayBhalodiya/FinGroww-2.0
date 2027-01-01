@@ -11,7 +11,7 @@ function build(settings: Record<string, unknown> | null = null, ordersToday = 0,
   const market = { getQuote: jest.fn().mockResolvedValue({ price: 1200 }) };
   const upstox = { todayPnl: jest.fn().mockResolvedValue(day) };
   const service = new LiveSafetyService(safety as never, orders as never, brokers as never, config as never, market as never, upstox as never);
-  return { service, orders, brokers, market, upstox };
+  return { service, safety, orders, brokers, market, upstox };
 }
 
 const order = { symbol: 'reliance', side: 'BUY' as const, quantity: 10, orderType: 'LIMIT' as const, price: 1300 };
@@ -50,6 +50,25 @@ describe('LiveSafetyService', () => {
     const { service } = build({ killSwitch: true, maxOrderValue: 100000, maxOrdersPerDay: 10, dailyLossLimit: 5000 });
 
     expect(await service.refusals(userId, order)).toMatchObject({ estimatedValue: 13000, reasons: ['Your kill switch is on'] });
+  });
+
+  it('says why the kill switch was turned on', async () => {
+    const { service } = build({ killSwitch: true, killReason: 'Overtrading today', maxOrderValue: 100000, maxOrdersPerDay: 10, dailyLossLimit: 5000 });
+
+    expect((await service.status(userId)).settings.killReason).toBe('Overtrading today');
+    expect((await service.refusals(userId, order)).reasons).toEqual(['Your kill switch is on: Overtrading today']);
+  });
+
+  it('forgets the reason when the kill switch is turned off, and keeps it through other changes', async () => {
+    const { service, safety } = build();
+    const saved = () => safety.findOneAndUpdate.mock.calls.at(-1)![1].$set;
+
+    await service.update(userId, { killSwitch: true, killReason: '  Overtrading today  ' });
+    expect(saved()).toEqual({ killSwitch: true, killReason: 'Overtrading today' });
+    await service.update(userId, { maxOrdersPerDay: 5 });
+    expect(saved()).toEqual({ maxOrdersPerDay: 5 });
+    await service.update(userId, { killSwitch: false });
+    expect(saved()).toEqual({ killSwitch: false, killReason: '' });
   });
 
   it('refuses an order above the value limit and past the daily count', async () => {

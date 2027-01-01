@@ -12,6 +12,9 @@ export class LiveSafety {
   @Prop({ type: Boolean, default: false })
   killSwitch!: boolean;
 
+  @Prop({ type: String, default: '' })
+  killReason?: string;
+
   @Prop({ type: Number, default: 100000 })
   maxOrderValue!: number;
 

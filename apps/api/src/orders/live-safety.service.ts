@@ -33,8 +33,8 @@ export class LiveSafetyService {
   private async settings(userId: string): Promise<LiveSafetySettingsDto> {
     const doc = await this.safetyModel.findOne({ userId: new Types.ObjectId(userId) });
     if (!doc) return { ...DEFAULTS };
-    const { killSwitch, maxOrderValue, maxOrdersPerDay, dailyLossLimit } = doc;
-    return { killSwitch, maxOrderValue, maxOrdersPerDay, dailyLossLimit };
+    const { killSwitch, killReason, maxOrderValue, maxOrdersPerDay, dailyLossLimit } = doc;
+    return { killSwitch, ...(killReason ? { killReason } : {}), maxOrderValue, maxOrdersPerDay, dailyLossLimit };
   }
 
   async status(userId: string): Promise<LiveStatusDto> {
@@ -55,7 +55,10 @@ export class LiveSafetyService {
     return { settings, checks, ready: checks.every((c) => c.ok) };
   }
 
-  async update(userId: string, changes: Partial<LiveSafetySettingsDto>): Promise<LiveStatusDto> {
+  async update(userId: string, input: Partial<LiveSafetySettingsDto>): Promise<LiveStatusDto> {
+    const changes = { ...input };
+    if (changes.killReason !== undefined) changes.killReason = changes.killReason.trim();
+    if (changes.killSwitch === false) changes.killReason = '';
     const owner = new Types.ObjectId(userId);
     await this.safetyModel.findOneAndUpdate({ userId: owner }, { $set: changes, $setOnInsert: { userId: owner } }, { upsert: true });
     return this.status(userId);
@@ -79,7 +82,7 @@ export class LiveSafetyService {
     const preview = `${order.side} ${order.quantity} ${symbol} · ${at}${order.orderType !== 'MARKET' && order.price ? ` ${rupees(order.price)}` : ''}`;
 
     const reasons: string[] = [];
-    if (settings.killSwitch) reasons.push('Your kill switch is on');
+    if (settings.killSwitch) reasons.push(settings.killReason ? `Your kill switch is on: ${settings.killReason}` : 'Your kill switch is on');
     if (estimatedValue === null) reasons.push(`No price for ${symbol}, so its value cannot be checked`);
     else if (estimatedValue > settings.maxOrderValue) {
       reasons.push(`Order value ${rupees(estimatedValue)} is above your limit of ${rupees(settings.maxOrderValue)}`);

@@ -426,6 +426,8 @@ export interface JournalSummary {
 
 export interface LiveSafetySettingsDto {
   killSwitch: boolean;
+  /** Why the owner turned the kill switch on; only kept while it is on. */
+  killReason?: string;
   maxOrderValue: number;
   maxOrdersPerDay: number;
   dailyLossLimit: number;

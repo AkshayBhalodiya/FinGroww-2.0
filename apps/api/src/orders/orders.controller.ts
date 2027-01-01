@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, ValidateIf, MaxLength } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { OrdersService } from './orders.service';
@@ -17,6 +17,7 @@ class OrderPreviewDto {
 
 class LiveSafetyDto {
   @IsOptional() @IsBoolean() killSwitch?: boolean;
+  @IsOptional() @IsString() @MaxLength(200) killReason?: string;
   @IsOptional() @IsNumber() @Min(1) @Max(100_000_000) maxOrderValue?: number;
   @IsOptional() @IsInt() @Min(1) @Max(500) maxOrdersPerDay?: number;
   @IsOptional() @IsNumber() @Min(1) @Max(100_000_000) dailyLossLimit?: number;
