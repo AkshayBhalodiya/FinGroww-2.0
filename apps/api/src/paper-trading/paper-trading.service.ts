@@ -1470,6 +1470,12 @@ export class PaperTradingService {
           await this.cancelPendingOrder(order._id, 'The contract expired');
           continue;
         }
+        // An intraday buy filled after the square-off time would be sold straight back.
+        if (order.side === SetupDirection.BUY && order.product === 'MIS' && pastSquareOff(new Date(), await this.squareOffTime(order.userId.toString()))) {
+          const cancelled = await this.cancelPendingOrder(order._id, 'Intraday (MIS) buys stopped for the day');
+          if (cancelled) this.realtime?.emitToUser(cancelled.userId.toString(), 'paper.order.updated', this.toOrderDto(cancelled));
+          continue;
+        }
         const { price } = await this.assertFreshQuote(order.symbol);
         const buying = order.side === SetupDirection.BUY;
         if (order.triggerPrice && !order.triggeredAt) {

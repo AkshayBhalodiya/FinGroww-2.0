@@ -62,6 +62,26 @@ describe('stop-loss and stop-limit trigger orders', () => {
     await service.fillPendingLimitOrders();
   };
 
+  it('cancels a waiting intraday buy at the square-off time instead of filling it, and frees the money', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T15:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    try {
+      const waiting = await place(SetupDirection.BUY, { orderType: 'LIMIT', requestedPrice: 950, product: 'MIS' });
+      const carried = await place(SetupDirection.BUY, { orderType: 'LIMIT', requestedPrice: 950 });
+
+      jest.setSystemTime(new Date('2026-12-31T15:21:00+05:30'));
+      await run(940);
+
+      expect([(await order(waiting.id)).status, (await order(waiting.id)).cancelReason]).toEqual(['CANCELLED', 'Intraday (MIS) buys stopped for the day']);
+      expect((await order(carried.id)).status).toBe('FILLED');
+      expect(await reserved()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('a stop buy waits until the price rises to the trigger, then buys at the market', async () => {
     const stop = await place(SetupDirection.BUY, { triggerPrice: 1050 });
     expect([stop.status, stop.triggerPrice]).toEqual(['PENDING', 1050]);
