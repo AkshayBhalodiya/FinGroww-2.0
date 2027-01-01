@@ -139,7 +139,8 @@ async function openResult(accountIds: string[]) {
   const amounts = await Promise.all(
     held.map(async (p) => ((p.lastPrice ?? (await apiClient.getPaperQuote(p.symbol)).data.price) - p.averagePrice) * p.quantity),
   );
-  return { amount: amounts.reduce((total, a) => total + a, 0), positions: held.length };
+  const invested = held.reduce((total, p) => total + p.averagePrice * p.quantity, 0);
+  return { amount: amounts.reduce((total, a) => total + a, 0), positions: held.length, invested };
 }
 
 export default function PerformancePage() {
@@ -147,7 +148,7 @@ export default function PerformancePage() {
   const [selected, setSelected] = useState('');
   const [all, setAll] = useState<PaperClosedTradeDto[]>([]);
   /** Result of what is still held, at current prices; null until every price is in. */
-  const [openPnl, setOpenPnl] = useState<{ amount: number; positions: number } | null>(null);
+  const [openPnl, setOpenPnl] = useState<{ amount: number; positions: number; invested: number } | null>(null);
   const [period, setPeriod] = useState<Period>('ALL');
   const [strategy, setStrategy] = useState(ALL);
   const [service, setService] = useState<Service | null>(null);
@@ -272,6 +273,11 @@ export default function PerformancePage() {
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }} className="tabular-nums">
             <Tile label="Cash balance" value={money(cash)} note={`Started with ${money(base)}`} />
+            <Tile
+              label="Capital in use"
+              value={openPnl && cash + openPnl.invested > 0 ? `${((openPnl.invested / (cash + openPnl.invested)) * 100).toFixed(1)}%` : '—'}
+              note={openPnl ? `${money(openPnl.invested)} in open positions, at cost` : 'Reading positions'}
+            />
             <Tile label="Net P&L" value={signed(s.netPnl)} color={tone(s.netPnl)} note={ofBase(s.netPnl)} />
             <Tile label="Gross P&L" value={signed(s.grossPnl)} color={tone(s.grossPnl)} note={`Charges ${money(s.charges)}`} />
             <Tile label="Today" value={signed(today.netPnl)} color={tone(today.netPnl)} note={`${today.wins}W / ${today.losses}L`} />
@@ -284,6 +290,35 @@ export default function PerformancePage() {
             <Tile label="Open P&L" value={openPnl ? signed(openPnl.amount) : '—'} color={openPnl ? tone(openPnl.amount) : undefined} note={openPnl ? `${openPnl.positions} held now, before exit charges` : 'Reading prices'} />
             <Tile label="Average R" value={averageR === null ? '—' : `${averageR.toFixed(2)}R`} color={averageR === null ? undefined : tone(averageR)} note={`${withR.length} of ${tradeCount(trades.length)} had a stop at entry`} />
             <Tile label="Winners held" value={held(s.holdWinMinutes)} note={`Losers held ${held(s.holdLossMinutes)}`} />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }} className="tabular-nums">
+            {services.filter((g) => g.name !== 'Manual' && g.name !== 'Pasted tip').map((g) => (
+              <div key={g.name} style={{ padding: 16, borderRadius: 12, backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderTop: `3px solid ${SERVICE_COLORS[g.name]}`, display: 'grid', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontWeight: 500 }}>{g.name}</span>
+                  <button type="button" aria-pressed={service === g.name} aria-label={`Filter by ${g.name}`} style={chip(service === g.name)} onClick={() => { setStrategy(ALL); setService(service === g.name ? null : g.name); }}>Filter</button>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 500, color: tone(g.shown.netPnl) }}>{signed(g.shown.netPnl)}</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{g.roi.toFixed(2)}% on {money(g.capital.amount)}{g.capital.capped ? ' cap' : ''}</div>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                    <div>Today <span style={{ color: tone(g.today) }}>{signed(g.today)}</span></div>
+                    <div>7 days <span style={{ color: tone(g.week) }}>{signed(g.week)}</span></div>
+                  </div>
+                </div>
+                <div aria-hidden style={{ display: 'flex', gap: 2, height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: 'var(--border-subtle)' }}>
+                  {g.shown.wins > 0 && <span style={{ flex: g.shown.wins, backgroundColor: 'var(--bullish)' }} />}
+                  {g.shown.losses > 0 && <span style={{ flex: g.shown.losses, backgroundColor: 'var(--bearish)' }} />}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                  <span>{g.shown.wins}W / {g.shown.losses}L{g.shown.trades ? ` (${g.shown.winRate.toFixed(0)}%)` : ''}</span>
+                  <span>PF {g.shown.profitFactor === null ? '—' : g.shown.profitFactor.toFixed(2)} · {g.averageR === null ? '—' : `${g.averageR.toFixed(2)}R`}</span>
+                </div>
+              </div>
+            ))}
           </div>
 
           <Card title="By service" subtitle="Return is on the desk's capital cap where one is set, else on starting cash. Pick a service to filter the page.">
