@@ -36,6 +36,10 @@ export class UserPreference {
   @Prop({ default: false })
   afterHoursOrders!: boolean;
 
+  /** Sells a paper future once cash and margin less its loss no longer cover the margin needed. */
+  @Prop({ default: false })
+  closeOnShortfall!: boolean;
+
   /** Paper-fill overrides; unset keeps the built-in rate for the instrument. */
   @Prop({ min: 0, max: 500 })
   brokeragePerOrder?: number;

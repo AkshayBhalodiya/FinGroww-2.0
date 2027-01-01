@@ -112,6 +112,46 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(after.reservedCash).toBe(0);
   });
 
+  describe('closing futures on a margin shortfall', () => {
+    const lot = INDEX_CONTRACTS.NIFTY.lotSize;
+    const symbol = `NIFTY-${expiryDates('NIFTY', 'FUTURE', new Date(), 2)[1].replace(/-/g, '')}-FUT`;
+
+    /** One NIFTY future lot bought at about 1,000 out of ₹20,000, then the index moved to `later`. */
+    async function afterMove(later: number, closeOnShortfall: boolean) {
+      let price = 1000;
+      const trader = new PaperTradingService(
+        accountModel as never,
+        orderModel as never,
+        ledgerModel as never,
+        { getQuote: async (s: string) => ({ symbol: s, price, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+        { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 100000, maxOpenPositions: 5 }) } as never,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { findOne: jest.fn(async () => ({ closeOnShortfall })) } as never,
+      );
+      const account = await newAccount(20000);
+      await trader.submitOrder(userId, { accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET', quantity: lot, requestedPrice: 1000, clientOrderId: 'short-000001' });
+      price = later;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const result = await (trader as any).runExitEvaluation(userId, account.id);
+      return { result, held: (await trader.listPositions(userId, account.id))[0].quantity };
+    }
+
+    it('sells the future once cash and margin less the loss no longer cover its margin', async () => {
+      const { result, held } = await afterMove(700, true);
+      expect(result.errors).toEqual([]);
+      expect(result.closed).toEqual([expect.objectContaining({ symbol, reason: 'MARGIN_SHORTFALL' })]);
+      expect(held).toBe(0);
+    });
+
+    it('keeps it while the margin is still covered', async () => {
+      expect((await afterMove(900, true)).held).toBe(lot);
+    });
+
+    it('does nothing when the setting is off', async () => {
+      expect((await afterMove(700, false)).held).toBe(lot);
+    });
+  });
+
   it('with a volume limit, a market buy fills only its share and an exit still fills in full', async () => {
     const limited = new PaperTradingService(
       accountModel as never,

@@ -18,6 +18,7 @@ export default function SettingsPage() {
   const [chargesModel, setChargesModel] = useState<'FLAT' | 'ITEMISED'>('FLAT');
   const [optionSlippage, setOptionSlippage] = useState('');
   const [futureMargin, setFutureMargin] = useState('');
+  const [closeOnShortfall, setCloseOnShortfall] = useState(false);
   const [squareOff, setSquareOff] = useState('');
   // Empty string means "use the built-in rate".
   const [brokerage, setBrokerage] = useState('');
@@ -44,6 +45,7 @@ export default function SettingsPage() {
         setConfirmBeforePlace(data.confirmBeforeOrder);
         setSoundChime(data.soundEnabled);
         setAfterHours(data.afterHoursOrders);
+        setCloseOnShortfall(Boolean(data.closeOnShortfall));
         setMaxOrder(data.maxOrderValue?.toString() ?? '');
         setFutureMargin(data.futureMarginPct?.toString() ?? '');
         setSquareOff(data.intradaySquareOff ?? '');
@@ -71,6 +73,7 @@ export default function SettingsPage() {
         confirmBeforeOrder: confirmBeforePlace,
         soundEnabled: soundChime,
         afterHoursOrders: afterHours,
+        closeOnShortfall,
         maxOrderValue: maxOrder.trim() === '' ? null : Number(maxOrder),
         futureMarginPct: futureMargin.trim() === '' ? null : Number(futureMargin),
         intradaySquareOff: squareOff === '' ? null : squareOff,
@@ -165,6 +168,13 @@ export default function SettingsPage() {
                 <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Your own market orders fill at the last price. Limit orders and automatic trades still wait for market hours.</span>
               </span>
               <input type="checkbox" checked={afterHours} onChange={(e) => setAfterHours(e.target.checked)} />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>
+                Sell futures on a margin shortfall
+                <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>When your free cash and the blocked margin, less the open loss, no longer cover the margin at the current price.</span>
+              </span>
+              <input type="checkbox" checked={closeOnShortfall} onChange={(e) => setCloseOnShortfall(e.target.checked)} />
             </label>
             <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <span>

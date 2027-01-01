@@ -47,6 +47,7 @@ const EXIT_LABELS: Record<string, string> = {
   STRATEGY_EXIT: 'Strategy exit',
   EXPIRY_SQUARE_OFF: 'Expiry square-off',
   INTRADAY_SQUARE_OFF: 'Intraday square-off',
+  MARGIN_SHORTFALL: 'Margin shortfall',
   MANUAL_CLOSE: 'Closed by you',
 };
 

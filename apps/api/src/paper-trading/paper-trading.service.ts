@@ -1845,6 +1845,9 @@ export class PaperTradingService {
     const open = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0);
     const result: ExitEvaluation = { checked: open.length, updatedStops: [], closed: [], errors: [] };
     const squareOff = await this.squareOffTime(userId);
+    const pref = await this.prefModel?.findOne({ userId: new Types.ObjectId(userId) });
+    const watchMargin = Boolean(pref?.closeOnShortfall);
+    const marginRate = pref?.futureMarginPct ? pref.futureMarginPct / 100 : FUTURE_MARGIN_RATE;
 
     for (const pos of open) {
       // One failing symbol (stale feed, rejected order) must not leave the others unprotected.
@@ -1856,7 +1859,8 @@ export class PaperTradingService {
         const contract = parseContract(pos.symbol);
         const expiring = contract !== null && dueForExpiryExit(contract, new Date());
         const intraday = Math.min(intradayDue(orders, new Date(), squareOff), pos.quantity);
-        if (!protector && !expiring && !intraday) continue;
+        const marginWatched = watchMargin && contract?.kind === 'FUTURE';
+        if (!protector && !expiring && !intraday && !marginWatched) continue;
 
         const ruleExit = protector?.labStrategy
           ? Boolean(await this.lab?.exitDue(protector.labStrategy, pos.symbol, protector.createdAt))
@@ -1895,6 +1899,12 @@ export class PaperTradingService {
           const part = intraday < pos.quantity ? intraday : undefined;
           const order = await this.closePosition(userId, accountId, pos.symbol, `square-off-${Date.now()}`, 'INTRADAY_SQUARE_OFF', part, { product: 'MIS' });
           result.closed.push({ symbol: pos.symbol, reason: 'INTRADAY_SQUARE_OFF', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+          continue;
+        }
+
+        if (marginWatched && (await this.marginShort(userId, accountId, marginRate))) {
+          const order = await this.closePosition(userId, accountId, pos.symbol, `margin-${Date.now()}`, 'MARGIN_SHORTFALL');
+          result.closed.push({ symbol: pos.symbol, reason: 'MARGIN_SHORTFALL', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
           continue;
         }
 
@@ -1944,6 +1954,24 @@ export class PaperTradingService {
     }
 
     return result;
+  }
+
+  /**
+   * Whether free cash and the margin behind the futures, less their open loss, no longer cover the margin at
+   * today's prices. False when any of them has no fresh price, since the loss is then unknown.
+   */
+  private async marginShort(userId: string, accountId: string, marginRate: number): Promise<boolean> {
+    const account = await this.getOwnedAccount(userId, accountId);
+    const futures = (await this.listPositions(userId, accountId)).filter((p) => p.quantity > 0 && parseContract(p.symbol)?.kind === 'FUTURE');
+    let behind = account.cashBalance - (account.reservedCash ?? 0);
+    let required = 0;
+    for (const p of futures) {
+      const quote = await this.quote(p.symbol);
+      if (!quote || quote.price <= 0 || this.isStale(quote)) return false;
+      behind += investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate) + (quote.price - p.averagePrice) * p.quantity;
+      required += quote.price * p.quantity * marginRate;
+    }
+    return behind < required;
   }
 
   /**

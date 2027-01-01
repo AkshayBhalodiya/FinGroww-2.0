@@ -118,6 +118,7 @@ const EXIT_REASONS: Record<string, string> = {
   STRATEGY_EXIT: 'Strategy exit rule',
   EXPIRY_SQUARE_OFF: 'Contract expiry',
   DAY_END_EXIT: 'Sold for the day at 15:15',
+  MARGIN_SHORTFALL: 'Not enough margin left for the future',
 };
 
 export function paperExitText(reason?: string): string {

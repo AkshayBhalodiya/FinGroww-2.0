@@ -99,6 +99,8 @@ export interface UserPreferencesDto {
   soundEnabled: boolean;
   /** Your own market orders fill at the last price while NSE is closed. */
   afterHoursOrders: boolean;
+  /** Sells a paper future once cash and margin less its loss no longer cover the margin needed. */
+  closeOnShortfall?: boolean;
   /** Largest value of one paper buy; unset has no limit. */
   maxOrderValue?: number | null;
   /** Percent of an index future's value blocked as margin, 10 to 100; unset means 15. */
