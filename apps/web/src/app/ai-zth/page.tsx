@@ -144,6 +144,27 @@ function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy:
   );
 }
 
+/** A setup other than the squeeze, with its own price to buy at. */
+function OtherSetup({ underlying, other, desk, busy, onBuy }: { underlying: string; other: NonNullable<Index['others']>[number]; desk?: IndexDeskSettings; busy: boolean; onBuy: (at?: number) => void }) {
+  const [at, setAt] = useState('');
+  const wanted = Number(at) > 0 ? Number(at) : undefined;
+  const o = withLevels(other.candidate, other.module, desk, wanted);
+  return (
+    <div style={{ ...row, justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+      <span>
+        <span style={{ color: 'var(--bullish)' }}>{o.strategy}</span>: {o.strike} {o.optionType} at {money(o.ltp)}
+        <span style={muted}> · stop {money(o.sl)} · target {money(o.t1)}</span>
+      </span>
+      <label style={row}>Buy at ₹
+        <input aria-label={`${underlying} ${o.strike} ${o.optionType} buy at price`} type="number" min={0} step="0.05" placeholder="now" value={at} onChange={(e) => setAt(e.target.value)} style={{ ...button, width: 90 }} />
+      </label>
+      <button type="button" style={button} disabled={busy} onClick={() => onBuy(wanted)}>
+        {wanted && wanted !== o.ltp ? `Wait for ${money(wanted)}` : `Paper buy ${o.strike} ${o.optionType}`}
+      </button>
+    </div>
+  );
+}
+
 function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDeskSettings; busy: boolean; onBuy: (lots: number, module: string, candidate: NonNullable<Index['candidate']>, at?: number) => void }) {
   const [lots, setLots] = useState(1);
   const [at, setAt] = useState('');
@@ -182,18 +203,9 @@ function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDes
             </div>
           </>
         )}
-        {(index.others ?? []).map((other) => {
-          const o = withLevels(other.candidate, other.module, desk);
-          return (
-            <div key={other.module} style={{ ...row, justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
-              <span>
-                <span style={{ color: 'var(--bullish)' }}>{o.strategy}</span>: {o.strike} {o.optionType} at {money(o.ltp)}
-                <span style={muted}> · stop {money(o.sl)} · target {money(o.t1)}</span>
-              </span>
-              <button type="button" style={button} disabled={busy} onClick={() => onBuy(lots, other.module, other.candidate)}>Paper buy {o.strike} {o.optionType}</button>
-            </div>
-          );
-        })}
+        {(index.others ?? []).map((other) => (
+          <OtherSetup key={other.module} underlying={index.underlying} other={other} desk={desk} busy={busy} onBuy={(price) => onBuy(lots, other.module, other.candidate, price)} />
+        ))}
       </div>
     </Card>
   );
