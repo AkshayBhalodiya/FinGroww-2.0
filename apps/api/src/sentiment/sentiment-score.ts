@@ -1,5 +1,5 @@
 import { SentimentFactorDto, SentimentIndexDto } from '@atp/types';
-import { computeEma } from '../strategy/indicators';
+import { computeAtr, computeEma } from '../strategy/indicators';
 
 /** Weights of the five readings; together they run from -100 to +100. */
 const WEIGHT = { average: 25, ema: 20, day: 20, pcr: 15, breadth: 20 } as const;
@@ -16,7 +16,11 @@ export interface SentimentInput {
   declines: number;
   support?: number | null;
   resistance?: number | null;
+  daysToExpiry?: number | null;
 }
+
+/** Our own bands for the 5-minute ATR as a percent of the price: under 0.1 is quiet, over 0.2 is high. */
+const volatilityOf = (pct: number) => (pct < 0.1 ? 'QUIET' : pct > 0.2 ? 'HIGH' : 'NORMAL');
 
 const istDate = (time: Date) => new Date(time.getTime() + IST_MS).toISOString().slice(0, 10);
 
@@ -39,6 +43,8 @@ export function scoreSentiment(input: SentimentInput): SentimentIndexDto {
   const fast = computeEma(closes, 9);
   const slow = computeEma(closes, 21);
   const traded = input.advances + input.declines;
+  const atr = computeAtr(input.bars);
+  const atrPct = atr === null || !last ? null : Math.round((atr / last.close) * 10_000) / 100;
 
   const factors = [
     factor('average', last && average ? ((last.close - average) / average) * 100 : null, 0.3),
@@ -67,6 +73,10 @@ export function scoreSentiment(input: SentimentInput): SentimentIndexDto {
     barTime: last ? last.time.toISOString() : null,
     price: last?.close ?? null,
     dayChangePct: input.dayChangePct,
+    atr,
+    atrPct,
+    volatility: atrPct === null ? null : volatilityOf(atrPct),
+    daysToExpiry: input.daysToExpiry ?? null,
     support: input.support ?? null,
     resistance: input.resistance ?? null,
   };

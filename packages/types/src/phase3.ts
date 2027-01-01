@@ -291,6 +291,12 @@ export interface SentimentIndexDto {
   barTime: string | null;
   price: number | null;
   dayChangePct: number | null;
+  /** 14-bar ATR of the 5-minute bars, in points and as a percent of the price. */
+  atr: number | null;
+  atrPct: number | null;
+  volatility: 'QUIET' | 'NORMAL' | 'HIGH' | null;
+  /** Calendar days to the nearest option expiry; 0 on the day itself. */
+  daysToExpiry: number | null;
   /** Strikes holding the most put and call open interest; only from a live option chain. */
   support: number | null;
   resistance: number | null;

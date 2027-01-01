@@ -46,7 +46,7 @@ export function computeVwap(bars: OhlcvBar[]): number | null {
  * Computes Average True Range (ATR) over `period`.
  * Returns `null` during warm-up when `bars.length < period + 1`.
  */
-export function computeAtr(bars: OhlcvBar[], period = 14): number | null {
+export function computeAtr(bars: Array<Pick<OhlcvBar, 'high' | 'low' | 'close'>>, period = 14): number | null {
   if (period <= 0 || bars.length < period + 1) return null;
   const trs: number[] = [];
   for (let i = 1; i < bars.length; i++) {

@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { isLiveChain, SentimentDto } from '@atp/types';
+import { daysToExpiry, isLiveChain, SentimentDto } from '@atp/types';
 import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-data.provider';
 import { MarketOverviewService } from '../market-overview/market-overview.service';
 import { OptionsService } from '../options/options.service';
+import { expiryDates } from '../paper-trading/derivatives';
 import { scoreSentiment } from './sentiment-score';
 
 const CACHE_MS = 30_000;
@@ -24,7 +25,7 @@ export class SentimentService {
     const now = new Date();
     const market = await this.overview.getOverview().catch(() => null);
     const indices = await Promise.all(
-      ['NIFTY', 'BANKNIFTY'].map(async (underlying) => {
+      (['NIFTY', 'BANKNIFTY'] as const).map(async (underlying) => {
         const [bars, chain] = await Promise.all([
           this.marketData.getCandles(underlying, '5m', new Date(now.getTime() - LOOKBACK_MS), now).then((r) => r ?? []).catch(() => []),
           this.options.getLiveOrSimulatedChain(underlying).catch(() => null),
@@ -32,6 +33,7 @@ export class SentimentService {
         return scoreSentiment({
           underlying,
           bars,
+          daysToExpiry: daysToExpiry(expiryDates(underlying, 'OPTION', now)[0], now),
           dayChangePct: market?.indices.find((i) => i.symbol === underlying)?.changePercent ?? null,
           pcr: isLiveChain(chain?.source) ? chain?.pcr ?? null : null,
           support: isLiveChain(chain?.source) ? chain?.analytics?.support[0] ?? null : null,

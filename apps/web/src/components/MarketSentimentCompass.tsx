@@ -13,6 +13,8 @@ const NAMES: Record<SentimentFactorDto['key'], string> = {
   breadth: 'Breadth',
 };
 
+const VOLATILITY = { QUIET: 'Quiet', NORMAL: 'Normal volatility', HIGH: 'High volatility' } as const;
+
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n}`;
 const points = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const away = (level: number, price: number) => `${signed(Math.round(level - price))} pts`;
@@ -46,6 +48,12 @@ export function MarketSentimentCompass() {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'baseline', fontSize: '0.875rem' }}>
               <strong>{index.underlying}</strong>
               <span style={{ color: tone(index.score), fontWeight: 600 }}>{signed(index.score)} · {index.label}</span>
+              {index.daysToExpiry !== null && <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>{index.daysToExpiry} DTE</span>}
+              {index.volatility && (
+                <span style={{ color: index.volatility === 'HIGH' ? 'var(--warning)' : 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                  {VOLATILITY[index.volatility]} · ATR {index.atr} ({index.atrPct}%)
+                </span>
+              )}
               {index.barTime && (
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
                   last bar {new Date(index.barTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} IST

@@ -45,6 +45,20 @@ describe('scoreSentiment', () => {
     expect([result.price, result.dayChangePct, result.support, result.resistance]).toEqual([25_290, 1.2, 25_000, 25_500]);
   });
 
+  it('reads volatility from the 5-minute ATR as a share of the price', () => {
+    // Bars 10 points high and low with no drift: ATR 10 on 25,000 is 0.04%.
+    const quiet = scoreSentiment(input({ bars: bars(0) }));
+    expect([quiet.atr, quiet.atrPct, quiet.volatility]).toEqual([10, 0.04, 'QUIET']);
+    const wide = (half: number) => bars(0).map((b) => ({ ...b, high: b.close + half, low: b.close - half }));
+    expect(scoreSentiment(input({ bars: wide(20) })).volatility).toBe('NORMAL');
+    expect(scoreSentiment(input({ bars: wide(40) })).volatility).toBe('HIGH');
+  });
+
+  it('says nothing about volatility without enough bars, and carries the days to expiry', () => {
+    const result = scoreSentiment(input({ bars: bars(0, 10), daysToExpiry: 4 }));
+    expect([result.atr, result.atrPct, result.volatility, result.daysToExpiry]).toEqual([null, null, null, 4]);
+  });
+
   it('gives no price or level it does not have', () => {
     const result = scoreSentiment(input({ bars: [], dayChangePct: null }));
     expect([result.price, result.dayChangePct, result.support, result.resistance]).toEqual([null, null, null, null]);
