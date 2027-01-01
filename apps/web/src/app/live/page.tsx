@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { BrokerOrderDto, LiveHoldingsDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
+import { BrokerOrderDto, InstrumentItem, LiveHoldingsDto, LiveOrderCheckDto, LiveSafetySettingsDto, LiveStatusDto } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { apiClient } from '../../lib/api';
 
 const fmt2 = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rs = (n: number | null) => (n === null ? '—' : `${n < 0 ? '−' : ''}₹${fmt2(Math.abs(n))}`);
+const tone = (n: number | null) => (n === null ? undefined : n < 0 ? 'var(--bearish)' : 'var(--bullish)');
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const button = { height: 36, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: '0.8125rem' } as const;
@@ -27,7 +29,9 @@ export default function LivePage() {
   const [limits, setLimits] = useState<LiveSafetySettingsDto | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
   const [quantity, setQuantity] = useState(1);
-  const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
+  const [side, setSide] = useState<'BUY' | 'SELL'>('BUY');
+  const [orderType, setOrderType] = useState<'MARKET' | 'LIMIT' | 'STOP'>('MARKET');
+  const [matches, setMatches] = useState<InstrumentItem[]>([]);
   const [price, setPrice] = useState('');
   const [result, setResult] = useState<LiveOrderCheckDto | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,6 +60,15 @@ export default function LivePage() {
     void load();
     void loadHeld();
   }, [load, loadHeld]);
+
+  useEffect(() => {
+    const query = symbol.trim();
+    if (!query) return setMatches([]);
+    const timer = setTimeout(() => {
+      apiClient.searchInstruments(query).then((res) => setMatches(res.data.slice(0, 20)), () => setMatches([]));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [symbol]);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -149,25 +162,34 @@ export default function LivePage() {
             onSubmit={(e) => {
               e.preventDefault();
               void run(async () => {
-                const limit = orderType === 'LIMIT' ? Number(price) : undefined;
-                setResult((await apiClient.checkLiveOrder({ symbol, quantity, orderType, price: limit })).data);
+                const at = orderType === 'MARKET' ? undefined : Number(price);
+                setResult((await apiClient.checkLiveOrder({ symbol, side, quantity, orderType, price: at })).data);
               });
             }}
           >
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 8 }}>
-              <input aria-label="Symbol" required value={symbol} onChange={(e) => { setSymbol(e.target.value.toUpperCase()); setResult(null); }} style={field} />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+              <input aria-label="Symbol" list="live-symbols" required value={symbol} onChange={(e) => { setSymbol(e.target.value.toUpperCase()); setResult(null); }} style={field} />
+              <select aria-label="Side" value={side} onChange={(e) => { setSide(e.target.value as 'BUY' | 'SELL'); setResult(null); }} style={field}>
+                <option value="BUY">Buy</option>
+                <option value="SELL">Sell</option>
+              </select>
               <input aria-label="Quantity" type="number" required min={1} step={1} value={quantity || ''} onChange={(e) => { setQuantity(Number(e.target.value)); setResult(null); }} style={field} />
-              <select aria-label="Order type" value={orderType} onChange={(e) => { setOrderType(e.target.value as 'MARKET' | 'LIMIT'); setResult(null); }} style={field}>
+              <select aria-label="Order type" value={orderType} onChange={(e) => { setOrderType(e.target.value as 'MARKET' | 'LIMIT' | 'STOP'); setResult(null); }} style={field}>
                 <option value="MARKET">Market</option>
                 <option value="LIMIT">Limit</option>
+                <option value="STOP">Stop-loss</option>
               </select>
             </div>
-            {orderType === 'LIMIT' && (
-              <input aria-label="Limit price" placeholder="Limit price" type="number" required min={0.05} step={0.05} value={price} onChange={(e) => { setPrice(e.target.value); setResult(null); }} style={field} />
+            <datalist id="live-symbols">
+              {matches.map((m) => <option key={`${m.exchange}-${m.symbol}`} value={m.symbol}>{m.name}</option>)}
+            </datalist>
+            {orderType !== 'MARKET' && (
+              <input aria-label={orderType === 'STOP' ? 'Trigger price' : 'Limit price'} placeholder={orderType === 'STOP' ? 'Trigger price' : 'Limit price'} type="number" required min={0.05} step={0.05} value={price} onChange={(e) => { setPrice(e.target.value); setResult(null); }} style={field} />
             )}
             <button type="submit" disabled={busy} style={button}>Run checks</button>
             {result && (
               <div style={{ color: result.reasons.length ? 'var(--bearish)' : 'var(--bullish)' }}>
+                <div style={{ color: 'var(--text-primary)', fontWeight: 500 }}>Would send: {result.preview}</div>
                 {result.estimatedValue !== null && <div style={{ color: 'var(--text-secondary)' }}>Order value about ₹{fmt2(result.estimatedValue)}</div>}
                 {result.todayPnl !== null && <div style={{ color: 'var(--text-secondary)' }}>Today&apos;s P&amp;L in Upstox: {result.todayPnl < 0 ? '−' : ''}₹{fmt2(Math.abs(result.todayPnl))}</div>}
                 {result.reasons.length ? result.reasons.map((r) => <div key={r}>{r}</div>) : 'Within your limits. It would still not be sent: see the checklist.'}
@@ -179,6 +201,7 @@ export default function LivePage() {
       </div>
 
       <Card title="Your live orders" subtitle="Recorded here only">
+        <button type="button" disabled={busy} style={{ ...button, marginBottom: 10 }} onClick={() => void run(async () => {})}>Refresh</button>
         {orders.length === 0 ? (
           <div style={muted}>No live orders yet.</div>
         ) : (
@@ -228,7 +251,7 @@ export default function LivePage() {
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', whiteSpace: 'nowrap' }} className="tabular-nums">
                   <thead>
                     <tr style={{ ...line, color: 'var(--text-secondary)', textAlign: 'left' }}>
-                      {['Symbol', 'Held as', 'Qty', 'Average', 'Last', 'P&L'].map((c) => <th key={c} style={{ padding: 8, fontWeight: 500 }}>{c}</th>)}
+                      {['Symbol', 'Held as', 'Qty', 'Average', 'Last', 'Invested', 'P&L', 'Charges', 'Net P&L', 'Break-even'].map((c) => <th key={c} style={{ padding: 8, fontWeight: 500 }}>{c}</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -239,15 +262,18 @@ export default function LivePage() {
                         <td style={{ padding: 8 }}>{h.quantity}{h.t1Quantity > 0 && <span style={muted}> · T1 {h.t1Quantity}</span>}</td>
                         <td style={{ padding: 8 }}>{h.averagePrice === null ? '—' : `₹${fmt2(h.averagePrice)}`}</td>
                         <td style={{ padding: 8 }}>{h.lastPrice === null ? '—' : `₹${fmt2(h.lastPrice)}`}</td>
-                        <td style={{ padding: 8, color: (h.pnl ?? 0) < 0 ? 'var(--bearish)' : 'var(--bullish)' }}>
-                          {h.pnl === null ? '—' : `${h.pnl < 0 ? '−' : ''}₹${fmt2(Math.abs(h.pnl))}`}
-                        </td>
+                        <td style={{ padding: 8 }}>{rs(h.invested)}</td>
+                        <td style={{ padding: 8, color: tone(h.pnl) }}>{rs(h.pnl)}</td>
+                        <td style={{ padding: 8 }}>{rs(h.charges)}</td>
+                        <td style={{ padding: 8, color: tone(h.netPnl) }}>{rs(h.netPnl)}</td>
+                        <td style={{ padding: 8 }}>{rs(h.breakEven)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            <div style={{ ...muted, fontSize: '0.75rem' }}>Charges are estimated taxes and exchange fees for buying and selling now; brokerage and DP charges are not included.</div>
             <button type="button" style={{ ...button, justifySelf: 'start' }} onClick={() => void loadHeld()}>Refresh</button>
           </div>
         )}

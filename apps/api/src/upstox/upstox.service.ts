@@ -4,6 +4,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { randomBytes } from 'crypto';
 import { Model } from 'mongoose';
 import { LiveHoldingDto, LiveHoldingsDto, UpstoxStatusDto } from '@atp/types';
+import { holdingCosts } from './holding-costs';
 import { UpstoxSession, UpstoxSessionDocument } from '../database/schemas/upstox-session.schema';
 import { decryptSecret, encryptSecret } from '../mfa/mfa-crypto';
 import type { NseLiveChainResult, NseOptionSideData } from '../options/nse-option-chain.provider';
@@ -29,6 +30,7 @@ export function tokenExpiry(now: Date): Date {
 interface UpstoxHeld {
   trading_symbol: string;
   exchange: string;
+  product?: string;
   quantity: number;
   t1_quantity?: number;
   average_price?: number | null;
@@ -36,16 +38,19 @@ interface UpstoxHeld {
   pnl?: number | null;
 }
 
-const heldAs = (kind: LiveHoldingDto['kind']) => (row: UpstoxHeld): LiveHoldingDto => ({
-  symbol: row.trading_symbol,
-  exchange: row.exchange,
-  kind,
-  quantity: row.quantity,
-  t1Quantity: row.t1_quantity ?? 0,
-  averagePrice: row.average_price ?? null,
-  lastPrice: row.last_price ?? null,
-  pnl: row.pnl ?? null,
-});
+const heldAs = (kind: LiveHoldingDto['kind']) => (row: UpstoxHeld): LiveHoldingDto => {
+  const held = {
+    symbol: row.trading_symbol,
+    exchange: row.exchange,
+    kind,
+    quantity: row.quantity,
+    t1Quantity: row.t1_quantity ?? 0,
+    averagePrice: row.average_price ?? null,
+    lastPrice: row.last_price ?? null,
+    pnl: row.pnl ?? null,
+  };
+  return { ...held, ...holdingCosts({ ...held, product: row.product }) };
+};
 
 interface UpstoxSide {
   market_data?: { ltp?: number; oi?: number; prev_oi?: number; volume?: number; close_price?: number; bid_price?: number; ask_price?: number };

@@ -134,8 +134,8 @@ describe('Upstox market data', () => {
     expect(await service.holdings(owner)).toEqual({
       connected: true,
       holdings: [
-        { symbol: 'YESBANK', exchange: 'NSE', kind: 'HOLDING', quantity: 36, t1Quantity: 4, averagePrice: 18.75, lastPrice: 17.05, pnl: -61.2 },
-        { symbol: 'NIFTY05JAN2725200CE', exchange: 'NFO', kind: 'POSITION', quantity: 65, t1Quantity: 0, averagePrice: null, lastPrice: 120, pnl: 300 },
+        { symbol: 'YESBANK', exchange: 'NSE', kind: 'HOLDING', quantity: 36, t1Quantity: 4, averagePrice: 18.75, lastPrice: 17.05, pnl: -61.2, invested: 675, charges: expect.any(Number), netPnl: expect.any(Number), breakEven: expect.any(Number) },
+        { symbol: 'NIFTY05JAN2725200CE', exchange: 'NFO', kind: 'POSITION', quantity: 65, t1Quantity: 0, averagePrice: null, lastPrice: 120, pnl: 300, invested: null, charges: null, netPnl: null, breakEven: null },
       ],
     });
     expect(fetchMock.mock.calls[1][0]).toContain('/v2/portfolio/long-term-holdings');

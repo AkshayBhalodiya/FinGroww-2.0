@@ -439,6 +439,8 @@ export interface LiveCheckDto {
 }
 
 export interface LiveOrderCheckDto {
+  /** The order as it would be sent. */
+  preview: string;
   estimatedValue: number | null;
   /** The day's profit or loss in Upstox; null when not connected or not readable. */
   todayPnl: number | null;

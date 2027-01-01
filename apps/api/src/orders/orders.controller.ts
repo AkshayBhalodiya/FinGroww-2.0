@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength, ValidateIf } from 'class-validator';
 import { SetupDirection } from '@atp/types';
 import { AuthenticatedUser, JwtAuthGuard } from '../common/guards/auth.guards';
 import { OrdersService } from './orders.service';
@@ -24,9 +24,11 @@ class LiveSafetyDto {
 
 class LiveCheckOrderDto {
   @IsString() symbol!: string;
+  @IsEnum(['BUY', 'SELL']) side!: 'BUY' | 'SELL';
   @IsInt() @Min(1) quantity!: number;
-  @IsEnum(['MARKET', 'LIMIT']) orderType!: 'MARKET' | 'LIMIT';
-  @IsOptional() @IsNumber() @Min(0.05) price?: number;
+  @IsEnum(['MARKET', 'LIMIT', 'STOP']) orderType!: 'MARKET' | 'LIMIT' | 'STOP';
+  /** The limit price, or the trigger price of a stop-loss. */
+  @ValidateIf((o: LiveCheckOrderDto) => o.orderType !== 'MARKET') @IsNumber() @Min(0.05) price?: number;
 }
 
 class SubmitOrderDto extends OrderPreviewDto {

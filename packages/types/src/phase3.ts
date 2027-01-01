@@ -229,6 +229,13 @@ export interface LiveHoldingDto {
   averagePrice: number | null;
   lastPrice: number | null;
   pnl: number | null;
+  /** Average price times quantity; null for a short or closed position. */
+  invested: number | null;
+  /** Estimated taxes and exchange fees of the buy and of selling now; brokerage is not included. */
+  charges: number | null;
+  netPnl: number | null;
+  /** Selling at this price pays for the buy and both sets of taxes. */
+  breakEven: number | null;
 }
 
 export interface LiveHoldingsDto {

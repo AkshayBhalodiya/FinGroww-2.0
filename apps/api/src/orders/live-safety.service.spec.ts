@@ -14,7 +14,7 @@ function build(settings: Record<string, unknown> | null = null, ordersToday = 0,
   return { service, orders, brokers, market, upstox };
 }
 
-const order = { symbol: 'reliance', quantity: 10, orderType: 'LIMIT' as const, price: 1300 };
+const order = { symbol: 'reliance', side: 'BUY' as const, quantity: 10, orderType: 'LIMIT' as const, price: 1300 };
 
 describe('LiveSafetyService', () => {
   it('has safe defaults before the user saves anything', async () => {
@@ -60,10 +60,26 @@ describe('LiveSafetyService', () => {
     expect(reasons).toEqual(['Order value ₹13,000 is above your limit of ₹10,000', 'You have already placed 2 of 2 live orders today']);
   });
 
+  it('says what would be sent, with the side and the type', async () => {
+    const { service } = build();
+
+    expect((await service.refusals(userId, order)).preview).toBe('BUY 10 RELIANCE · limit ₹1,300');
+    expect((await service.refusals(userId, { ...order, side: 'SELL', orderType: 'MARKET', price: undefined })).preview).toBe('SELL 10 RELIANCE · market');
+  });
+
+  it('values a stop-loss order at its trigger price', async () => {
+    const { service, market } = build();
+
+    const result = await service.refusals(userId, { ...order, side: 'SELL', orderType: 'STOP', price: 1100 });
+
+    expect(result).toMatchObject({ estimatedValue: 11000, preview: 'SELL 10 RELIANCE · stop-loss at ₹1,100' });
+    expect(market.getQuote).not.toHaveBeenCalled();
+  });
+
   it('prices a market order from the quote', async () => {
     const { service, market } = build();
 
-    const result = await service.refusals(userId, { symbol: 'reliance', quantity: 10, orderType: 'MARKET' });
+    const result = await service.refusals(userId, { symbol: 'reliance', side: 'BUY', quantity: 10, orderType: 'MARKET' });
 
     expect(market.getQuote).toHaveBeenCalledWith('RELIANCE');
     expect(result).toMatchObject({ estimatedValue: 12000, reasons: [] });
@@ -73,7 +89,7 @@ describe('LiveSafetyService', () => {
     const { service, market } = build();
     market.getQuote.mockRejectedValue(new Error('no feed'));
 
-    const { reasons } = await service.refusals(userId, { symbol: 'XYZ', quantity: 1, orderType: 'MARKET' });
+    const { reasons } = await service.refusals(userId, { symbol: 'XYZ', side: 'BUY', quantity: 1, orderType: 'MARKET' });
 
     expect(reasons).toEqual(['No price for XYZ, so its value cannot be checked']);
   });
@@ -91,7 +107,7 @@ describe('LiveSafetyService', () => {
     for (const pnl of [-4999.99, 8000]) {
       const { service } = build(null, 0, {}, 0, { connected: true, pnl });
 
-      expect(await service.refusals(userId, order, { email: 'owner@example.test' })).toEqual({ estimatedValue: 13000, todayPnl: pnl, reasons: [], notes: [] });
+      expect(await service.refusals(userId, order, { email: 'owner@example.test' })).toMatchObject({ estimatedValue: 13000, todayPnl: pnl, reasons: [], notes: [] });
     }
   });
 

@@ -64,16 +64,19 @@ export class LiveSafetyService {
   /** Why the user's own limits would turn this order down. Saves nothing. */
   async refusals(
     userId: string,
-    order: { symbol: string; quantity: number; orderType: 'MARKET' | 'LIMIT'; price?: number },
+    order: { symbol: string; side: 'BUY' | 'SELL'; quantity: number; orderType: 'MARKET' | 'LIMIT' | 'STOP'; price?: number },
     { email = '', now = new Date() }: { email?: string; now?: Date } = {},
   ): Promise<LiveOrderCheckDto> {
     const settings = await this.settings(userId);
     const symbol = order.symbol.toUpperCase().trim();
     const price =
-      order.orderType === 'LIMIT' && order.price
+      order.orderType !== 'MARKET' && order.price
         ? order.price
         : await this.marketData.getQuote(symbol).then((q) => q?.price).catch(() => undefined);
     const estimatedValue = price ? Math.round(price * order.quantity * 100) / 100 : null;
+
+    const at = { MARKET: 'market', LIMIT: 'limit', STOP: 'stop-loss at' }[order.orderType];
+    const preview = `${order.side} ${order.quantity} ${symbol} · ${at}${order.orderType !== 'MARKET' && order.price ? ` ${rupees(order.price)}` : ''}`;
 
     const reasons: string[] = [];
     if (settings.killSwitch) reasons.push('Your kill switch is on');
@@ -92,6 +95,6 @@ export class LiveSafetyService {
     else if (-todayPnl >= settings.dailyLossLimit) {
       reasons.push(`Today's loss in Upstox is ${rupees(-todayPnl)}, which reaches your daily limit of ${rupees(settings.dailyLossLimit)}`);
     }
-    return { estimatedValue, todayPnl, reasons, notes };
+    return { preview, estimatedValue, todayPnl, reasons, notes };
   }
 }
