@@ -6,6 +6,8 @@ import { UsersService } from './users.service';
 
 class UpdateMeDto {
   @IsOptional() @IsString() @MaxLength(60) displayName?: string;
+  @IsOptional() @Matches(/^$|^\+?[1-9]\d{7,14}$/, { message: 'Enter the phone number as digits, with the country code if you like' }) mobile?: string;
+  @IsOptional() @IsString() @MaxLength(60) jobTitle?: string;
   @IsOptional() @IsString() @MaxLength(10) preferredLanguage?: string;
   @IsOptional() @IsString() @MaxLength(50) timezone?: string;
 }

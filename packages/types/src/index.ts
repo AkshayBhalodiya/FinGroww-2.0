@@ -53,6 +53,7 @@ export interface UserProfile {
   email: string;
   mobile?: string;
   displayName: string;
+  jobTitle?: string;
   role: UserRole;
   status: UserStatus;
   preferredLanguage: string;

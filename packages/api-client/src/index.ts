@@ -283,7 +283,7 @@ export class AtpApiClient {
   }
 
   getMe(): Promise<ApiSuccessResponse<UserProfile>> { return this.request('/api/v1/users/me'); }
-  updateMe(payload: Partial<Pick<UserProfile, 'displayName' | 'preferredLanguage' | 'timezone'>>): Promise<ApiSuccessResponse<UserProfile>> {
+  updateMe(payload: Partial<Pick<UserProfile, 'displayName' | 'preferredLanguage' | 'timezone' | 'mobile' | 'jobTitle'>>): Promise<ApiSuccessResponse<UserProfile>> {
     return this.request('/api/v1/users/me', { method: 'PATCH', body: JSON.stringify(payload) });
   }
   getPreferences(): Promise<ApiSuccessResponse<UserPreferencesDto>> { return this.request('/api/v1/users/preferences'); }

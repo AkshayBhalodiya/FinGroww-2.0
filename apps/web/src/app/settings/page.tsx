@@ -258,7 +258,7 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {tab === 'ACCOUNT' && <ProfileName />}
+      {tab === 'ACCOUNT' && <ProfileDetails />}
 
       {tab === 'ACCOUNT' && (
         <Card title="Account & 2FA" subtitle="Security, 2FA TOTP, and multi-portfolio management">
@@ -272,27 +272,46 @@ export default function SettingsPage() {
   );
 }
 
-function ProfileName() {
-  const [name, setName] = useState<string | null>(null);
+function ProfileDetails() {
+  const [draft, setDraft] = useState<{ displayName: string; mobile: string; jobTitle: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
-    apiClient.getMe().then((r) => setName(r.data.displayName ?? ''), () => setNote('Could not load your profile.'));
+    apiClient.getMe().then(
+      (r) => setDraft({ displayName: r.data.displayName ?? '', mobile: r.data.mobile ?? '', jobTitle: r.data.jobTitle ?? '' }),
+      () => setNote('Could not load your profile.'),
+    );
   }, []);
 
+  const field = { height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' } as const;
+
   return (
-    <Card title="Your name" subtitle="Shown in the app">
+    <Card title="Your details" subtitle="Shown in the app. Phone and job title are optional.">
       <form
-        style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem' }}
+        style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end', fontSize: '0.8125rem' }}
         onSubmit={(e) => {
           e.preventDefault();
+          if (!draft) return;
           setNote(null);
-          apiClient.updateMe({ displayName: (name ?? '').trim() }).then(() => setNote('Saved.'), () => setNote('Could not save your name.'));
+          // Spaces, dashes and brackets are how people write numbers; the server keeps digits only.
+          const mobile = draft.mobile.replace(/[\s()-]/g, '');
+          apiClient.updateMe({ displayName: draft.displayName.trim(), jobTitle: draft.jobTitle.trim(), mobile }).then(
+            () => {
+              setDraft({ ...draft, mobile });
+              setNote('Saved.');
+            },
+            (err) => setNote((err as Error).message),
+          );
         }}
       >
-        <input aria-label="Your name" required maxLength={60} disabled={name === null} value={name ?? ''} onChange={(e) => setName(e.target.value)} style={{ height: 34, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }} />
-        <button type="submit" disabled={name === null} style={{ height: 34, padding: '0 14px', borderRadius: 8, border: '1px solid var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>Save name</button>
-        {note && <span style={{ color: 'var(--text-secondary)' }}>{note}</span>}
+        {([['displayName', 'Your name', 'text'], ['mobile', 'Phone', 'tel'], ['jobTitle', 'Job title', 'text']] as const).map(([key, label, type]) => (
+          <label key={key} style={{ display: 'grid', gap: 4 }}>
+            {label}
+            <input type={type} required={key === 'displayName'} maxLength={key === 'mobile' ? 20 : 60} disabled={!draft} value={draft?.[key] ?? ''} onChange={(e) => draft && setDraft({ ...draft, [key]: e.target.value })} style={field} />
+          </label>
+        ))}
+        <button type="submit" disabled={!draft} style={{ ...field, padding: '0 14px', borderRadius: 8 }}>Save details</button>
+        {note && <span role="status" style={{ color: 'var(--text-secondary)' }}>{note}</span>}
       </form>
     </Card>
   );

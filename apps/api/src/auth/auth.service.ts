@@ -106,6 +106,7 @@ export class AuthService {
       email: user.email,
       mobile: user.mobile,
       displayName: user.displayName,
+      jobTitle: user.jobTitle,
       role: user.role,
       status: user.status,
       preferredLanguage: user.preferredLanguage,

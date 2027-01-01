@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { UserPreferencesDto, UserProfile } from '@atp/types';
@@ -40,6 +40,7 @@ export class UsersService {
       email: user.email,
       mobile: user.mobile,
       displayName: user.displayName,
+      jobTitle: user.jobTitle,
       role: user.role,
       status: user.status,
       preferredLanguage: user.preferredLanguage,
@@ -52,13 +53,24 @@ export class UsersService {
 
   async updateMe(
     userId: string,
-    updates: { displayName?: string; preferredLanguage?: string; timezone?: string },
+    updates: { displayName?: string; preferredLanguage?: string; timezone?: string; mobile?: string; jobTitle?: string },
   ): Promise<UserProfile> {
-    const user = await this.userModel.findByIdAndUpdate(
-      userId,
-      { $set: updates },
-      { new: true },
-    );
+    const { mobile, jobTitle, ...rest } = updates;
+    const $set: Record<string, unknown> = { ...rest };
+    const $unset: Record<string, 1> = {};
+    if (jobTitle !== undefined) $set.jobTitle = jobTitle.trim();
+    // A new number has not been checked. No number is stored as no field, which the unique index skips.
+    if (mobile !== undefined && mobile !== ((await this.userModel.findById(userId))?.mobile ?? '')) {
+      if (mobile) $set.mobile = mobile;
+      else $unset.mobile = 1;
+      $set.mobileVerified = false;
+    }
+    const user = await this.userModel
+      .findByIdAndUpdate(userId, { $set, ...(Object.keys($unset).length ? { $unset } : {}) }, { new: true })
+      .catch((err: { code?: number }) => {
+        if (err.code === 11000) throw new ConflictException({ code: 'MOBILE_TAKEN', message: 'Another account already uses this phone number' });
+        throw err;
+      });
     if (!user) {
       throw new NotFoundException({ code: 'USER_NOT_FOUND', message: 'User not found' });
     }

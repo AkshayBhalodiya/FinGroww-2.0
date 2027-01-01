@@ -18,6 +18,9 @@ export class User {
   @Prop({ required: true, trim: true })
   displayName!: string;
 
+  @Prop({ trim: true })
+  jobTitle?: string;
+
   @Prop({ type: String, enum: Object.values(UserRole), default: UserRole.FREE })
   role!: UserRole;
 
