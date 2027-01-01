@@ -20,6 +20,7 @@ class UpdatePreferencesDto {
   @IsOptional() @IsBoolean() confirmBeforeOrder?: boolean;
   @IsOptional() @IsBoolean() soundEnabled?: boolean;
   @IsOptional() @IsBoolean() afterHoursOrders?: boolean;
+  @IsOptional() @IsIn(['FLAT', 'ITEMISED']) chargesModel?: 'FLAT' | 'ITEMISED' | null;
   @IsOptional() @IsNumber() @Min(10) @Max(100) futureMarginPct?: number | null;
   @IsOptional() @Matches(/^(09:[3-5]\d|1[0-4]:[0-5]\d|15:([01]\d|20))$/, { message: 'intradaySquareOff must be a time from 09:30 to 15:20' }) intradaySquareOff?: string | null;
   @IsOptional() @IsNumber() @Min(1000) @Max(1000000000) maxOrderValue?: number | null;

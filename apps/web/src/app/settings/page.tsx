@@ -15,6 +15,7 @@ export default function SettingsPage() {
   const [soundChime, setSoundChime] = useState(true);
   const [afterHours, setAfterHours] = useState(false);
   const [maxOrder, setMaxOrder] = useState('');
+  const [chargesModel, setChargesModel] = useState<'FLAT' | 'ITEMISED'>('FLAT');
   const [optionSlippage, setOptionSlippage] = useState('');
   const [futureMargin, setFutureMargin] = useState('');
   const [squareOff, setSquareOff] = useState('');
@@ -46,6 +47,7 @@ export default function SettingsPage() {
         setSquareOff(data.intradaySquareOff ?? '');
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
+        setChargesModel(data.chargesModel ?? 'FLAT');
         setOptionSlippage(data.optionSlippagePct?.toString() ?? '');
         setDpCharge(data.dpCharge?.toString() ?? '');
         setVolumeShare(data.volumeSharePct?.toString() ?? '');
@@ -70,6 +72,7 @@ export default function SettingsPage() {
         intradaySquareOff: squareOff === '' ? null : squareOff,
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
+        chargesModel,
         optionSlippagePct: optionSlippage.trim() === '' ? null : Number(optionSlippage),
         dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
         volumeSharePct: volumeShare.trim() === '' ? null : Number(volumeShare),
@@ -156,6 +159,16 @@ export default function SettingsPage() {
                 <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Your own market orders fill at the last price. Limit orders and automatic trades still wait for market hours.</span>
               </span>
               <input type="checkbox" checked={afterHours} onChange={(e) => setAfterHours(e.target.checked)} />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span>
+                Charges on paper orders
+                <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.75rem' }}>Itemised adds STT, exchange and SEBI fees, stamp duty and GST to your brokerage.</span>
+              </span>
+              <select value={chargesModel} onChange={(e) => setChargesModel(e.target.value as 'FLAT' | 'ITEMISED')} style={{ height: 32, padding: '0 10px', borderRadius: 6, backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}>
+                <option value="FLAT">Simple estimate</option>
+                <option value="ITEMISED">Itemised (NSE rates)</option>
+              </select>
             </label>
             {([
               ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],

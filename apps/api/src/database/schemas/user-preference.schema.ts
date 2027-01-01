@@ -43,6 +43,10 @@ export class UserPreference {
   @Prop({ min: 0, max: 5 })
   slippagePct?: number;
 
+  /** How paper charges are worked out; unset means FLAT. */
+  @Prop({ enum: ['FLAT', 'ITEMISED'] })
+  chargesModel?: 'FLAT' | 'ITEMISED';
+
   /** Slippage for option fills; unset uses slippagePct. */
   @Prop({ min: 0, max: 5 })
   optionSlippagePct?: number;

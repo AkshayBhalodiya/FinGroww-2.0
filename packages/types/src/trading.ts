@@ -109,6 +109,8 @@ export interface UserPreferencesDto {
   /** null or absent: the built-in rate applies. */
   brokeragePerOrder?: number | null;
   slippagePct?: number | null;
+  /** ITEMISED charges each tax and exchange fee; unset or FLAT uses one rate per instrument. */
+  chargesModel?: 'FLAT' | 'ITEMISED' | null;
   /** Slippage for options; unset uses slippagePct. */
   optionSlippagePct?: number | null;
   dpCharge?: number | null;

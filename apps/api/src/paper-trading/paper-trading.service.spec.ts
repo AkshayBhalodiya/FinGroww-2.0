@@ -679,6 +679,16 @@ describe('PaperTradingService', () => {
     expect(slip(option, {})).toBe(5);
   });
 
+  it('itemises the charges only when the user chose that', () => {
+    const charges = (chargesModel?: 'FLAT' | 'ITEMISED', product?: 'MIS') =>
+      service.computeOrderFill(SetupDirection.BUY, 1000, 100, 'RELIANCE', { slippagePct: 0, chargesModel, product }).charges;
+
+    expect(charges()).toBe(50);
+    expect(charges('FLAT')).toBe(50);
+    expect(charges('ITEMISED')).toBe(142.34);
+    expect(charges('ITEMISED', 'MIS')).toBe(30.34);
+  });
+
   it('rejects cancelling a FILLED order', async () => {
     const userId = new Types.ObjectId();
     const orderId = new Types.ObjectId();

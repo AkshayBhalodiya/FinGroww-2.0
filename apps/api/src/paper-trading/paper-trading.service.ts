@@ -25,6 +25,7 @@ import { MARKET_DATA_PROVIDER, MarketDataProvider } from '../market-data/market-
 import { classifyQuoteAge } from '../market-data/quote-freshness';
 import { getNseMarketSession, NseMarketSessionStatus } from '../market-data/nse-market-hours';
 import { RiskService } from '../risk/risk.service';
+import { statutoryCharges } from './charges';
 import { istDayStart, realisedLossToday, dueForDayEndExit, isDeskOrder, pastDayEnd, intradayDue, pastSquareOff, SQUARE_OFF_DEFAULT } from './daily-risk';
 import {
   MIN_TREND_ADX,
@@ -119,6 +120,8 @@ interface OrderCosts {
   brokeragePerOrder?: number;
   intradayBrokerage?: number;
   slippagePct?: number;
+  /** ITEMISED charges each tax and fee; otherwise one built-in rate per instrument. */
+  chargesModel?: 'FLAT' | 'ITEMISED';
   /** Slippage for options; unset uses slippagePct. */
   optionSlippagePct?: number;
   /** Share of a future's value that is blocked; unset uses the built-in rate. */
@@ -979,6 +982,7 @@ export class PaperTradingService {
       intradayBrokerage: pref?.intradayBrokerage,
       slippagePct: pref?.slippagePct,
       optionSlippagePct: pref?.optionSlippagePct,
+      chargesModel: pref?.chargesModel,
       dpCharge: pref?.dpCharge,
       marginRate: pref?.futureMarginPct ? pref.futureMarginPct / 100 : undefined,
       product: product ?? pref?.defaultProduct,
@@ -1005,7 +1009,11 @@ export class PaperTradingService {
     // Intraday shares never reach the demat account.
     const dpCharge = side === SetupDirection.SELL && isShare && !intraday ? (costs.dpCharge ?? 0) : 0;
     const brokerage = (intraday ? costs.intradayBrokerage : undefined) ?? costs.brokeragePerOrder ?? 20;
-    const charges = round2(brokerage + dpCharge + turnover * rates.charge); // brokerage + DP + simulated STT/exchange/GST
+    const segment = isOption ? 'OPTION' : parseContract(symbol) ? 'FUTURE' : intraday ? 'INTRADAY' : 'DELIVERY';
+    const fees = costs.chargesModel === 'ITEMISED'
+      ? statutoryCharges(segment, side === SetupDirection.BUY ? 'BUY' : 'SELL', turnover, brokerage)
+      : turnover * rates.charge; // one simulated rate for STT, exchange fees and GST
+    const charges = round2(brokerage + dpCharge + fees);
     // A future blocks margin instead of its full value; a SELL is settled against the average cost in placeOrder.
     const value = parseContract(symbol)?.kind === 'FUTURE' ? round2(turnover * (costs.marginRate ?? FUTURE_MARGIN_RATE)) : turnover;
     const cashDelta = side === SetupDirection.BUY ? round2(-(value + charges)) : round2(value - charges);
