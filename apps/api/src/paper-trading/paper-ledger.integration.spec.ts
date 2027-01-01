@@ -991,6 +991,47 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(doc.status).toBe('PENDING');
   });
 
+  it('stops auto buying once the day has had its limit of auto trades', async () => {
+    const limits = { dailyLossLimit: 3000, maxOpenPositions: 10, maxAutoTradesPerDay: 2 };
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 1000, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn(async () => limits) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    const account = await bot.createAccount(userId, 'Daily cap', 100000);
+    const request = (symbol: string, clientOrderId: string) => ({
+      accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'MARKET', quantity: 1, requestedPrice: 1000, clientOrderId,
+    });
+    const autoBuy = (symbol: string) => (bot as any).autoBuy(userId, request(symbol, `auto-day-${symbol}`));
+
+    // Manual buys do not count towards the auto-trade limit.
+    await bot.submitOrder(userId, request('INFY', 'manual-day-1') as never);
+    await autoBuy('RELIANCE');
+    await autoBuy('TCS');
+    await expect(autoBuy('WIPRO')).rejects.toThrow('auto trades for today');
+    expect(await orderModel.countDocuments({ symbol: 'WIPRO' })).toBe(0);
+
+    // A buy approved later is held to the same limit.
+    const doc = { userId, status: 'PENDING', createdAt: new Date(), save: jest.fn(), request: request('SBIN', 'auto-day-SBIN') };
+    Object.assign(bot, { proposals: { findById: async () => doc } });
+    await expect(bot.decideProposal(userId, new Types.ObjectId().toString(), true)).rejects.toThrow('auto trades for today');
+
+    // What the screen shows is counted the same way the limits are.
+    expect(await bot.getLimitUse(userId, account.id)).toEqual({ autoTrades: 2, openPositions: 3, realisedLoss: 0 });
+    await bot.closePosition(userId, account.id, 'INFY', 'close-day-1');
+    const after = await bot.getLimitUse(userId, account.id);
+    expect(after.openPositions).toBe(2);
+    expect(after.realisedLoss).toBeGreaterThan(0);
+
+    limits.maxAutoTradesPerDay = 0;
+    Object.assign(bot, { proposals: undefined });
+    await autoBuy('WIPRO');
+    expect(await orderModel.countDocuments({ symbol: 'WIPRO' })).toBe(1);
+  });
+
   it('adds virtual funds without counting them as profit, and the ledger still reconciles', async () => {
     const account = await newAccount(100000);
     await buy(account.id, 'funds-1');

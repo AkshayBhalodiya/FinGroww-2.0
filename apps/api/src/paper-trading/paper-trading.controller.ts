@@ -272,6 +272,12 @@ export class PaperTradingController {
     return this.paperService.setAutoTrade(req.user.sub, id, dto);
   }
 
+  @Get('accounts/:id/limit-use')
+  @ApiOperation({ summary: "What the portfolio has used of today's limits" })
+  limitUse(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {
+    return this.paperService.getLimitUse(req.user.sub, id);
+  }
+
   @Get('accounts/:id/proposals')
   @ApiOperation({ summary: "Today's auto-trade buys waiting for approval" })
   listProposals(@Req() req: { user: AuthenticatedUser }, @Param('id') id: string) {

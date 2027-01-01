@@ -70,6 +70,14 @@ export interface PaperOrderDto {
   createdAt: string;
 }
 
+/** What a portfolio has used of the owner's limits today, counted the way the server enforces them. */
+export interface PaperLimitUseDto {
+  autoTrades: number;
+  openPositions: number;
+  /** Losses booked by today's sells; gains do not offset it. */
+  realisedLoss: number;
+}
+
 export interface PaperPositionDto {
   product?: 'NRML' | 'MIS';
   symbol: string;

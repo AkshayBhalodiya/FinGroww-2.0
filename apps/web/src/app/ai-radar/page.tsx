@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { PaperInstrument, PaperWaitingDto, PriceWaitMode, SetupItem, paperSymbolLabel } from '@atp/types';
+import { PaperAccountDto, PaperInstrument, PaperLimitUseDto, PaperWaitingDto, PriceWaitMode, SetupItem, paperSymbolLabel } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { useLiveMarket } from '../../components/AppShell';
 import { apiClient } from '../../lib/api';
@@ -61,6 +61,38 @@ function Table({ columns, empty, children }: { columns: Array<[string, boolean?]
   );
 }
 
+function Meter({ label, used, limit, text }: { label: string; used: number; limit: number; text: string }) {
+  const share = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      <div style={{ ...row, justifyContent: 'space-between', fontSize: '0.8125rem' }}>
+        <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+        <span>{text}</span>
+      </div>
+      {limit > 0 && (
+        <div role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)} style={{ height: 6, borderRadius: 3, backgroundColor: 'var(--bg-elevated)' }}>
+          <div style={{ width: `${share}%`, height: '100%', borderRadius: 3, backgroundColor: share >= 100 ? 'var(--bearish)' : 'var(--text-secondary)' }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** How much of today's limits this portfolio has used. */
+function LimitsToday({ account, risk, use, pnl }: { account: PaperAccountDto; risk: Risk; use: PaperLimitUseDto; pnl: number }) {
+  const mode = risk.autoPaused ? 'Stopped' : !account.autoTrade ? 'Server auto-trade off' : account.approvalRequired ? 'Asks you first' : 'Automatic';
+  const maxTrades = risk.maxAutoTradesPerDay ?? 0;
+  return (
+    <Card title="Risk limits today" subtitle={`${account.name} · ${mode} · AI today ${signed(pnl)}`}>
+      <div style={{ display: 'grid', gap: 10 }} className="tabular-nums">
+        <Meter label="Auto trades today" used={use.autoTrades} limit={maxTrades} text={maxTrades ? `${use.autoTrades} of ${maxTrades}` : `${use.autoTrades}, no limit set`} />
+        <Meter label="Open positions (all)" used={use.openPositions} limit={risk.maxOpenPositions} text={`${use.openPositions} of ${risk.maxOpenPositions}`} />
+        <Meter label="Loss booked today" used={use.realisedLoss} limit={risk.dailyLossLimit} text={`${money(use.realisedLoss)} of ${money(risk.dailyLossLimit)}`} />
+      </div>
+    </Card>
+  );
+}
+
 /** Setups that passed every check but the price. Hidden when waiting is off. */
 function Waiting({ accountId, busy, run }: { accountId: string; busy: boolean; run: (action: () => Promise<string>) => Promise<void> }) {
   const [rows, setRows] = useState<PaperWaitingDto[]>([]);
@@ -105,6 +137,8 @@ export default function AiRadarPage() {
   const [maxOpen, setMaxOpen] = useState('');
   const [lossLimit, setLossLimit] = useState('');
   const [autoCapital, setAutoCapital] = useState('');
+  const [maxTrades, setMaxTrades] = useState('');
+  const [limits, setToday] = useState<{ use: PaperLimitUseDto; waiting: number; approvals: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -120,6 +154,14 @@ export default function AiRadarPage() {
       const saved = window.localStorage.getItem('atp_active_paper_account');
       const account = accRes.data.find((a) => a.id === saved) ?? accRes.data[0];
       setBook(account ? await loadBook(account) : null);
+      if (account) {
+        const [use, waiting, approvals] = await Promise.all([
+          apiClient.getPaperLimitUse(account.id),
+          apiClient.listPaperWaiting(account.id),
+          apiClient.listPaperProposals(account.id),
+        ]);
+        setToday({ use: use.data, waiting: waiting.data.length, approvals: approvals.data.length });
+      } else setToday(null);
       setError(null);
     } catch (err) {
       setError((err as Error).message);
@@ -141,6 +183,7 @@ export default function AiRadarPage() {
       setMaxOpen(String(r.data.maxOpenPositions));
       setLossLimit(String(r.data.dailyLossLimit));
       setAutoCapital(r.data.autoCapital ? String(r.data.autoCapital) : '');
+      setMaxTrades(r.data.maxAutoTradesPerDay ? String(r.data.maxAutoTradesPerDay) : '');
     }).catch(() => undefined);
   }, []);
 
@@ -163,7 +206,7 @@ export default function AiRadarPage() {
   });
 
   const saveLimits = () => void run(async () => {
-    const res = await apiClient.updateRiskSettings({ maxOpenPositions: Number(maxOpen), dailyLossLimit: Number(lossLimit), autoCapital: Number(autoCapital) || 0 });
+    const res = await apiClient.updateRiskSettings({ maxOpenPositions: Number(maxOpen), dailyLossLimit: Number(lossLimit), autoCapital: Number(autoCapital) || 0, maxAutoTradesPerDay: Number(maxTrades) || 0 });
     setRisk(res.data);
     return 'Limits saved.';
   });
@@ -260,6 +303,15 @@ export default function AiRadarPage() {
 
       {tab === 'DESK' && (
         <>
+          {book && limits && (
+            <div style={grid} className="tabular-nums">
+              <Tile label="Waiting for price" value={String(limits.waiting)} note="Buys when the price arrives" />
+              <Tile label="Waiting for you" value={String(limits.approvals)} note="Buys that need your approval" />
+              <Tile label="Open AI trades" value={money(open.reduce((total, r) => total + r.invested + r.pnl, 0))} note={`${open.length} open, at the latest prices`} />
+              <Tile label="Closed today" value={signed(stats(aiToday).netPnl)} color={tone(stats(aiToday).netPnl)} note={`${aiToday.length} closed, after charges`} />
+            </div>
+          )}
+          {book && limits && risk && <LimitsToday account={book.account} risk={risk} use={limits.use} pnl={today.amount} />}
           {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
           {book && (book.account.priceWait ?? 'OFF') !== 'OFF' && <Waiting accountId={book.account.id} busy={busy} run={run} />}
           <Card title={`Open AI trades (${open.length})`} subtitle={`Open P&L ${signed(openPnl)} at the latest prices`}>
@@ -377,6 +429,9 @@ export default function AiRadarPage() {
               </label>
               <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem' }}>Auto-trade capital cap (₹)
                 <input type="number" min={0} placeholder="No cap" value={autoCapital} onChange={(e) => setAutoCapital(e.target.value)} style={{ ...button, width: 180 }} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: '0.8125rem' }}>Most auto trades a day
+                <input type="number" min={0} max={100} placeholder="No limit" value={maxTrades} onChange={(e) => setMaxTrades(e.target.value)} style={{ ...button, width: 160 }} />
               </label>
               <button type="submit" style={button} disabled={busy || !risk}>Save limits</button>
             </form>

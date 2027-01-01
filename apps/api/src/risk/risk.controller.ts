@@ -13,6 +13,7 @@ class UpdateRiskSettingsDto {
   @IsOptional() @IsInt() @Min(1) @Max(50) maxOpenPositions?: number;
   @IsOptional() @IsBoolean() autoPaused?: boolean;
   @IsOptional() @IsNumber() @Min(0) autoCapital?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100) maxAutoTradesPerDay?: number;
 }
 
 class PositionSizeDto {

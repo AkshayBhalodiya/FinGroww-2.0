@@ -39,6 +39,7 @@ export class RiskService {
       maxOpenPositions: doc.maxOpenPositions,
       autoPaused: Boolean(doc.autoPaused),
       autoCapital: doc.autoCapital ?? 0,
+      maxAutoTradesPerDay: doc.maxAutoTradesPerDay ?? 0,
     };
   }
 
@@ -57,6 +58,7 @@ export class RiskService {
       maxOpenPositions: doc.maxOpenPositions,
       autoPaused: Boolean(doc.autoPaused),
       autoCapital: doc.autoCapital ?? 0,
+      maxAutoTradesPerDay: doc.maxAutoTradesPerDay ?? 0,
     };
   }
 

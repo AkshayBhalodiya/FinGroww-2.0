@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, PaperOrderDto, PaperLimitUseDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -77,6 +77,8 @@ const AUTO_SCAN_MIN_INTERVAL_MS = 15 * 60_000;
 const MAX_AUTO_ENTRIES_PER_CYCLE = 5;
 /** Only the live scanner's setups are auto-traded; seeded sample setups carry made-up levels. */
 const AUTO_TRADE_SETUP_SOURCE = 'LIVE_STRATEGY_SCANNER';
+/** Client order ids given to buys that auto-trade placed itself, including the ZTH and ComeBack ones. */
+const AUTO_ORDER_ID = /^(zth-|cb-(orb|range)-)?auto-/;
 
 export interface ExitEvaluation {
   checked: number;
@@ -697,8 +699,9 @@ export class PaperTradingService {
   /** Sends an auto-trade buy, or parks it for approval when `ask` or the portfolio asks for that. */
   private async autoBuy(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1], ask?: boolean): Promise<PaperOrderDto> {
     const account = await this.getOwnedAccount(userId, request.accountId);
-    const { autoPaused, autoCapital } = await this.risk.getSettings(userId);
+    const { autoPaused, autoCapital, maxAutoTradesPerDay } = await this.risk.getSettings(userId);
     if (autoPaused) throw new Error('Auto-trade is stopped in your limits');
+    await this.assertWithinDailyAutoTrades(request.accountId, maxAutoTradesPerDay);
     await this.assertWithinAutoCapital(userId, request, autoCapital);
     if (!(ask ?? account.approvalRequired) || !this.proposals) return this.submitOrder(userId, request);
 
@@ -715,6 +718,38 @@ export class PaperTradingService {
     throw new Error(SENT_FOR_APPROVAL);
   }
 
+  /** Refuses an auto buy once today's filled auto buys in this portfolio have reached the limit. */
+  private async assertWithinDailyAutoTrades(accountId: string, limit?: number): Promise<void> {
+    if (!limit) return;
+    if ((await this.autoTradesToday(accountId)) >= limit) {
+      throw new ConflictException({ code: 'PAPER_AUTO_TRADE_LIMIT', message: `Auto-trade has had its ${limit} auto trades for today` });
+    }
+  }
+
+  private autoTradesToday(accountId: string) {
+    return this.orderModel.countDocuments({
+      accountId: new Types.ObjectId(accountId),
+      status: 'FILLED',
+      side: SetupDirection.BUY,
+      clientOrderId: AUTO_ORDER_ID,
+      createdAt: { $gte: istDayStart(new Date()) },
+    });
+  }
+
+  async getLimitUse(userId: string, accountId: string): Promise<PaperLimitUseDto> {
+    await this.getOwnedAccount(userId, accountId);
+    const [autoTrades, fills, positions] = await Promise.all([
+      this.autoTradesToday(accountId),
+      this.orderModel.find({ accountId: new Types.ObjectId(accountId), status: 'FILLED' }).sort({ createdAt: 1 }),
+      this.listPositions(userId, accountId),
+    ]);
+    return {
+      autoTrades,
+      openPositions: positions.filter((p) => p.quantity > 0).length,
+      realisedLoss: realisedLossToday(fills, new Date()),
+    };
+  }
+
   /** Refuses a buy that would take auto-trade's holdings in this portfolio past the cap. */
   private async assertWithinAutoCapital(userId: string, request: Parameters<PaperTradingService['submitOrder']>[1], cap?: number): Promise<void> {
     if (!cap) return;
@@ -724,7 +759,7 @@ export class PaperTradingService {
     // A holding belongs to auto-trade when its latest buy did.
     const latest = new Map(orders.map((o) => [o.symbol, o.clientOrderId]));
     const used = (await this.listPositions(userId, request.accountId))
-      .filter((p) => p.quantity > 0 && /^(zth-|cb-(orb|range)-)?auto-/.test(latest.get(p.symbol) ?? ''))
+      .filter((p) => p.quantity > 0 && AUTO_ORDER_ID.test(latest.get(p.symbol) ?? ''))
       .reduce((total, p) => total + investedValue(p.symbol, p.quantity, p.averagePrice, p.marginRate), 0);
     if (used + investedValue(request.symbol, request.quantity, request.requestedPrice, (await this.userCosts(userId)).marginRate) > cap) {
       throw new ConflictException({ code: 'PAPER_AUTO_CAPITAL_CAP', message: `Over the auto-trade capital cap of ₹${cap}` });
@@ -764,7 +799,9 @@ export class PaperTradingService {
       if ((request.stopLoss && price <= request.stopLoss) || (request.targetPrice && price >= request.targetPrice)) {
         throw new ConflictException({ code: 'PAPER_PROPOSAL_MISSED', message: `The price is now ₹${round2(price)}, outside this trade's stop-loss and target. Reject it.` });
       }
-      await this.assertWithinAutoCapital(userId, { ...request, requestedPrice: price }, (await this.risk.getSettings(userId)).autoCapital);
+      const limits = await this.risk.getSettings(userId);
+      await this.assertWithinDailyAutoTrades(request.accountId, limits.maxAutoTradesPerDay);
+      await this.assertWithinAutoCapital(userId, { ...request, requestedPrice: price }, limits.autoCapital);
       await this.submitOrder(userId, { ...request, requestedPrice: price });
     }
     doc.status = approve ? 'APPROVED' : 'REJECTED';

@@ -77,6 +77,7 @@ import {
   PaperAccountDto,
   PaperInstrument,
   PaperOrderDto,
+  PaperLimitUseDto,
   PaperPerformanceDto,
   BriefingDto,
   StrategyLabDto,
@@ -740,6 +741,10 @@ export class AtpApiClient {
       body: JSON.stringify(settings),
     });
   }
+  getPaperLimitUse(accountId: string): Promise<ApiSuccessResponse<PaperLimitUseDto>> {
+    return this.request(`/api/v1/paper/accounts/${accountId}/limit-use`);
+  }
+
   listPaperProposals(accountId: string): Promise<ApiSuccessResponse<PaperProposalDto[]>> {
     return this.request(`/api/v1/paper/accounts/${encodeURIComponent(accountId)}/proposals`);
   }

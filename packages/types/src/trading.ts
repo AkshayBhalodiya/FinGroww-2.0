@@ -306,6 +306,8 @@ export interface RiskSettings {
   autoPaused?: boolean;
   /** Cap on money auto-trade has invested per paper portfolio; 0 means none. */
   autoCapital?: number;
+  /** Most auto-trade buys per paper portfolio in one IST day; 0 means no limit. */
+  maxAutoTradesPerDay?: number;
 }
 
 export interface PositionSizeRequest {

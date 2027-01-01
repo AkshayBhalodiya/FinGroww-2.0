@@ -30,6 +30,10 @@ export class RiskProfile {
   /** Most money auto-trade may have invested per paper portfolio. 0 means no cap. */
   @Prop({ default: 0 })
   autoCapital?: number;
+
+  /** Most auto-trade buys per paper portfolio in one IST day. 0 means no limit. */
+  @Prop({ default: 0 })
+  maxAutoTradesPerDay?: number;
 }
 
 export const RiskProfileSchema = SchemaFactory.createForClass(RiskProfile);
