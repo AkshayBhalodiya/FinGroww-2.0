@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { IndexDeskSettings, SetupDirection, ZthScanRowDto } from '@atp/types';
+import { IndexDeskSettings, SetupDirection, ZthScanRowDto, indexDeskEntry, indexDeskLevels } from '@atp/types';
 import { Card, ErrorState, LoadingState } from '../../components/ui/Primitives';
 import { Approvals } from '../../components/Approvals';
 import { useLiveMarket } from '../../components/AppShell';
@@ -46,10 +46,10 @@ function Tile({ label, value, note, color }: { label: string; value: string; not
 }
 
 /** The option price with the stop and target from the portfolio's settings. */
-function withLevels(c: NonNullable<Index['candidate']>, desk?: IndexDeskSettings) {
+function withLevels(c: NonNullable<Index['candidate']>, module: string, desk?: IndexDeskSettings, entry = c.ltp) {
   if (!desk) return c;
-  const round = (n: number) => Math.round(n * 100) / 100;
-  return { ...c, sl: round(c.ltp * (1 - desk.stopPct / 100)), t1: round(c.ltp * (1 + desk.targetPct / 100)) };
+  const levels = indexDeskLevels(entry, module, desk);
+  return { ...c, sl: levels.stopLoss, t1: levels.targetPrice };
 }
 
 function Table({ columns, empty, children }: { columns: Array<[string, boolean?]>; empty: string | null; children: React.ReactNode }) {
@@ -80,6 +80,7 @@ const NUMBERS: Array<[Exclude<keyof IndexDeskSettings, 'mode' | 'indices' | 'mod
   ['capitalCap', 'Capital cap (₹, 0 = none)'],
   ['maxTradesPerDay', 'Most trades a day'],
   ['stopPct', 'Stop-loss below price (%)'],
+  ['trapStopPct', 'Stop-loss for wall reversal (%, 0 = same)'],
   ['targetPct', 'Target above price (%)'],
   ['t1SellPct', 'Sell at T1 (% of lots, 0 = hold)'],
   ['t2SellPct', 'Sell at T2 (% of lots, 0 = hold)'],
@@ -143,9 +144,11 @@ function DeskSettings({ saved, busy, onSave }: { saved: IndexDeskSettings; busy:
   );
 }
 
-function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDeskSettings; busy: boolean; onBuy: (lots: number, candidate?: NonNullable<Index['candidate']>) => void }) {
+function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDeskSettings; busy: boolean; onBuy: (lots: number, module: string, candidate: NonNullable<Index['candidate']>, at?: number) => void }) {
   const [lots, setLots] = useState(1);
-  const c = index.candidate && withLevels(index.candidate, desk);
+  const [at, setAt] = useState('');
+  const wanted = Number(at) > 0 ? Number(at) : undefined;
+  const c = index.candidate && withLevels(index.candidate, 'SQUEEZE', desk, wanted);
   const confirmed = index.status === 'SQUEEZE_CONFIRMED';
   return (
     <Card title={index.underlying} subtitle={`Spot ${money(index.spot)} · VWAP ${price(index.vwap)} · PCR ${index.pcr ?? '—'} · Max pain ${index.maxPain ?? '—'}`}>
@@ -168,21 +171,26 @@ function IndexCard({ index, desk, busy, onBuy }: { index: Index; desk?: IndexDes
             <div style={{ ...row, justifyContent: 'space-between' }}>
               <label style={row}>Lots
                 <input aria-label={`${index.underlying} lots`} type="number" min={1} max={20} value={lots} onChange={(e) => setLots(Math.min(20, Math.max(1, Math.floor(Number(e.target.value)) || 1)))} style={{ ...button, width: 70 }} />
-                <span style={muted}>{lots * c.lotSize} qty · about {money(c.ltp * c.lotSize * lots)}</span>
+                <span style={muted}>{lots * c.lotSize} qty · about {money((wanted ?? c.ltp) * c.lotSize * lots)}</span>
               </label>
-              <button type="button" style={button} disabled={busy} onClick={() => onBuy(lots)}>{confirmed ? 'Paper buy' : 'Paper buy anyway'}</button>
+              <label style={row}>Buy at ₹
+                <input aria-label={`${index.underlying} buy at price`} type="number" min={0} step="0.05" placeholder="now" value={at} onChange={(e) => setAt(e.target.value)} style={{ ...button, width: 90 }} />
+              </label>
+              <button type="button" style={button} disabled={busy} onClick={() => onBuy(lots, 'SQUEEZE', index.candidate!, wanted)}>
+                {wanted && wanted !== c.ltp ? `Wait for ${money(wanted)}` : confirmed ? 'Paper buy' : 'Paper buy anyway'}
+              </button>
             </div>
           </>
         )}
         {(index.others ?? []).map((other) => {
-          const o = withLevels(other.candidate, desk);
+          const o = withLevels(other.candidate, other.module, desk);
           return (
             <div key={other.module} style={{ ...row, justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
               <span>
                 <span style={{ color: 'var(--bullish)' }}>{o.strategy}</span>: {o.strike} {o.optionType} at {money(o.ltp)}
                 <span style={muted}> · stop {money(o.sl)} · target {money(o.t1)}</span>
               </span>
-              <button type="button" style={button} disabled={busy} onClick={() => onBuy(lots, other.candidate)}>Paper buy {o.strike} {o.optionType}</button>
+              <button type="button" style={button} disabled={busy} onClick={() => onBuy(lots, other.module, other.candidate)}>Paper buy {o.strike} {o.optionType}</button>
             </div>
           );
         })}
@@ -200,6 +208,7 @@ export default function AiZthPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [approvals, setApprovals] = useState(0);
+  const [cmp, setCmp] = useState<Record<string, number>>({});
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -211,7 +220,11 @@ export default function AiZthPage() {
       setScan(scanRes.data);
       const saved = window.localStorage.getItem('atp_active_paper_account');
       const account = accRes.data.find((a) => a.id === saved) ?? accRes.data[0];
-      setBook(account ? await loadBook(account) : null);
+      const next = account ? await loadBook(account) : null;
+      setBook(next);
+      const waitingOn = [...new Set((next?.orders ?? []).filter((o) => o.source === SOURCE && o.status === 'PENDING').map((o) => o.symbol))];
+      const quotes = await Promise.all(waitingOn.map((s) => apiClient.getPaperQuote(s).then((r) => [s, r.data.price] as const).catch(() => null)));
+      setCmp(Object.fromEntries(quotes.flatMap((q) => (q ? [q] : []))));
       // Only the desk's own buys: other auto-trade approvals are for AI Radar.
       setApprovals(account ? (await apiClient.listPaperProposals(account.id)).data.filter((p) => /-(CE|PE)$/.test(p.symbol)).length : 0);
       setError(null);
@@ -236,9 +249,10 @@ export default function AiZthPage() {
     return () => clearInterval(timer);
   }, [tab]);
 
-  async function buy(index: Index, lots: number, candidate = index.candidate) {
-    if (!candidate || !book) return;
-    const c = withLevels(candidate, book.account.indexDesk);
+  async function buy(index: Index, lots: number, module: string, candidate: NonNullable<Index['candidate']>, at?: number) {
+    if (!book) return;
+    const entry = indexDeskEntry(candidate.ltp, at);
+    const c = withLevels(candidate, module, book.account.indexDesk, entry.requestedPrice);
     setBusy(true);
     setMessage(null);
     try {
@@ -247,15 +261,16 @@ export default function AiZthPage() {
         accountId: book.account.id,
         symbol,
         side: SetupDirection.BUY,
-        orderType: 'MARKET',
+        ...entry,
         quantity: lots * c.lotSize,
-        requestedPrice: c.ltp,
         stopLoss: c.sl,
         targetPrice: c.t1,
         trailingSl: true,
         clientOrderId: `zth-${symbol}-${Date.now()}`,
       });
-      setMessage(`${res.data.status}: ${symbol} x${res.data.quantity} at ${money(res.data.fillPrice ?? c.ltp)}`);
+      setMessage(res.data.status === 'PENDING'
+        ? `Waiting to buy ${symbol} x${res.data.quantity} at ${money(entry.requestedPrice)}.`
+        : `${res.data.status}: ${symbol} x${res.data.quantity} at ${money(res.data.fillPrice ?? c.ltp)}`);
       await load();
     } catch (err) {
       setMessage(`Error: ${(err as Error).message}`);
@@ -285,6 +300,7 @@ export default function AiZthPage() {
   const open = (book?.rows ?? []).filter((r) => sourceOf(r.symbol) === SOURCE);
   const closed = (book?.closed ?? []).filter((t) => t.strategy === SOURCE);
   const closedToday = inPeriod(closed, 'TODAY');
+  const waiting = orders.filter((o) => o.source === SOURCE && o.side === 'BUY' && o.status === 'PENDING');
   const all = stats(closed);
   const invested = open.reduce((total, r) => total + r.invested, 0);
   const openPnl = open.reduce((total, r) => total + r.pnl, 0);
@@ -340,7 +356,7 @@ export default function AiZthPage() {
           <Tile label="Available balance" value={money(book.account.cashBalance)} note={`${book.account.name} · invested here ${money(invested)}`} />
           <Tile label="Total P&L" value={signed(all.netPnl + openPnl)} color={tone(all.netPnl + openPnl)} note={`Closed ${signed(all.netPnl)} · open ${signed(openPnl)}`} />
           <Tile label="Today's P&L" value={signed(today.amount)} color={tone(today.amount)} note={`${closedToday.length} closed today`} />
-          <Tile label="Waiting for you" value={String(approvals)} note="Buys that need your approval" />
+          <Tile label="Waiting" value={String(approvals + waiting.length)} note={`${approvals} to approve · ${waiting.length} for a price`} />
           <Tile label="Win rate" value={all.trades ? `${all.winRate.toFixed(1)}%` : '—'} note={`${all.wins}W / ${all.losses}L · profit factor ${all.profitFactor === null ? '—' : all.profitFactor.toFixed(2)}`} />
         </div>
       )}
@@ -355,8 +371,27 @@ export default function AiZthPage() {
       {tab === 'DESK' && (
         <>
           {book && <Approvals accountId={book.account.id} busy={busy} run={run} />}
+          {waiting.length > 0 && (
+            <Card title={`Waiting for price (${waiting.length})`} subtitle="Bought by the server when the price arrives, even with this page closed. Good for today only.">
+              <Table columns={[['Contract', true], ['Qty'], ['Buy when', true], ['Price now'], ['Stop-loss'], ['Target'], ['']]} empty={null}>
+                {waiting.map((o) => (
+                  <tr key={o.id} style={line}>
+                    <td style={{ ...cell(false), fontWeight: 500 }}>{o.symbol}</td>
+                    <td style={cell()}>{o.quantity}</td>
+                    <td style={cell(false)}>{o.triggerPrice ? `Rises to ${money(o.triggerPrice)}` : `Falls to ${money(o.requestedPrice)}`}</td>
+                    <td style={cell()}>{price(cmp[o.symbol])}</td>
+                    <td style={cell()}>{price(o.stopLoss)}</td>
+                    <td style={cell()}>{price(o.targetPrice)}</td>
+                    <td style={cell()}>
+                      <button type="button" style={button} disabled={busy} onClick={() => void run(async () => { await apiClient.cancelPaperOrder(o.id); return `Cancelled the wait for ${o.symbol}.`; })}>Cancel</button>
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            </Card>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
-            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} desk={book?.account.indexDesk} busy={busy || !book} onBuy={(lots, candidate) => void buy(index, lots, candidate ?? index.candidate)} />)}
+            {(scan?.indices ?? []).map((index) => <IndexCard key={index.underlying} index={index} desk={book?.account.indexDesk} busy={busy || !book} onBuy={(lots, module, candidate, at) => void buy(index, lots, module, candidate, at)} />)}
           </div>
           <Card title={`Open positions (${open.length})`} subtitle="Stop-loss and target are watched by the server">
             <Table columns={[['Contract', true], ['Qty'], ['Buy price'], ['Price now'], ['Stop-loss'], ['Target'], ['Open P&L']]} empty={open.length ? null : 'No position from this desk is open.'}>
@@ -459,7 +494,7 @@ export default function AiZthPage() {
             <li>Afternoon breakout: from 12:45, a close outside the previous hour when that hour was no wider than 0.35%.</li>
             <li>Automatic buying uses only the setups ticked in Settings; the last two are off until you tick them.</li>
             <li>The contract is one strike out of the money on the nearest expiry.</li>
-            <li>Stop-loss is {book?.account.indexDesk?.stopPct ?? 35}% below the option price; the target is {book?.account.indexDesk?.targetPct ?? 60}% above it.</li>
+            <li>Stop-loss is {book?.account.indexDesk?.stopPct ?? 35}% below the option price ({book?.account.indexDesk?.trapStopPct || (book?.account.indexDesk?.stopPct ?? 35)}% for the wall reversal); the target is {book?.account.indexDesk?.targetPct ?? 60}% above it.</li>
             <li>The stop-loss trails: the server can move it up as the price rises.</li>
             <li>{MODE_NOTE[book?.account.indexDesk?.mode ?? 'MANUAL']}. An automatic buy happens at most once per contract a day, and one open position per index.</li>
           </ul>

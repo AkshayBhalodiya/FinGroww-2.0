@@ -315,7 +315,26 @@ export interface ZthScanRowDto {
 }
 
 /** The index option desk's own switches. Zero means no limit for capitalCap and lossStop. */
+/** Stop and target for an index desk buy at `entry`. A wall reversal may have its own stop percent. */
+export function indexDeskLevels(
+  entry: number,
+  module: string,
+  desk: { stopPct: number; targetPct: number; trapStopPct?: number },
+): { stopLoss: number; targetPrice: number } {
+  const stopPct = module === 'TRAP' && desk.trapStopPct ? desk.trapStopPct : desk.stopPct;
+  const price = (pct: number) => Math.round(entry * (100 + pct)) / 100;
+  return { stopLoss: price(-stopPct), targetPrice: price(desk.targetPct) };
+}
+
+/** How to buy at `at` when the option is at `ltp`: now, on a dip (limit) or on a breakout (trigger). */
+export function indexDeskEntry(ltp: number, at: number | undefined): { orderType: 'MARKET' | 'LIMIT'; requestedPrice: number; triggerPrice?: number } {
+  if (!at || at === ltp) return { orderType: 'MARKET', requestedPrice: ltp };
+  return at < ltp ? { orderType: 'LIMIT', requestedPrice: at } : { orderType: 'MARKET', requestedPrice: at, triggerPrice: at };
+}
+
 export interface IndexDeskSettings {
+  /** Stop percent for the wall reversal; 0 uses stopPct. */
+  trapStopPct: number;
   /** MANUAL: the owner places each buy. ASK: each one waits for approval. AUTO: bought at once. */
   mode: 'MANUAL' | 'ASK' | 'AUTO';
   amountPerTrade: number;

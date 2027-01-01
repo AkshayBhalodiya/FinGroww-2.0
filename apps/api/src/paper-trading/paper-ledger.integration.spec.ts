@@ -696,9 +696,10 @@ describe('PaperTradingService ledger (replica set)', () => {
     await bot.sweepIndexDesk(true);
     expect(await bought()).toEqual([]);
 
-    await bot.setIndexDesk(userId, account.id, { capitalFloor: 0 });
+    // A wall reversal has its own stop.
+    await bot.setIndexDesk(userId, account.id, { capitalFloor: 0, trapStopPct: 30 });
     await bot.sweepIndexDesk(true);
-    expect((await bought()).map((b) => b.slice(0, 2))).toEqual([[`NIFTY-${niftyExpiry.replace(/-/g, '')}-25250-PE`, 130]]);
+    expect(await bought()).toEqual([[`NIFTY-${niftyExpiry.replace(/-/g, '')}-25250-PE`, 130, 70, 150]]);
 
     // On the day a contract expires, no more lots than the cap.
     await orderModel.deleteMany({});
@@ -874,6 +875,19 @@ describe('PaperTradingService ledger (replica set)', () => {
     await bot.evaluateTrailingExits(userId, account.id);
     expect(await held()).toBe(0);
     expect((await bot.reconcile(userId, account.id)).balanced).toBe(true);
+
+    // A buy that waited for its price is booked in the same steps.
+    premium = 100;
+    await bot.submitOrder(userId, {
+      accountId: account.id, symbol, side: SetupDirection.BUY, orderType: 'LIMIT', quantity: 195, requestedPrice: 90,
+      stopLoss: 60, targetPrice: 150, clientOrderId: 'zth-steps-000002',
+    });
+    premium = 90;
+    await bot.fillPendingLimitOrders();
+    expect(await held()).toBe(195);
+    premium = 111;
+    await bot.evaluateTrailingExits(userId, account.id);
+    expect(await held()).toBe(130);
   });
 
   it('runs the breakout desk by its own settings, and moves stops to cost after a target', async () => {

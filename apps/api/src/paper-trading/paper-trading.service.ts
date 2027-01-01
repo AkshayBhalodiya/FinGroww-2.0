@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
-import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, ComeBackDeskSettings, SetupItem, PaperInstrument, comeBackCooling, comeBackLegLevels, comeBackSignal, PaperOrderDto, PaperLimitUseDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
+import { DataFreshness, OptionType, PaperAccountDto, paperSymbolLabel, PAPER_INDICES, PaperProposalDto, PaperWaitingDto, PriceWaitMode, IndexDeskSettings, indexDeskLevels, ComeBackDeskSettings, SetupItem, PaperInstrument, comeBackCooling, comeBackLegLevels, comeBackSignal, PaperOrderDto, PaperLimitUseDto, PaperPositionDto, PaperEntryReason, SetupCategory, OrderEstimateDto, SetupDirection, looksLikeCorporateAction,
   paperExitText,
 } from '@atp/types';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -156,7 +156,7 @@ function sourceOf(doc: PaperOrderDocument, strategy?: string): string {
 }
 
 const INDEX_DESK_DEFAULTS: IndexDeskSettings = {
-  mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, targetPct: 60, t1SellPct: 0, t2SellPct: 0, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
+  mode: 'MANUAL', amountPerTrade: 25_000, capitalCap: 0, maxTradesPerDay: 2, stopPct: 35, trapStopPct: 0, targetPct: 60, t1SellPct: 0, t2SellPct: 0, indices: ['NIFTY', 'BANKNIFTY'], lossStop: 0,
   modules: ['SQUEEZE'], expiryDayMaxLots: 0, expiryDayTrades: true, capitalFloor: 0,
 };
 const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ ...INDEX_DESK_DEFAULTS, ...((account.indexDesk ?? {}) as Partial<IndexDeskSettings>) });
@@ -700,8 +700,7 @@ export class PaperTradingService {
             quantity,
             requestedPrice: c.ltp,
             clientOrderId,
-            stopLoss: round2(c.ltp * (1 - desk.stopPct / 100)),
-            targetPrice: round2(c.ltp * (1 + desk.targetPct / 100)),
+            ...indexDeskLevels(c.ltp, squeeze ? 'SQUEEZE' : index.others!.find((o) => o.candidate === c)!.module, desk),
             trailingSl: true,
           },
           desk.mode === 'ASK',
@@ -1540,7 +1539,7 @@ export class PaperTradingService {
 
         filled = (await this.orderModel.findOneAndUpdate(
           { _id: order._id, status: 'PENDING' },
-          { $set: { status: 'FILLED', fillPrice: fill.fillPrice, slippage: fill.slippage, charges: fill.charges, reservedAmount: 0, filledAt: new Date(), ...(atMarket ? { orderType: 'MARKET' } : {}) } },
+          { $set: { booking: order.side === SetupDirection.BUY ? bookingSteps(account, { side: order.side, clientOrderId: order.clientOrderId ?? '', quantity: order.quantity, targetPrice: order.targetPrice }, order.symbol, fill.fillPrice) : undefined, status: 'FILLED', fillPrice: fill.fillPrice, slippage: fill.slippage, charges: fill.charges, reservedAmount: 0, filledAt: new Date(), ...(atMarket ? { orderType: 'MARKET' } : {}) } },
           { new: true, session },
         )) as PaperOrderDocument | null;
         if (!filled) return;
