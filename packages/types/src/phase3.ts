@@ -254,11 +254,19 @@ export interface SentimentIndexDto {
   factors: SentimentFactorDto[];
   /** The last 5-minute bar read. */
   barTime: string | null;
+  price: number | null;
+  dayChangePct: number | null;
+  /** Strikes holding the most put and call open interest; only from a live option chain. */
+  support: number | null;
+  resistance: number | null;
 }
 
 export interface SentimentDto {
   evaluatedAt: string;
   indices: SentimentIndexDto[];
+  /** Shares up and down on the day; both zero when the overview could not be read. */
+  advances: number;
+  declines: number;
 }
 
 /** One 5-minute bar of one index as the index option desk saw it. */

@@ -39,4 +39,14 @@ describe('scoreSentiment', () => {
     const result = scoreSentiment(input({ bars: [...earlier, ...bars(0)] }));
     expect(result.factors[0].value).toBe(0);
   });
+
+  it('carries the price and the open-interest levels beside the score', () => {
+    const result = scoreSentiment(input({ support: 25_000, resistance: 25_500 }));
+    expect([result.price, result.dayChangePct, result.support, result.resistance]).toEqual([25_290, 1.2, 25_000, 25_500]);
+  });
+
+  it('gives no price or level it does not have', () => {
+    const result = scoreSentiment(input({ bars: [], dayChangePct: null }));
+    expect([result.price, result.dayChangePct, result.support, result.resistance]).toEqual([null, null, null, null]);
+  });
 });

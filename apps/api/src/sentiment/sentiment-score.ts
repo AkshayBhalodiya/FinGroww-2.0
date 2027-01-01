@@ -14,6 +14,8 @@ export interface SentimentInput {
   pcr: number | null;
   advances: number;
   declines: number;
+  support?: number | null;
+  resistance?: number | null;
 }
 
 const istDate = (time: Date) => new Date(time.getTime() + IST_MS).toISOString().slice(0, 10);
@@ -57,5 +59,15 @@ export function scoreSentiment(input: SentimentInput): SentimentIndexDto {
     : score <= -35 ? 'STRONGLY BEARISH'
     : score <= -12 ? 'BEARISH'
     : 'SIDEWAYS';
-  return { underlying: input.underlying, score, label, factors, barTime: last ? last.time.toISOString() : null };
+  return {
+    underlying: input.underlying,
+    score,
+    label,
+    factors,
+    barTime: last ? last.time.toISOString() : null,
+    price: last?.close ?? null,
+    dayChangePct: input.dayChangePct,
+    support: input.support ?? null,
+    resistance: input.resistance ?? null,
+  };
 }

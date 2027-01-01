@@ -150,7 +150,7 @@ export default function HoldingsPage() {
   if (!data) {
     return error ? <ErrorState message={error} /> : (
       <Card title="Holdings">
-        <div style={muted}>No portfolio yet. <Link href="/portfolios">Create one</Link> to start.</div>
+        <div style={muted}>No portfolio yet. <Link href="/portfolios" style={{ color: '#60a5fa' }}>Create one</Link> to start.</div>
       </Card>
     );
   }

@@ -14,6 +14,8 @@ const NAMES: Record<SentimentFactorDto['key'], string> = {
 };
 
 const signed = (n: number) => `${n > 0 ? '+' : ''}${n}`;
+const points = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const away = (level: number, price: number) => `${signed(Math.round(level - price))} pts`;
 const tone = (n: number) => (n >= 12 ? 'var(--bullish)' : n <= -12 ? 'var(--bearish)' : 'var(--warning)');
 const shown = (f: SentimentFactorDto) => (f.value === null ? 'not known' : f.key === 'pcr' ? String(f.value) : `${signed(f.value)}%`);
 
@@ -50,6 +52,16 @@ export function MarketSentimentCompass() {
                 </span>
               )}
             </div>
+            {index.price !== null && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: '0.8125rem' }}>
+                <span>
+                  {points(index.price)}
+                  {index.dayChangePct !== null && <span style={{ color: index.dayChangePct < 0 ? 'var(--bearish)' : 'var(--bullish)' }}> {signed(Math.round(index.dayChangePct * 100) / 100)}%</span>}
+                </span>
+                {index.support !== null && <span style={{ color: 'var(--text-secondary)' }}>Support {points(index.support)} (most put OI, {away(index.support, index.price)})</span>}
+                {index.resistance !== null && <span style={{ color: 'var(--text-secondary)' }}>Resistance {points(index.resistance)} (most call OI, {away(index.resistance, index.price)})</span>}
+              </div>
+            )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
               {index.factors.map((f) => (
                 <div key={f.key} style={{ padding: 10, borderRadius: 8, backgroundColor: 'var(--bg-elevated)', fontSize: '0.8125rem' }}>
@@ -60,6 +72,11 @@ export function MarketSentimentCompass() {
             </div>
           </div>
         ))}
+        {data && data.advances + data.declines > 0 && (
+          <div style={{ fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+            Shares today: <span style={{ color: 'var(--bullish)' }}>{data.advances} up</span>, <span style={{ color: 'var(--bearish)' }}>{data.declines} down</span>
+          </div>
+        )}
       </div>
     </Card>
   );

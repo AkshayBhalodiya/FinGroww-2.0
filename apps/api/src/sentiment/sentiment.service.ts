@@ -34,12 +34,14 @@ export class SentimentService {
           bars,
           dayChangePct: market?.indices.find((i) => i.symbol === underlying)?.changePercent ?? null,
           pcr: isLiveChain(chain?.source) ? chain?.pcr ?? null : null,
+          support: isLiveChain(chain?.source) ? chain?.analytics?.support[0] ?? null : null,
+          resistance: isLiveChain(chain?.source) ? chain?.analytics?.resistance[0] ?? null : null,
           advances: market?.breadth.advances ?? 0,
           declines: market?.breadth.declines ?? 0,
         });
       }),
     );
-    const data = { evaluatedAt: now.toISOString(), indices };
+    const data = { evaluatedAt: now.toISOString(), indices, advances: market?.breadth.advances ?? 0, declines: market?.breadth.declines ?? 0 };
     this.cached = { at: now.getTime(), data };
     return data;
   }
