@@ -124,6 +124,7 @@ interface OrderCosts {
 }
 
 const TIP_SOURCE = 'Pasted tip';
+export type TrailRule = 'TARGETS' | 'COST' | 'NONE';
 
 /** Orders placed by hand from a page of their own carry its name in the clientOrderId. */
 function deskOf(clientOrderId?: string): string | undefined {
@@ -150,7 +151,7 @@ const indexDeskOf = (account: { indexDesk?: unknown }): IndexDeskSettings => ({ 
 /** The part sales an index desk buy starts with: in whole lots, a third and two thirds of the way to the target. */
 function bookingSteps(
   account: { indexDesk?: unknown },
-  buy: { side: string; clientOrderId: string; quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }> },
+  buy: { side: string; clientOrderId: string; quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }>; trailRule?: TrailRule },
   symbol: string,
   price: number,
 ): Array<{ price: number; quantity: number; stop: number; done: boolean }> | undefined {
@@ -172,23 +173,26 @@ function bookingSteps(
 }
 
 /**
- * The part sales of a tip buy, at the targets before its last one. The stop moves to the cost after
- * the first, then to the target before. Contracts whose lot size is not known here are left whole.
+ * What happens to a tip buy at the targets before its last one: a part sale, a stop move, or both.
+ * TARGETS lifts the stop to the cost at the first and then to the target before, COST lifts it to the
+ * cost and leaves it there, NONE keeps the tip's stop. Contracts whose lot size is not known here are
+ * not sold in parts.
  */
 function tipSteps(
-  buy: { quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }> },
+  buy: { quantity: number; targetPrice?: number; bookAt?: Array<{ price: number; pct: number }>; trailRule?: TrailRule },
   lot: number | undefined,
   price: number,
 ): Array<{ price: number; quantity: number; stop: number; done: boolean }> | undefined {
   const last = buy.targetPrice;
-  if (!lot || !last || !buy.bookAt?.length) return undefined;
+  if (!last || !buy.bookAt?.length) return undefined;
   const early = buy.bookAt.filter((s) => s.price > price && s.price < last).sort((a, b) => a.price - b.price);
   let left = buy.quantity;
   const steps = early.flatMap((step, i) => {
-    const quantity = Math.min(left, Math.floor(((buy.quantity / lot) * step.pct) / 100) * lot);
-    if (quantity <= 0) return [];
+    const quantity = lot ? Math.min(left, Math.floor(((buy.quantity / lot) * step.pct) / 100) * lot) : 0;
+    const stop = buy.trailRule === 'NONE' ? 0 : buy.trailRule === 'COST' || i === 0 ? price : early[i - 1].price;
+    if (quantity <= 0 && !stop) return [];
     left -= quantity;
-    return [{ price: step.price, quantity, stop: i === 0 ? price : early[i - 1].price, done: false }];
+    return [{ price: step.price, quantity, stop, done: false }];
   });
   return steps.length ? steps : undefined;
 }
@@ -1003,6 +1007,10 @@ export class PaperTradingService {
       entryReason?: PaperEntryReason;
       /** Tip buys only: targets before the final one, and the percent of the position sold at each. */
       bookAt?: Array<{ price: number; pct: number }>;
+      /** How the stop moves at those targets; TARGETS when not given. */
+      trailRule?: TrailRule;
+      /** The stop follows the best price seen, this many percent below it. */
+      trailPct?: number;
     },
   ): Promise<PaperOrderDto> {
     this.assertMarketOpen();
@@ -1200,6 +1208,7 @@ export class PaperTradingService {
               targetPrice: payload.targetPrice,
               trailTarget: payload.trailTarget,
               trailingSl: Boolean(payload.trailingSl),
+              trailPct: payload.trailPct,
               booking: isMarket ? bookingSteps(fresh, payload, normalizedSymbol, fill.fillPrice) : undefined,
               product: payload.product,
               requestedQuantity: payload.requestedQuantity,
@@ -1760,6 +1769,15 @@ export class PaperTradingService {
           continue;
         }
 
+        if (protector?.trailPct) {
+          const followed = round2(ltp * (1 - protector.trailPct / 100));
+          if (followed > (sl ?? 0)) {
+            await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss: followed } });
+            result.updatedStops.push({ symbol: pos.symbol, oldSl: sl ?? 0, newSl: followed, stage: 'FOLLOWING_PRICE' });
+          }
+          continue;
+        }
+
         if (!protector?.trailingSl || !target) continue;
         const move = planTrailingStop({ averagePrice: pos.averagePrice, quantity: pos.quantity, stopLoss: sl, target: protector.trailTarget ?? target, ltp, rates: costRates(pos.symbol) });
         if (move) {
@@ -1788,8 +1806,11 @@ export class PaperTradingService {
     result: ExitEvaluation,
   ): Promise<void> {
     const quantity = Math.min(step.quantity, pos.quantity);
-    const order = await this.closePosition(userId, accountId, pos.symbol, `part-${Date.now()}`, 'AI_TARGET_BOOKED', quantity);
-    result.closed.push({ symbol: pos.symbol, reason: 'AI_TARGET_BOOKED', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+    // A step without a quantity only moves the stop.
+    if (quantity > 0) {
+      const order = await this.closePosition(userId, accountId, pos.symbol, `part-${Date.now()}`, 'AI_TARGET_BOOKED', quantity);
+      result.closed.push({ symbol: pos.symbol, reason: 'AI_TARGET_BOOKED', exitPrice: order.fillPrice ?? ltp, pnl: exitPnl(pos.averagePrice, order, ltp) });
+    }
     const stopLoss = Math.max(protector.stopLoss ?? 0, Math.min(step.stop, ltp));
     const booking = protector.booking!.map((s) => ({ price: s.price, quantity: s.quantity, stop: s.stop, done: s.done || s.price === step.price }));
     await this.orderModel.updateOne({ _id: protector._id }, { $set: { stopLoss, booking } });

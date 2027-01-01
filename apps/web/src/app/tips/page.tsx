@@ -25,7 +25,9 @@ const SETTINGS_KEY = 'atp_tip_settings';
 /** How one portfolio acts on a pasted tip. */
 interface TipSettings extends TipLimits {
   amount: number;
-  trail: boolean;
+  trailMode: 'OFF' | 'AUTO' | 'TARGETS' | 'COST' | 'PERCENT';
+  /** How far below the best price the stop follows, when trailMode is PERCENT. */
+  trailPct: number;
   sizing: 'AMOUNT' | 'FIXED';
   /** Lots of a contract, or shares, when sizing is FIXED. */
   fixed: number;
@@ -33,7 +35,15 @@ interface TipSettings extends TipLimits {
   /** Percent sold at each target before the last, e.g. "50, 25". */
   book: string;
 }
-const DEFAULTS: TipSettings = { amount: 25000, trail: true, sizing: 'AMOUNT', fixed: 1, requireStop: false, book: '', maxPrice: 0, abovePct: 0, offPct: 0, maxPerDay: 0, maxOpen: 0, lossStop: 0 };
+const DEFAULTS: TipSettings = { amount: 25000, trailMode: 'AUTO', trailPct: 10, sizing: 'AMOUNT', fixed: 1, requireStop: false, book: '', maxPrice: 0, abovePct: 0, offPct: 0, maxPerDay: 0, maxOpen: 0, lossStop: 0 };
+
+const TRAIL_MODES: Array<[TipSettings['trailMode'], string, string]> = [
+  ['OFF', "Off: the tip's stop-loss stays", 'The stop-loss stays where the tip put it.'],
+  ['AUTO', 'Automatic as the price rises', 'Moves to cost halfway to the target, then keeps part of the gain.'],
+  ['TARGETS', 'Step up at each target', 'To cost at the 1st target, then to the target before. Market buys only.'],
+  ['COST', 'To cost at the 1st target, then stay', 'Market buys only.'],
+  ['PERCENT', 'Follow the price by a percent', 'Stays that far below the best price seen. Needs a stop-loss to start from.'],
+];
 
 const LIMIT_FIELDS: Array<[keyof TipLimits, string]> = [
   ['maxPrice', 'Max entry price (₹)'],
@@ -48,7 +58,9 @@ const LIMIT_FIELDS: Array<[keyof TipLimits, string]> = [
 function readSettings(accountId: string): TipSettings {
   try {
     const saved = localStorage.getItem(`${SETTINGS_KEY}:${accountId}`) ?? localStorage.getItem(SETTINGS_KEY);
-    return { ...DEFAULTS, ...(JSON.parse(saved ?? '{}') as Partial<TipSettings>) };
+    // Settings saved before there were trailing modes only said whether to trail.
+    const { trail, ...rest } = JSON.parse(saved ?? '{}') as Partial<TipSettings> & { trail?: boolean };
+    return { ...DEFAULTS, ...(trail === false ? { trailMode: 'OFF' as const } : {}), ...rest };
   } catch {
     return DEFAULTS;
   }
@@ -141,7 +153,8 @@ export default function TipsPage() {
   }, []);
 
   // With part sales the final order target is the tip's last one, else its first.
-  const splits = Boolean(tip && bookAtOf(settings.book, tip.targets).length);
+  const stepping = settings.trailMode === 'TARGETS' || settings.trailMode === 'COST';
+  const splits = Boolean(tip && bookAtOf(settings.book, tip.targets, stepping).length);
 
   useEffect(() => {
     setStop(tip?.stopLoss !== undefined ? String(tip.stopLoss) : '');
@@ -221,7 +234,9 @@ export default function TipsPage() {
     ? settings.sizing === 'FIXED' ? 'Set how many to buy in the settings.' : `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
     : 'Nothing held in this symbol to sell.';
   // Part sales work on a market buy; a waiting limit order is sold whole.
-  const bookAt = buying && !useLimit && tip ? bookAtOf(settings.book, tip.targets).filter((s) => s.price < Number(target)) : [];
+  const bookAt = buying && !useLimit && tip ? bookAtOf(settings.book, tip.targets, stepping).filter((s) => s.price < Number(target)) : [];
+  const sales = bookAt.filter((s) => s.pct > 0);
+  const protectedBuy = buying && Number(stop) > 0;
 
   async function place() {
     if (!tip || !found || quantity <= 0) return;
@@ -237,8 +252,11 @@ export default function TipsPage() {
         requestedPrice: price,
         stopLoss: buying && Number(stop) > 0 ? Number(stop) : undefined,
         targetPrice: buying && Number(target) > 0 ? Number(target) : undefined,
-        trailingSl: buying && settings.trail && Number(stop) > 0,
+        trailingSl: protectedBuy && settings.trailMode === 'AUTO',
+        trailPct: protectedBuy && settings.trailMode === 'PERCENT' && settings.trailPct > 0 ? settings.trailPct : undefined,
         bookAt: bookAt.length ? bookAt : undefined,
+        // Only a stepping mode or the automatic one lifts the stop at a target.
+        trailRule: !bookAt.length ? undefined : settings.trailMode === 'COST' ? 'COST' : settings.trailMode === 'TARGETS' || settings.trailMode === 'AUTO' ? 'TARGETS' : 'NONE',
         clientOrderId: `tip-${found.symbol}-${Date.now()}`,
       });
       const summary = `${res.data.side} ${found.symbol} x${res.data.quantity} ${res.data.status} at ₹${fmt2(res.data.fillPrice ?? price)}`;
@@ -304,8 +322,13 @@ export default function TipsPage() {
                         <label style={{ display: 'grid', gap: 4 }}><span>Target</span><input type="number" value={target} onChange={(e) => setTarget(e.target.value)} style={field} /></label>
                       </div>
                     )}
-                    {bookAt.length > 0 && (
-                      <div style={muted}>Sells {bookAt.map((s) => `${s.pct}% at ₹${fmt2(s.price)}`).join(', ')} (in whole lots), the rest at the target.</div>
+                    {sales.length > 0 && (
+                      <div style={muted}>Sells {sales.map((s) => `${s.pct}% at ₹${fmt2(s.price)}`).join(', ')} (in whole lots), the rest at the target.</div>
+                    )}
+                    {stepping && bookAt.length > 0 && (
+                      <div style={muted}>
+                        {settings.trailMode === 'COST' ? `Moves the stop to your cost at ₹${fmt2(bookAt[0].price)}.` : `Moves the stop up at ${bookAt.map((s) => `₹${fmt2(s.price)}`).join(', ')}.`}
+                      </div>
                     )}
                     {blocker && <div style={{ color: 'var(--bearish)' }}>{blocker}</div>}
                   </>
@@ -353,10 +376,19 @@ export default function TipsPage() {
                 <input type="checkbox" checked={settings.requireStop} onChange={(e) => saveSettings({ requireStop: e.target.checked })} />
                 Do not buy a tip without a stop-loss
               </label>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input type="checkbox" checked={settings.trail} onChange={(e) => saveSettings({ trail: e.target.checked })} />
-                Trail the stop-loss as the price rises
+              <label style={{ display: 'grid', gap: 4 }}>
+                <span>Trailing stop-loss</span>
+                <select value={settings.trailMode} onChange={(e) => saveSettings({ trailMode: e.target.value as TipSettings['trailMode'] })} style={field}>
+                  {TRAIL_MODES.map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+                </select>
+                <span style={muted}>{TRAIL_MODES.find(([mode]) => mode === settings.trailMode)?.[2]}</span>
               </label>
+              {settings.trailMode === 'PERCENT' && (
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span>Percent below the best price</span>
+                  <input type="number" min={0.5} max={50} step={0.5} value={settings.trailPct || ''} onChange={(e) => saveSettings({ trailPct: Math.min(50, Math.max(0, Number(e.target.value))) })} style={field} />
+                </label>
+              )}
               <label style={{ display: 'grid', gap: 4 }}>
                 <span>Sell part at earlier targets (%)</span>
                 <input placeholder="e.g. 50 or 50, 25" value={settings.book} onChange={(e) => saveSettings({ book: e.target.value.replace(/[^0-9, ]/g, '') })} style={field} />

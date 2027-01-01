@@ -59,6 +59,10 @@ export class PaperOrder {
   @Prop({ default: false })
   trailingSl?: boolean;
 
+  /** The stop follows the best price seen, this many percent below it. */
+  @Prop()
+  trailPct?: number;
+
   /** When a waiting limit order traded; a market order trades at createdAt. */
   @Prop()
   filledAt?: Date;

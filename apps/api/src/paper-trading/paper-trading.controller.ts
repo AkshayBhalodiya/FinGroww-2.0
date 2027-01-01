@@ -25,7 +25,8 @@ class AddFundsDto {
 
 class BookAtDto {
   @IsNumber() @Min(0.05) price!: number;
-  @IsNumber() @Min(1) @Max(100) pct!: number;
+  /** 0 sells nothing there and only moves the stop. */
+  @IsNumber() @Min(0) @Max(100) pct!: number;
 }
 
 class SubmitPaperOrderDto {
@@ -41,6 +42,8 @@ class SubmitPaperOrderDto {
   @IsOptional() @IsBoolean() trailingSl?: boolean;
   @IsOptional() @IsEnum(['NRML', 'MIS']) product?: 'NRML' | 'MIS';
   @IsOptional() @IsArray() @ArrayMaxSize(3) @ValidateNested({ each: true }) @Type(() => BookAtDto) bookAt?: BookAtDto[];
+  @IsOptional() @IsEnum(['TARGETS', 'COST', 'NONE']) trailRule?: 'TARGETS' | 'COST' | 'NONE';
+  @IsOptional() @IsNumber() @Min(0.5) @Max(50) trailPct?: number;
 }
 
 class ClosePaperPositionDto {

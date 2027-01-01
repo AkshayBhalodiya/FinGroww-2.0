@@ -668,6 +668,49 @@ describe('PaperTradingService ledger (replica set)', () => {
     expect(await held()).toBe(0);
   });
 
+  it('moves a tip stop by the chosen trailing rule', async () => {
+    let premium = 100;
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (name: string) => ({ symbol: name, price: premium, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 5 }) } as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+
+    // A buy of 100 at 100 (filled at 100.05 with slippage) with stop 90, then the stop and holding after each price.
+    const run = async (name: string, extra: Record<string, unknown>, prices: number[]) => {
+      premium = 100;
+      const account = await bot.createAccount(userId, name, 200000);
+      const clientOrderId = `tip-${name}-000001`;
+      await bot.submitOrder(userId, {
+        accountId: account.id, symbol: 'INFY', side: SetupDirection.BUY, orderType: 'MARKET', quantity: 100, requestedPrice: 100,
+        stopLoss: 90, targetPrice: 130, clientOrderId, ...extra,
+      });
+      const seen: Array<[number | undefined, number]> = [];
+      for (const price of prices) {
+        premium = price;
+        await bot.evaluateTrailingExits(userId, account.id);
+        seen.push([
+          (await orderModel.findOne({ clientOrderId }))?.stopLoss,
+          (await bot.listPositions(userId, account.id)).find((p) => p.symbol === 'INFY')?.quantity ?? 0,
+        ]);
+      }
+      return seen;
+    };
+    const targets = [{ price: 110, pct: 0 }, { price: 120, pct: 0 }];
+
+    // Each earlier target lifts the stop without selling anything.
+    expect(await run('steps', { bookAt: targets, trailRule: 'TARGETS' }, [111, 121])).toEqual([[100.05, 100], [110, 100]]);
+    expect(await run('cost', { bookAt: targets, trailRule: 'COST' }, [111, 121])).toEqual([[100.05, 100], [100.05, 100]]);
+    // With trailing off a part sale leaves the tip's stop alone.
+    expect(await run('off', { bookAt: [{ price: 110, pct: 50 }], trailRule: 'NONE' }, [111])).toEqual([[90, 50]]);
+    // Five percent under the best price seen, never lower.
+    expect(await run('percent', { trailPct: 5 }, [120, 116])).toEqual([[114, 100], [114, 100]]);
+  });
+
   it('books part of an index desk position at T1 and T2, then the rest at the target', async () => {
     const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
     const symbol = `NIFTY-${expiry.replace(/-/g, '')}-25300-CE`;

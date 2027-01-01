@@ -85,13 +85,16 @@ export function riskBlock(limits: TipLimits, tip: ParsedTip, symbol: string, pri
   return null;
 }
 
-/** "50, 25": sell half at the first target and a quarter at the second; the rest waits for the last. */
-export function bookAtOf(percents: string, targets: number[]): Array<{ price: number; pct: number }> {
+/**
+ * "50, 25": sell half at the first target and a quarter at the second; the rest waits for the last.
+ * With keepUnsold, targets with nothing to sell are listed too, for the stop to move at.
+ */
+export function bookAtOf(percents: string, targets: number[], keepUnsold = false): Array<{ price: number; pct: number }> {
   const pcts = percents.split(',').map((p) => Number(p.trim()));
   let left = 100;
   return [...targets].sort((a, b) => a - b).slice(0, -1).slice(0, 3).flatMap((price, i) => {
     const pct = Math.min(left, pcts[i] > 0 ? pcts[i] : 0);
-    if (!pct) return [];
+    if (!pct && !keepUnsold) return [];
     left -= pct;
     return [{ price, pct }];
   });
