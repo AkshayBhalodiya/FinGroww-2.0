@@ -126,6 +126,8 @@ export default function TipsPage() {
   const [stop, setStop] = useState('');
   const [target, setTarget] = useState('');
   const [atTipPrice, setAtTipPrice] = useState(false);
+  /** "Above X" tips wait for X unless this is turned off. */
+  const [waitAbove, setWaitAbove] = useState(true);
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
@@ -226,10 +228,13 @@ export default function TipsPage() {
 
   const found = lookup && !('problem' in lookup) ? lookup : null;
   const buying = tip?.side !== 'SELL';
-  // A resting order exists for shares and index options, and cannot express "buy once it rises to X".
-  const limitAllowed = Boolean(tip && found && buying && !tip.trigger && tip.entry !== undefined && tip.entry < found.price && (!tip.strike || (PAPER_INDICES as readonly string[]).includes(tip.symbol)));
+  // A resting order is offered for shares and index options.
+  const restable = Boolean(tip && found && buying && (!tip.strike || (PAPER_INDICES as readonly string[]).includes(tip.symbol)));
+  const stopAllowed = restable && tip!.trigger && tip!.entry !== undefined && tip!.entry > found!.price;
+  const useStop = stopAllowed && waitAbove;
+  const limitAllowed = restable && !tip!.trigger && tip!.entry !== undefined && tip!.entry < found!.price;
   const useLimit = limitAllowed && atTipPrice;
-  const price = found ? (useLimit ? tip!.entry! : found.price) : 0;
+  const price = found ? (useLimit || useStop ? tip!.entry! : found.price) : 0;
   const noStop = buying && settings.requireStop && !(Number(stop) > 0);
   const wanted = !found ? 0 : !buying ? found.held : settings.sizing === 'FIXED' ? Math.floor(settings.fixed) * found.lotSize : sizeTip(settings.amount, price, found.lotSize);
   const limited = found && tip && buying ? riskBlock(settings, tip, found.symbol, price, found.activity) : null;
@@ -238,8 +243,8 @@ export default function TipsPage() {
   const blocker = !found ? null : refused ? refused : quantity > 0 ? null : buying
     ? settings.sizing === 'FIXED' ? 'Set how many to buy in the settings.' : `${found.lotSize > 1 ? 'One lot' : 'One share'} costs ₹${fmt2(price * found.lotSize)}, more than your amount per trade.`
     : 'Nothing held in this symbol to sell.';
-  // Part sales work on a market buy; a waiting limit order is sold whole.
-  const bookAt = buying && !useLimit && tip ? bookAtOf(settings.book, tip.targets, stepping).filter((s) => s.price < Number(target)) : [];
+  // Part sales work on a market buy; a waiting order is sold whole.
+  const bookAt = buying && !useLimit && !useStop && tip ? bookAtOf(settings.book, tip.targets, stepping).filter((s) => s.price < Number(target)) : [];
   const sales = bookAt.filter((s) => s.pct > 0);
   const protectedBuy = buying && Number(stop) > 0;
 
@@ -252,9 +257,11 @@ export default function TipsPage() {
         accountId: found.accountId,
         symbol: found.symbol,
         side: buying ? SetupDirection.BUY : SetupDirection.SELL,
-        orderType: useLimit ? 'LIMIT' : 'MARKET',
+        // With a most-to-pay set, the triggered order is a limit that far above the tip's price.
+        orderType: useLimit || (useStop && settings.abovePct > 0) ? 'LIMIT' : 'MARKET',
         quantity,
-        requestedPrice: price,
+        requestedPrice: useStop && settings.abovePct > 0 ? Math.round(price * (1 + settings.abovePct / 100) * 20) / 20 : price,
+        triggerPrice: useStop ? price : undefined,
         stopLoss: buying && Number(stop) > 0 ? Number(stop) : undefined,
         targetPrice: buying && Number(target) > 0 ? Number(target) : undefined,
         trailingSl: protectedBuy && settings.trailMode === 'AUTO',
@@ -314,8 +321,14 @@ export default function TipsPage() {
                       Price now <strong>₹{fmt2(found.price)}</strong>
                       {buying ? ` · ${quantity} units, about ₹${fmt2(quantity * price)}` : ` · you hold ${found.held}`} · in {found.accountName}
                     </div>
-                    {tip.trigger && tip.entry !== undefined && found.price < tip.entry && (
+                    {tip.trigger && tip.entry !== undefined && found.price < tip.entry && !useStop && (
                       <div style={{ color: 'var(--bearish)' }}>The price has not reached ₹{fmt2(tip.entry)} yet. Placing now buys before the tip says to.</div>
+                    )}
+                    {stopAllowed && (
+                      <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <input type="checkbox" checked={waitAbove} onChange={(e) => setWaitAbove(e.target.checked)} />
+                        Wait until the price reaches ₹{fmt2(tip.entry!)}{settings.abovePct > 0 ? `, paying at most ${settings.abovePct}% over it` : ''} (stop order, today only)
+                      </label>
                     )}
                     {limitAllowed && (
                       <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
