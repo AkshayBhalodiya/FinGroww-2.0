@@ -48,6 +48,7 @@ import { evaluateSetup, Lifecycle } from './setup-lifecycle';
 import { evaluateComeBack } from './comeback';
 import { afternoonBreakout, wallReversal } from './zth-modules';
 import { ZthScan, ZthScanDocument } from '../database/schemas/zth-scan.schema';
+import { ScanRun, ScanRunDocument } from '../database/schemas/scan-run.schema';
 import { Notification, NotificationDocument } from '../database/schemas/notification.schema';
 import { MessagingService } from '../messaging/messaging.service';
 import { Setup, SetupDocument } from '../database/schemas/setup.schema';
@@ -90,15 +91,15 @@ export class SetupsService implements OnModuleInit {
     @Optional() private readonly messaging?: MessagingService,
     @Optional() @InjectModel(RadarRejection.name) private readonly rejectionModel?: Model<RadarRejectionDocument>,
     @Optional() @InjectModel(ZthScan.name) private readonly zthScanModel?: Model<ZthScanDocument>,
+    @Optional() @InjectModel(ScanRun.name) private readonly scanRunModel?: Model<ScanRunDocument>,
   ) {}
 
   private readonly logger = new Logger(SetupsService.name);
 
-  private readonly scanLog: Array<{ at: Date; scanned: number; found: number; rejected: number }> = [];
-
-  /** The last scans of this server run, newest last. */
-  recentScans() {
-    return [...this.scanLog];
+  /** The last thirty scans, newest last. */
+  async recentScans(): Promise<Array<{ at: Date; scanned: number; found: number; rejected: number }>> {
+    const rows = (await this.scanRunModel?.find().sort({ at: -1 }).limit(30)) ?? [];
+    return rows.reverse().map(({ at, scanned, found, rejected }) => ({ at, scanned, found, rejected }));
   }
 
   private readonly signalAuditLog: Array<{
@@ -1112,8 +1113,9 @@ export class SetupsService implements OnModuleInit {
 
     const buyCount = combined.filter((c) => c.direction === SetupDirection.BUY).length;
     const sellCount = combined.filter((c) => c.direction === SetupDirection.SELL).length;
-    this.scanLog.push({ at: to, scanned, found: combined.length, rejected: rejectedLowProb });
-    if (this.scanLog.length > 30) this.scanLog.shift();
+    await this.scanRunModel
+      ?.create({ at: to, scanned, found: combined.length, rejected: rejectedLowProb })
+      .catch((err: Error) => this.logger.warn(`scan not logged: ${err.message}`));
     return { scanned, candidatesFound, rejectedLowProb, found: combined.length, buyCount, sellCount, swingCount: topSwings.length };
   }
 

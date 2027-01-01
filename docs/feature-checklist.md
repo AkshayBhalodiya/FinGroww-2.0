@@ -26,7 +26,7 @@ Status: [ ] not yet compared, [~] page exists, detail comparison pending, [x] do
 | [ ] | Settings: connections | Telegram alert link and price source shown. No broker login (Upstox or Angel One), daily approval or Telegram app keys; broker consent records are labelled as not linked |
 | [~] | Settings: trading | brokerage, slippage, depository charge and starting cash are saved settings (unit tested; DP and starting cash not tried in a browser); intraday (MIS) brokerage is separate (chosen per order on Markets, elsewhere the default product); partial fills by share of daily volume (market share orders; not tried in a browser); market hours stay fixed at exchange hours |
 | [~] | Settings: preferences | default product (Markets), confirm before order (7 order screens; option chain and trade desk have their own), sound (new notification chime); checked in the browser on a temporary database |
-| [~] | Global | sandbox/live switch, portfolio selector, activity log with filters (orders, alerts, scans, rejections), unread count on the bell, account menu, install app; checked in the browser on a temporary database; scan entries are kept only until the server restarts; the LIVE switch only opens the Live & Safety page |
+| [~] | Global | sandbox/live switch, portfolio selector, activity log with filters (orders, alerts, scans, rejections), unread count on the bell, account menu, install app; checked in the browser on a temporary database; scan entries are kept for 7 days; the LIVE switch only opens the Live & Safety page |
 
 ## Next
 1. Compare each page in detail.

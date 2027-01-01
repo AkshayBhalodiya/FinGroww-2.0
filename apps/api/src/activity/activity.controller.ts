@@ -34,7 +34,7 @@ export class ActivityController {
       orders: orders as unknown as ActivitySources['orders'],
       notifications: notifications as unknown as ActivitySources['notifications'],
       rejections,
-      scans: this.setups.recentScans(),
+      scans: await this.setups.recentScans(),
     });
   }
 }

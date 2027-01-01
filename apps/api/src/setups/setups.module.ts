@@ -1,6 +1,7 @@
 import { RadarRejection, RadarRejectionSchema } from '../database/schemas/radar-rejection.schema';
 import { Module } from '@nestjs/common';
 import { ZthScan, ZthScanSchema } from '../database/schemas/zth-scan.schema';
+import { ScanRun, ScanRunSchema } from '../database/schemas/scan-run.schema';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Setup, SetupSchema } from '../database/schemas/setup.schema';
 import { SetupEvent, SetupEventSchema } from '../database/schemas/setup-event.schema';
@@ -31,6 +32,7 @@ import { RiskModule } from '../risk/risk.module';
       { name: Notification.name, schema: NotificationSchema },
       { name: RadarRejection.name, schema: RadarRejectionSchema },
       { name: ZthScan.name, schema: ZthScanSchema },
+      { name: ScanRun.name, schema: ScanRunSchema },
       { name: Setup.name, schema: SetupSchema },
       { name: SetupEvent.name, schema: SetupEventSchema },
       { name: AppliedSetup.name, schema: AppliedSetupSchema },
