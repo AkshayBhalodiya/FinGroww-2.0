@@ -43,6 +43,10 @@ export class UserPreference {
   @Prop({ min: 0, max: 5 })
   slippagePct?: number;
 
+  /** Slippage for option fills; unset uses slippagePct. */
+  @Prop({ min: 0, max: 5 })
+  optionSlippagePct?: number;
+
   /** Brokerage for intraday orders; unset uses brokeragePerOrder. */
   @Prop({ min: 0, max: 500 })
   intradayBrokerage?: number;

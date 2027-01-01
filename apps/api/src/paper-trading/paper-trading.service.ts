@@ -119,6 +119,8 @@ interface OrderCosts {
   brokeragePerOrder?: number;
   intradayBrokerage?: number;
   slippagePct?: number;
+  /** Slippage for options; unset uses slippagePct. */
+  optionSlippagePct?: number;
   /** Share of a future's value that is blocked; unset uses the built-in rate. */
   marginRate?: number;
   dpCharge?: number;
@@ -976,6 +978,7 @@ export class PaperTradingService {
       brokeragePerOrder: pref?.brokeragePerOrder,
       intradayBrokerage: pref?.intradayBrokerage,
       slippagePct: pref?.slippagePct,
+      optionSlippagePct: pref?.optionSlippagePct,
       dpCharge: pref?.dpCharge,
       marginRate: pref?.futureMarginPct ? pref.futureMarginPct / 100 : undefined,
       product: product ?? pref?.defaultProduct,
@@ -990,7 +993,9 @@ export class PaperTradingService {
     costs: OrderCosts = {},
   ) {
     const rates = costRates(symbol);
-    const slippageRate = costs.slippagePct == null ? rates.slippage : costs.slippagePct / 100;
+    const isOption = parseContract(symbol)?.kind === 'OPTION' || /-\d{8}-\d+(\.\d+)?-(CE|PE)$/.test(symbol);
+    const ownPct = (isOption ? costs.optionSlippagePct : undefined) ?? costs.slippagePct;
+    const slippageRate = ownPct == null ? rates.slippage : ownPct / 100;
     const slippage = round2(requestedPrice * slippageRate);
     const fillPrice = side === SetupDirection.BUY ? round2(requestedPrice + slippage) : round2(requestedPrice - slippage);
     const turnover = round2(fillPrice * quantity);
@@ -1385,7 +1390,7 @@ export class PaperTradingService {
   private async fillLimitOrder(order: PaperOrderDocument, price: number, atMarket = false): Promise<PaperOrderDto | undefined> {
     const userId = order.userId.toString();
     // A limit order never pays slippage: it trades at the market price, which is at or better than the limit.
-    const costs = { ...(await this.userCosts(userId, order.product)), ...(atMarket ? {} : { slippagePct: 0 }) };
+    const costs = { ...(await this.userCosts(userId, order.product)), ...(atMarket ? {} : { slippagePct: 0, optionSlippagePct: 0 }) };
     const fill = this.computeOrderFill(order.side, price, order.quantity, order.symbol, costs);
     const session = await this.accountModel.db.startSession();
     let filled: PaperOrderDocument | null = null;

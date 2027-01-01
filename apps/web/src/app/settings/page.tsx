@@ -15,6 +15,7 @@ export default function SettingsPage() {
   const [soundChime, setSoundChime] = useState(true);
   const [afterHours, setAfterHours] = useState(false);
   const [maxOrder, setMaxOrder] = useState('');
+  const [optionSlippage, setOptionSlippage] = useState('');
   const [futureMargin, setFutureMargin] = useState('');
   const [squareOff, setSquareOff] = useState('');
   // Empty string means "use the built-in rate".
@@ -45,6 +46,7 @@ export default function SettingsPage() {
         setSquareOff(data.intradaySquareOff ?? '');
         setBrokerage(data.brokeragePerOrder?.toString() ?? '');
         setSlippage(data.slippagePct?.toString() ?? '');
+        setOptionSlippage(data.optionSlippagePct?.toString() ?? '');
         setDpCharge(data.dpCharge?.toString() ?? '');
         setVolumeShare(data.volumeSharePct?.toString() ?? '');
         setIntradayBrokerage(data.intradayBrokerage?.toString() ?? '');
@@ -68,6 +70,7 @@ export default function SettingsPage() {
         intradaySquareOff: squareOff === '' ? null : squareOff,
         brokeragePerOrder: brokerage.trim() === '' ? null : Number(brokerage),
         slippagePct: slippage.trim() === '' ? null : Number(slippage),
+        optionSlippagePct: optionSlippage.trim() === '' ? null : Number(optionSlippage),
         dpCharge: dpCharge.trim() === '' ? null : Number(dpCharge),
         volumeSharePct: volumeShare.trim() === '' ? null : Number(volumeShare),
         intradayBrokerage: intradayBrokerage.trim() === '' ? null : Number(intradayBrokerage),
@@ -158,6 +161,7 @@ export default function SettingsPage() {
               ['Brokerage per paper order (₹)', brokerage, setBrokerage, '20', 500, 1],
               ['Intraday (MIS) brokerage (₹)', intradayBrokerage, setIntradayBrokerage, 'same as above', 500, 1],
               ['Slippage (% of price)', slippage, setSlippage, 'by instrument', 5, 0.01],
+              ['Slippage for options (%)', optionSlippage, setOptionSlippage, 'same as above', 5, 0.01],
               ["Max share of today's volume per order (%)", volumeShare, setVolumeShare, 'no limit', 100, 0.01],
               ['Depository charge per share sale (₹)', dpCharge, setDpCharge, '0', 100, 0.01],
               ['Largest paper buy order (₹, at least 1,000)', maxOrder, setMaxOrder, 'no limit', 1000000000, 1],

@@ -668,6 +668,17 @@ describe('PaperTradingService', () => {
     });
   });
 
+  it('gives options their own slippage, and the general one when none is set for them', () => {
+    const option = 'NIFTY-20270105-24500-CE';
+    const slip = (symbol: string, costs: Record<string, number>) => service.computeOrderFill(SetupDirection.BUY, 1000, 1, symbol, costs).slippage;
+
+    expect(slip(option, { slippagePct: 0.1, optionSlippagePct: 1 })).toBe(10);
+    expect(slip('RELIANCE-20270126-3000-CE', { slippagePct: 0.1, optionSlippagePct: 1 })).toBe(10);
+    expect(slip('RELIANCE', { slippagePct: 0.1, optionSlippagePct: 1 })).toBe(1);
+    expect(slip(option, { slippagePct: 0.1 })).toBe(1);
+    expect(slip(option, {})).toBe(5);
+  });
+
   it('rejects cancelling a FILLED order', async () => {
     const userId = new Types.ObjectId();
     const orderId = new Types.ObjectId();

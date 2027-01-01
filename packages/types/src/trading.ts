@@ -109,6 +109,8 @@ export interface UserPreferencesDto {
   /** null or absent: the built-in rate applies. */
   brokeragePerOrder?: number | null;
   slippagePct?: number | null;
+  /** Slippage for options; unset uses slippagePct. */
+  optionSlippagePct?: number | null;
   dpCharge?: number | null;
   volumeSharePct?: number | null;
   intradayBrokerage?: number | null;
