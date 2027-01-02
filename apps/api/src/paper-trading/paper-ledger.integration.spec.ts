@@ -1166,6 +1166,85 @@ describe('PaperTradingService ledger (replica set)', () => {
     jest.useRealTimers();
   });
 
+  it('notes what the index desk and the breakout desk turn down after a loss or past their other limits', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const index = (strike: number, on = expiry) => ({
+      underlying: 'NIFTY', status: 'SQUEEZE_CONFIRMED', reason: 'Writer Squeeze Breakout', live: true,
+      candidate: { strike, optionType: 'CE', expiry: on, ltp: 100, lotSize: 65 },
+    });
+    let zth = [index(25300)];
+    const breakout = [{
+      underlying: 'NIFTY', expiry, lotSize: 65, live: true, barTime: '2026-12-31T09:50:00+05:30', signals: { orb: { side: 'CE', tier: 'A' }, range: null },
+      legs: { CE: [{ strike: 25300, optionType: 'CE', ltp: 100, stopLoss: 85, target: 130 }], PE: [] },
+    }];
+    let premium = 100;
+    const refusals = { record: jest.fn() };
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 25300, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 10 }) } as never,
+      undefined,
+      { scanZth: async () => ({ indices: zth }), scanComeBack: async () => ({ indices: breakout }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      refusals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: premium, asOf: new Date(), source: 'TEST' })) as never);
+    const gates = () => refusals.record.mock.calls.map(([, refusal]) => `${refusal.desk} ${refusal.gate}`);
+    const sweep = async (run: () => Promise<void>) => {
+      refusals.record.mockClear();
+      await run();
+      return gates();
+    };
+    const zthSweep = () => bot.sweepIndexDesk(true);
+    const account = await bot.createAccount(userId, 'Noted', 500000);
+    const set = (settings: Record<string, unknown>) => bot.setIndexDesk(userId, account.id, { mode: 'AUTO', amountPerTrade: 14000, maxTradesPerDay: 5, ...settings });
+
+    await set({ amountPerTrade: 1000 });
+    expect(await sweep(zthSweep)).toEqual(['ZTH BUDGET']);
+    await set({ capitalCap: 1000 });
+    expect(await sweep(zthSweep)).toEqual(['ZTH CAPITAL_CAP']);
+    zth = [index(25300, '2026-12-31')];
+    await set({ capitalCap: 0, expiryDayTrades: false });
+    expect(await sweep(zthSweep)).toEqual(['ZTH EXPIRY_OFF']);
+
+    // A trade sold at a loss stops the desk once the loss reaches its limit.
+    zth = [index(25300)];
+    await set({ expiryDayTrades: true });
+    expect(await sweep(zthSweep)).toEqual([]);
+    premium = 50;
+    for (const p of (await bot.listPositions(userId, account.id)).filter((x) => x.quantity > 0)) await bot.closePosition(userId, account.id, p.symbol, 'noted-zth-000');
+    premium = 100;
+    zth = [index(25350)];
+    await set({ maxTradesPerDay: 1 });
+    expect(await sweep(zthSweep)).toEqual(['ZTH DAILY_LIMIT']);
+    await set({ lossStop: 1000 });
+    expect(await sweep(zthSweep)).toEqual(['ZTH LOSS_STOP']);
+    await set({ mode: 'MANUAL' });
+
+    const short = await bot.createAccount(userId, 'Noted short', 1000);
+    await bot.setIndexDesk(userId, short.id, { mode: 'AUTO', amountPerTrade: 14000 });
+    expect(await sweep(zthSweep)).toEqual(['ZTH ORDER_REFUSED']);
+    await bot.setIndexDesk(userId, short.id, { mode: 'MANUAL' });
+
+    await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', budget: 30000, maxSignalsPerDay: 5 });
+    expect(await sweep(() => bot.sweepComeBackDesk(true))).toEqual([]);
+    premium = 50;
+    for (const p of (await bot.listPositions(userId, account.id)).filter((x) => x.quantity > 0)) await bot.closePosition(userId, account.id, p.symbol, 'noted-cb-000');
+    premium = 100;
+    await bot.setComeBackDesk(userId, account.id, { dailyLossLimit: 1000, maxSignalsPerDay: 5 });
+    (breakout[0].signals as { orb: unknown; range: unknown }).orb = null;
+    (breakout[0].signals as { orb: unknown; range: unknown }).range = { side: 'CE' };
+    expect(await sweep(() => bot.sweepComeBackDesk(true))).toEqual(['COMEBACK LOSS_STOP']);
+    jest.useRealTimers();
+  });
+
   it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {
     const limits = { dailyLossLimit: 3000, maxOpenPositions: 5, autoPaused: true, autoCapital: 0 };
     const bot = new PaperTradingService(
