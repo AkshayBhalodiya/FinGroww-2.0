@@ -439,7 +439,7 @@ export default function TipsPage() {
               <label style={{ display: 'grid', gap: 4 }}>
                 <span>Sell part at earlier targets (%)</span>
                 <input placeholder="e.g. 50 or 50, 25" value={settings.book} onChange={(e) => saveSettings({ book: e.target.value.replace(/[^0-9, ]/g, '') })} style={field} />
-                <span style={muted}>Shares and index options, on market buys. Empty sells nothing early.</span>
+                <span style={muted}>Shares and index options; a waiting buy keeps this until it fills. Empty sells nothing early.</span>
               </label>
               <details>
                 <summary style={{ cursor: 'pointer' }}>Risk limits</summary>

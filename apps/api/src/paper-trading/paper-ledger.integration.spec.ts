@@ -1093,6 +1093,79 @@ describe('PaperTradingService ledger (replica set)', () => {
     jest.useRealTimers();
   });
 
+  it('notes each leg the breakout desk turns down, with the limit that did it', async () => {
+    jest.useFakeTimers({
+      now: new Date('2026-12-31T10:00:00+05:30'),
+      doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    });
+    const expiry = expiryDates('NIFTY', 'OPTION', new Date(Date.now() + 3 * 86_400_000))[0];
+    const signal = (signals: Record<string, unknown>, on = expiry) => ({
+      underlying: 'NIFTY', expiry: on, lotSize: 65, live: true, barTime: '2026-12-31T09:50:00+05:30', signals,
+      legs: {
+        CE: [25250, 25300, 25350].map((strike) => ({ strike, optionType: 'CE', ltp: 100, stopLoss: 85, target: 130 })),
+        PE: [{ strike: 25300, optionType: 'PE', ltp: 100, stopLoss: 85, target: 130 }],
+      },
+    });
+    const call = { orb: { side: 'CE', tier: 'A' }, range: null };
+    let indices = [signal(call)];
+    const refusals = { record: jest.fn() };
+    const bot = new PaperTradingService(
+      accountModel as never,
+      orderModel as never,
+      ledgerModel as never,
+      { getQuote: async (symbol: string) => ({ symbol, price: 25300, asOf: new Date(), source: 'TEST', label: 'DEVELOPMENT' }) } as never,
+      { getSettings: jest.fn().mockResolvedValue({ dailyLossLimit: 50000, maxOpenPositions: 10 }) } as never,
+      undefined,
+      { scanComeBack: async () => ({ indices }) } as never,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      refusals as never,
+    );
+    jest.spyOn(bot as never, 'assertMarketOpen').mockImplementation((() => undefined) as never);
+    jest.spyOn(bot as never, 'quote').mockImplementation((async () => ({ price: 100, asOf: new Date(), source: 'TEST' })) as never);
+    // One account buys by itself at a time, so each sweep's notes are its own.
+    const noted = async (accountId: string) => {
+      refusals.record.mockClear();
+      await bot.sweepComeBackDesk(true);
+      return refusals.record.mock.calls
+        .filter(([account]) => account._id.toString() === accountId)
+        .map(([, refusal]) => `${refusal.gate} ${refusal.symbol.split('-').slice(2).join('-')}`);
+    };
+    const desk = async (name: string, settings: Record<string, unknown>, cash = 500000) => {
+      const account = await bot.createAccount(userId, name, cash);
+      await bot.setComeBackDesk(userId, account.id, { mode: 'AUTO', budget: 30000, maxSignalsPerDay: 5, ...settings });
+      return account.id;
+    };
+    const stop = (id: string) => bot.setComeBackDesk(userId, id, { mode: 'MANUAL' });
+    const all = (gate: string) => [`${gate} 25250-CE`, `${gate} 25300-CE`, `${gate} 25350-CE`];
+
+    const open = await desk('Legs', { maxOpenLegs: 2, maxSignalsPerDay: 1, reentryMinutes: 15 });
+    expect(await noted(open)).toEqual(['OPEN_LEGS 25350-CE']);
+    expect(refusals.record.mock.calls[0][1]).toMatchObject({ desk: 'COMEBACK', entry: 100, stop: 85, target: 130 });
+    indices = [signal({ orb: null, range: { side: 'CE' } })];
+    expect(await noted(open)).toEqual(all('DAILY_LIMIT'));
+    for (const [i, p] of (await bot.listPositions(userId, open)).filter((x) => x.quantity > 0).entries()) await bot.closePosition(userId, open, p.symbol, `note-${i}-000`);
+    await bot.setComeBackDesk(userId, open, { maxSignalsPerDay: 5 });
+    expect(await noted(open)).toEqual(all('COOLING'));
+    await stop(open);
+
+    indices = [signal(call)];
+    const poor = await desk('Small budget', { budget: 1000 });
+    expect(await noted(poor)).toEqual(all('BUDGET'));
+    await stop(poor);
+    const capped = await desk('Capped', { capitalCap: 10000 });
+    expect(await noted(capped)).toEqual(['CAPITAL_CAP 25300-CE', 'CAPITAL_CAP 25350-CE']);
+    await stop(capped);
+    const short = await desk('Short of cash', {}, 10000);
+    expect(await noted(short)).toEqual(['ORDER_REFUSED 25300-CE', 'ORDER_REFUSED 25350-CE']);
+    await stop(short);
+
+    indices = [signal(call, '2026-12-31')];
+    const noExpiry = await desk('No expiry day', { expiryDayTrades: false });
+    expect(await noted(noExpiry)).toEqual(all('EXPIRY_OFF'));
+    await stop(noExpiry);
+    jest.useRealTimers();
+  });
+
   it('refuses auto buys when auto-trade is stopped or its capital cap would be passed', async () => {
     const limits = { dailyLossLimit: 3000, maxOpenPositions: 5, autoPaused: true, autoCapital: 0 };
     const bot = new PaperTradingService(
