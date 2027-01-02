@@ -267,6 +267,18 @@ export interface UserSubscriptionDto {
   validUntil?: string;
 }
 
+/** What is left of a paid period, and how much of it has gone; null when the plan has no end date. */
+export function planTimeLeft(validUntil: string | undefined, billingPeriod: 'MONTHLY' | 'ANNUAL', now = new Date()): { days: number; hours: number; usedPct: number } | null {
+  if (!validUntil) return null;
+  const period = (billingPeriod === 'ANNUAL' ? 365 : 30) * 86_400_000;
+  const left = Math.max(0, new Date(validUntil).getTime() - now.getTime());
+  return {
+    days: Math.floor(left / 86_400_000),
+    hours: Math.floor((left % 86_400_000) / 3_600_000),
+    usedPct: Math.min(100, Math.max(0, Math.round((1 - left / period) * 100))),
+  };
+}
+
 export type ScreenerTier = 'FREE' | 'PREMIUM';
 export type ScreenerGroup = 'SIGNAL' | 'GROWTH';
 
